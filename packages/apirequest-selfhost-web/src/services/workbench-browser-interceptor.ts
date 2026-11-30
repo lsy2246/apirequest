@@ -66,21 +66,13 @@ export class WorkbenchBrowserInterceptor extends BrowserKernelInterceptorService
       "authentication",
       "certificates",
     ]),
-    advanced: new Set(["redirects", "timeout", "localaccess"]),
+    advanced: new Set(["redirects", "timeout", "localaccess", "cookies"]),
   } satisfies RelayCapabilities
 
   protected override executeRelay(request: RelayRequest) {
-    const target = URL.canParse(request.url) ? new URL(request.url) : undefined
-    if (
-      webAuth.localSessionState?.value !== "ready" ||
-      !target ||
-      !["http:", "https:"].includes(target.protocol) ||
-      target.origin === window.location.origin
-    ) {
-      return super.executeRelay(request)
-    }
-
-    // 发送前确定通道，避免有副作用的请求因网络错误被重复提交。
+    // Every self-hosted request uses the server relay, including same-origin
+    // targets. Never fall back to a browser fetch after a relay failure: a
+    // non-idempotent request might otherwise be submitted twice.
     const controller = new AbortController()
     return {
       cancel: async () => controller.abort(),
@@ -93,9 +85,23 @@ export class WorkbenchBrowserInterceptor extends BrowserKernelInterceptorService
     signal: AbortSignal
   ) {
     try {
+      const target = request.url.trim() && URL.canParse(request.url, window.location.href)
+        ? new URL(request.url, window.location.href)
+        : undefined
+      if (!target || !["http:", "https:"].includes(target.protocol))
+        return E.left<RelayError>({ kind: "network", message: "Invalid target URL" })
+      if (webAuth.localSessionState?.value !== "ready") {
+        try {
+          await renewLocalWorkspaceSession()
+        } catch (error) {
+          return E.left<RelayError>(signal.aborted
+            ? { kind: "abort", message: "Request cancelled" }
+            : { kind: "auth", message: "Local workspace session unavailable", cause: error })
+        }
+      }
       await this.settings.whenReady()
       signal.throwIfAborted()
-      const effective = this.settings.completeRequest(request)
+      const effective = this.settings.completeRequest({ ...request, url: target.href })
       effective.meta = {
         ...effective.meta,
         ...request.meta,
@@ -135,15 +141,6 @@ async function sendLocal(
           : { headers: { "content-type": content.mediaType } }
       )
       const blob = await payload.blob()
-      // Keep the client ceiling aligned with the largest allowed server setting.
-      // The relay reports the active policy for smaller configured limits.
-      if (blob.size > 64 * 1024 * 1024) {
-        return E.left({
-          kind: "network",
-          message: "转发请求正文超过 64 MiB 硬上限。",
-          cause: { localRelayStatus: 413 },
-        })
-      }
       if (multipart || !headers.has("content-type")) {
         headers.set("content-type", blob.type)
       }

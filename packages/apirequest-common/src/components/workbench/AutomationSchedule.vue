@@ -19,11 +19,36 @@
         @submit.prevent="save()"
       >
         <div class="min-w-0">
+          <p v-if="catalogLoading" class="text-sm text-secondaryLight">
+            {{ t("state.loading") }}
+          </p>
+          <p v-else-if="catalogError" role="alert" class="text-sm text-red-500">
+            {{ catalogError }}
+            <button type="button" class="ml-2 underline" @click="loadCatalog">
+              {{ t("action.retry") }}
+            </button>
+          </p>
           <AutomationCaseSelector
+            v-else
             v-model="selectedCaseIDs"
-            :collections="collections"
+            :collections="selectorCollections"
             :cases="availableCases"
           />
+          <label
+            v-if="plan && !nativeCases && !catalogLoading && !catalogError"
+            class="mt-3 flex items-center gap-2 text-xs text-secondaryLight"
+          >
+            <input v-model="refreshCurrentCases" type="checkbox" />
+            {{ t("workbench_schedule.refresh_cases") }}
+          </label>
+          <p
+            v-if="missingSelectedCases.length"
+            role="alert"
+            class="mt-2 text-sm text-red-500"
+          >
+            {{ t("workbench_schedule.request_missing") }} ·
+            {{ missingSelectedCases.length }}
+          </p>
         </div>
         <div class="min-w-0 space-y-4">
           <label class="block space-y-1">
@@ -53,7 +78,7 @@
                   type="number"
                   class="input w-full"
                   min="1"
-                  max="1000"
+                  :max="automationLimits.iterations"
                   step="1"
                   required
                 />
@@ -66,7 +91,7 @@
                   type="number"
                   class="input w-full"
                   min="0"
-                  max="60000"
+                  :max="automationLimits.delay"
                   step="1"
                   required
                 />
@@ -183,7 +208,13 @@
         type="submit"
         form="workbench-automation-schedule"
         :loading="saving"
-        :disabled="saving || !selectedChoices.length"
+        :disabled="
+          saving ||
+          catalogLoading ||
+          !!catalogError ||
+          !!missingSelectedCases.length ||
+          !selectedChoices.length
+        "
       />
       <HoppButtonSecondary
         :label="t('action.cancel')"
@@ -195,7 +226,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue"
+import { computed, onMounted, ref, shallowRef, watch } from "vue"
+import { readServiceCapacity } from "~/helpers/service-capacity"
 import FormFrame from "./FormFrame.vue"
 import WorkbenchSelect from "./Select.vue"
 import WorkbenchToggle from "./Toggle.vue"
@@ -205,6 +237,7 @@ import { useWorkbenchRequestCases } from "~/composables/workbenchRequestCases"
 import {
   collectionCaseChoices,
   snapshotCases,
+  type RequestCaseSummary,
 } from "~/helpers/request-cases/automation"
 import {
   AutomationConfigSchema,
@@ -215,6 +248,11 @@ import { useService } from "dioc/vue"
 import { useI18n } from "~/composables/i18n"
 import { useReadonlyStream } from "~/composables/stream"
 import { useWorkbenchCollections } from "~/composables/workbenchCollections"
+import {
+  buildRemoteCollectionTree,
+  type RemoteCollectionIndex,
+} from "~/helpers/remote-collections"
+import { platform } from "~/platform"
 import {
   workbenchMcpAPI,
   workbenchSchedulesAvailable,
@@ -234,7 +272,56 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: "close"): void; (e: "saved"): void }>()
 const t = useI18n()
 const schedulingAvailable = workbenchSchedulesAvailable()
+const automationLimits = ref({ iterations: 1000, delay: 60000 })
+onMounted(() => {
+  if (!schedulingAvailable) return
+  void readServiceCapacity()
+    .then(({ values }) => {
+      automationLimits.value = {
+        iterations: values.automationMaxIterations,
+        delay: values.automationMaxDelaySeconds * 1000,
+      }
+    })
+    .catch(console.error)
+})
 const { collections } = useWorkbenchCollections()
+const nativeCases = !!(
+  import.meta.env.VITE_WORKBENCH_NATIVE || platform.localDesktop
+)
+const editorCollections = shallowRef<HoppCollection[]>([])
+const catalogCases = shallowRef<Record<string, RequestCaseSummary[]>>({})
+const catalogRevisions = shallowRef<Record<string, number>>({})
+const catalogLoading = ref(!nativeCases)
+const catalogError = ref("")
+const refreshCurrentCases = ref(false)
+const selectorCollections = computed(() =>
+  nativeCases ? collections.value : editorCollections.value
+)
+async function loadCatalog() {
+  if (nativeCases) return
+  catalogLoading.value = true
+  catalogError.value = ""
+  try {
+    const selectedRequestIDs =
+      props.plan?.config?.selectedRequestIDs ??
+      Object.keys(props.plan?.config?.requestCases ?? {})
+    const result = await workbenchMcpAPI<{
+      index: RemoteCollectionIndex
+      cases: Record<string, RequestCaseSummary[]>
+      revisions: Record<string, number>
+    }>("request-cases/catalog", { selectedRequestIDs })
+    editorCollections.value = buildRemoteCollectionTree(result.index)
+    catalogCases.value = result.cases
+    catalogRevisions.value = result.revisions
+  } catch (cause) {
+    catalogError.value = (cause as Error).message || t("workbench.load_failed")
+  } finally {
+    catalogLoading.value = false
+  }
+}
+onMounted(() => {
+  void loadCatalog()
+})
 const environments = useReadonlyStream(environments$, [])
 const currentValues = useService(CurrentValueService)
 const secretValues = useService(SecretEnvironmentService)
@@ -277,19 +364,35 @@ function setNotificationChannels(channelIDs: string[]) {
 }
 const storedCases = useWorkbenchRequestCases()
 void storedCases.ready.catch(() => {})
-const availableCases = computed(() => ({
-  ...config.value.requestCases,
-  ...storedCases.cases.value,
-}))
+const availableCases = computed(() => {
+  const result: Record<string, readonly RequestCaseSummary[]> = {
+    ...(nativeCases ? storedCases.cases.value : catalogCases.value),
+  }
+  for (const [requestID, entries] of Object.entries(
+    config.value.requestCases ?? {}
+  )) {
+    const merged = new Map(
+      (result[requestID] ?? []).map((entry) => [entry.id, entry])
+    )
+    for (const entry of entries) merged.set(entry.id, entry)
+    result[requestID] = [...merged.values()]
+  }
+  return result
+})
 const allChoices = computed(() =>
-  collectionCaseChoices(collections.value, availableCases.value)
+  collectionCaseChoices(selectorCollections.value, availableCases.value)
 )
 const selectedCaseIDs = ref<string[]>(props.plan?.config?.selectedCaseIDs ?? [])
+const missingSelectedCases = computed(() => {
+  if (catalogLoading.value || catalogError.value) return []
+  const available = new Set(allChoices.value.map(({ entry }) => entry.id))
+  return selectedCaseIDs.value.filter((id) => !available.has(id))
+})
 let initializedSelection = !!props.plan?.config?.selectedCaseIDs
 watch(
-  allChoices,
-  (choices) => {
-    if (initializedSelection || !choices.length) return
+  [allChoices, catalogLoading],
+  ([choices, loading]) => {
+    if (loading || initializedSelection || !choices.length) return
     initializedSelection = true
     const plan = props.plan
     if (!plan) return
@@ -308,7 +411,7 @@ watch(
         if (nested) return nested
       }
     }
-    const group = find(collections.value)
+    const group = find(selectorCollections.value)
     const scoped = plan.requestID
       ? choices.filter((choice) => choice.requestID === plan.requestID)
       : group
@@ -396,9 +499,17 @@ const form = ref<HTMLFormElement>()
 
 const save = async () => {
   const target = selectedTarget.value
-  if (saving.value || !target || !form.value?.reportValidity()) return false
+  if (
+    saving.value ||
+    catalogLoading.value ||
+    catalogError.value ||
+    missingSelectedCases.value.length ||
+    !target ||
+    !form.value?.reportValidity()
+  )
+    return false
   try {
-    await storedCases.ready
+    if (nativeCases) await storedCases.ready
   } catch {
     error.value = t("request_case.load_failed")
     return false
@@ -414,15 +525,21 @@ const save = async () => {
     error.value = t("automation_webhook.choose_channels")
     return false
   }
+  const submitConfig = { ...config.value }
+  if (!nativeCases) delete submitConfig.requestCases
   const parsed = AutomationConfigSchema.safeParse({
-    ...config.value,
-    requestCases: snapshotCases(
-      allChoices.value.filter((choice) =>
-        selectedChoices.value.some(
-          (selected) => selected.requestID === choice.requestID
-        )
-      )
-    ),
+    ...submitConfig,
+    ...(nativeCases
+      ? {
+          requestCases: snapshotCases(
+            allChoices.value.filter((choice) =>
+              selectedChoices.value.some(
+                (selected) => selected.requestID === choice.requestID
+              )
+            )
+          ),
+        }
+      : {}),
     selectedCaseIDs: selectedCaseIDs.value,
     selectedRequestIDs: [
       ...new Set(selectedChoices.value.map((choice) => choice.requestID)),
@@ -482,6 +599,13 @@ const save = async () => {
           environmentID: environmentID.value || null,
           rule,
           draftRule: draftRule.value,
+          refreshCases: refreshCurrentCases.value,
+          caseRevisions: Object.fromEntries(
+            parsed.data.selectedRequestIDs!.map((id) => [
+              id,
+              catalogRevisions.value[id] ?? 0,
+            ])
+          ),
           overrides,
           config: parsed.data,
         }

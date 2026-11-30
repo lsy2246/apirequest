@@ -192,9 +192,9 @@ describe('local web request connection settings', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  async function request(url: string, security?: unknown, proxy?: unknown) {
+  async function request(url: string, security?: unknown, proxy?: unknown, ownCertificate?: Buffer) {
     const signal = AbortSignal.timeout(3000);
-    const dispatcher = createLocalRelayDispatcher(security, proxy, signal);
+    const dispatcher = createLocalRelayDispatcher(security, proxy, signal, ownCertificate);
     try {
       const result = await fetch(url, { dispatcher, signal });
       return { status: result.status, body: await result.text() };
@@ -215,6 +215,15 @@ describe('local web request connection settings', () => {
     await expect(
       request(tlsURL, { certificates: { ca: [ca] } }),
     ).resolves.toHaveProperty('status', 200);
+    await expect(request(tlsURL)).rejects.toThrow();
+  });
+
+  it('trusts the configured own certificate without disabling hostname checks', async () => {
+    const ownCertificate = Buffer.from(ca, 'base64');
+    await expect(request(tlsURL, undefined, undefined, ownCertificate))
+      .resolves.toHaveProperty('status', 200);
+    await expect(request(tlsURL.replace('127.0.0.1', 'localhost'), undefined, undefined, ownCertificate))
+      .rejects.toThrow();
     await expect(request(tlsURL)).rejects.toThrow();
   });
 

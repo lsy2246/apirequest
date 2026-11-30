@@ -167,8 +167,10 @@
       <WebhookSettings
         v-if="isLocalWorkbench() && workbenchSchedulesAvailable()"
       />
-      <ServiceCapacity v-if="isLocalWorkbench() && workbenchSchedulesAvailable()" />
       <WorkbenchDataSync v-if="isLocalWorkbench()" />
+      <ServiceCapacity
+        v-if="isLocalWorkbench() && workbenchSchedulesAvailable()"
+      />
     </div>
     <HoppSmartConfirmModal
       :show="confirmRemove"

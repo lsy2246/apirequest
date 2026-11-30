@@ -143,6 +143,7 @@ model User {
   environments         UserEnvironment[]
   history              UserHistory[]
   userRequests         UserRequest[]
+  workbenchRequestCases WorkbenchRequestCases[]
   settings             UserSettings?
   verificationTokens   VerificationToken[]
   workbenchConfigs     WorkbenchConfig[]
@@ -267,6 +268,7 @@ model UserRequest {
   updatedOn    DateTime @updatedAt @db.Timestamptz(3)
 
   summary        UserRequestSummary?
+  workbenchCases WorkbenchRequestCases?
   userCollection UserCollection @relation(fields: [collectionID], references: [id], onDelete: Cascade)
   user           User           @relation(fields: [userUid], references: [uid], onDelete: Cascade)
 
@@ -312,6 +314,20 @@ model UserRequestSummary {
   @@index([userUid, collectionID, orderIndex, id])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "UserRequestSummary_title_trgm_idx")
   @@index([endpoint(ops: raw("gin_trgm_ops"))], type: Gin, map: "UserRequestSummary_endpoint_trgm_idx")
+}
+
+model WorkbenchRequestCases {
+  requestID String @id
+  ownerUid  String
+  value     String
+  summary   Json
+  revision  Int @default(1)
+  updatedOn DateTime @updatedAt @db.Timestamptz(3)
+
+  request UserRequest @relation(fields: [requestID], references: [id], onDelete: Cascade)
+  owner User @relation(fields: [ownerUid], references: [uid], onDelete: Cascade)
+
+  @@index([ownerUid])
 }
 
 model WorkspaceIndexRevision {

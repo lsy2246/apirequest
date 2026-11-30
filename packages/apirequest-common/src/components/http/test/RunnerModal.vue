@@ -579,6 +579,7 @@ const loadCollectionTree = async () => {
   try {
     const stored = useWorkbenchRequestCases()
     await stored.ready
+    await stored.loadRequests(collectRequestIDs(collectionTree.value))
     config.value.requestCases ??= snapshotCases(
       collectionCaseChoices([collectionTree.value], stored.cases.value)
     )

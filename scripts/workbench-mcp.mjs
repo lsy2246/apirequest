@@ -9,9 +9,9 @@ const objectSchema = (properties, required = []) => ({ type: 'object', propertie
 const entitySchema = { type: 'string', enum: entities, description: 'collection includes folders (parentID). request supports REST and GQL. documentation is a published doc. automation/load_test/websocket are saved configurations.' }
 export const tools = [
   { name: 'workbench_help', description: 'Read domain fields, examples and approval workflow. Call this before managing the workbench.', inputSchema: objectSchema({}), annotations: { readOnlyHint: true } },
-  { name: 'workbench_list', description: 'List existing configurations and stable IDs. Existing credentials are redacted. Follow nextOffset for pagination.', inputSchema: objectSchema({ entity: entitySchema, limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: { type: 'integer', minimum: 0 } }, ['entity']), annotations: { readOnlyHint: true } },
+  { name: 'workbench_list', description: 'List existing configurations and stable IDs. Existing credentials are redacted. Follow nextOffset for pagination.', inputSchema: objectSchema({ entity: entitySchema, limit: { type: 'integer', minimum: 1 }, offset: { type: 'integer', minimum: 0 } }, ['entity']), annotations: { readOnlyHint: true } },
   { name: 'workbench_get', description: 'Read a configuration by ID, including request headers/body/auth/scripts, folder properties or saved plan settings. Returns a revision and redacted data.', inputSchema: objectSchema({ entity: entitySchema, id: { type: 'string' } }, ['entity', 'id']), annotations: { readOnlyHint: true } },
-  { name: 'workbench_propose_change', description: 'Submit one create/update/delete and inspect the returned status. The owner must approve pending changes. All new changes, including deletions and documentation changes, may apply immediately under the owner policy. For update, data is a partial object patch; objects merge and arrays replace. Get field schemas/examples from workbench_help. Reuse the same idempotencyKey only when retrying exactly the same proposal.', inputSchema: objectSchema({ entity: entitySchema, operation: { type: 'string', enum: ['create', 'update', 'delete'] }, id: { type: 'string', description: 'Required for update/delete, from list/get. Omit for create.' }, data: { type: 'object', description: 'Entity fields from workbench_help. Omit for delete. Supply only changed fields on update. Never include [REDACTED].' }, reason: { type: 'string', minLength: 1, maxLength: 2000, description: 'Human-readable purpose for the approval preview.' }, idempotencyKey: { type: 'string', pattern: '^[\\w.-]{8,128}$', description: 'Unique operation identifier, e.g. a UUID. Reuse for transport retries only.' } }, ['entity', 'operation', 'reason', 'idempotencyKey']), annotations: { readOnlyHint: false, idempotentHint: true } },
+  { name: 'workbench_propose_change', description: 'Submit one create/update/delete and inspect the returned status. The owner must approve pending changes. All new changes, including deletions and documentation changes, may apply immediately under the owner policy. For update, data is a partial object patch; objects merge and arrays replace. Get field schemas/examples from workbench_help. Reuse the same idempotencyKey only when retrying exactly the same proposal.', inputSchema: objectSchema({ entity: entitySchema, operation: { type: 'string', enum: ['create', 'update', 'delete'] }, id: { type: 'string', description: 'Required for update/delete, from list/get. Omit for create.' }, data: { type: 'object', description: 'Entity fields from workbench_help. Omit for delete. Supply only changed fields on update. Never include [REDACTED].' }, reason: { type: 'string', minLength: 1, description: 'Human-readable purpose for the approval preview.' }, idempotencyKey: { type: 'string', pattern: '^[\\w.-]{8,128}$', description: 'Unique operation identifier, e.g. a UUID. Reuse for transport retries only.' } }, ['entity', 'operation', 'reason', 'idempotencyKey']), annotations: { readOnlyHint: false, idempotentHint: true } },
   { name: 'workbench_change_status', description: 'Check a proposal after user review. Only applied means successful. pending needs user review; conflict needs a new read/proposal. applying means completion is uncertain: inspect actual data, never blindly retry.', inputSchema: objectSchema({ proposalID: { type: 'string' } }, ['proposalID']), annotations: { readOnlyHint: true } },
 ]
 
@@ -73,10 +73,11 @@ export async function serve() {
   process.stdin.setEncoding('utf8')
   process.stdin.on('data', chunk => {
     buffer += chunk
-    // 限制单条消息及并发，避免无换行输入无限占用内存。
-    if (buffer.length > 1048576) { process.stderr.write('MCP input exceeded limit\n'); process.exitCode = 1; process.stdin.destroy(); return }
+    // 逐行检查，避免一次读取多个小消息时误判；上限覆盖可配置的单份配置大小。
+    const maxLineChars = 100 * 1024 * 1024
     let end
     while ((end = buffer.indexOf('\n')) !== -1) {
+      if (end > maxLineChars) { process.stderr.write('MCP input exceeded limit\n'); process.exitCode = 1; process.stdin.destroy(); return }
       const line = buffer.slice(0, end); buffer = buffer.slice(end + 1)
       if (!line.trim()) continue
       let msg
@@ -88,6 +89,7 @@ export async function serve() {
       if (msg?.id !== undefined) active.set(msg.id, controller)
       void handle(msg, controller.signal).then(result => { if (result && (msg?.id !== undefined || result.error?.code === -32600)) output({ jsonrpc: '2.0', id: msg?.id ?? null, ...result }) }).catch(() => { if (msg?.id !== undefined) output({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Internal error' } }) }).finally(() => active.delete(msg?.id))
     }
+    if (buffer.length > maxLineChars) { process.stderr.write('MCP input exceeded limit\n'); process.exitCode = 1; process.stdin.destroy() }
   })
   process.stdin.on('end', () => { for (const controller of active.values()) controller.abort() })
   process.once('SIGTERM', () => { for (const controller of active.values()) controller.abort(); process.stdin.destroy() })

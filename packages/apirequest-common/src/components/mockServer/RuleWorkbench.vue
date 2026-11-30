@@ -872,7 +872,9 @@
                     </div>
                   </div>
                   <p class="text-tiny text-secondaryLight">
-                    {{ t("mock_rule.file_limit") }}
+                    {{
+                      t("mock_rule.file_limit", { total: mockFilesLimitMiB })
+                    }}
                   </p>
                   <template v-if="step.file">
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1094,7 +1096,8 @@ import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import "./fields.css"
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
 import WorkbenchState from "~/components/workbench/State.vue"
-import { computed, ref } from "vue"
+import { computed, onMounted, ref } from "vue"
+import { readServiceCapacity } from "~/helpers/service-capacity"
 import { useI18n } from "~/composables/i18n"
 import RuleSelect from "~/components/workbench/Select.vue"
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
@@ -1433,12 +1436,22 @@ function fileSize(data: string) {
       ? `${(bytes / 1024).toFixed(1)} KiB`
       : `${(bytes / 1024 / 1024).toFixed(1)} MiB`
 }
+const mockFilesLimitMiB = ref(20)
+onMounted(() => {
+  void readServiceCapacity()
+    .then(({ values }) => {
+      mockFilesLimitMiB.value = values.mockFilesMiB
+    })
+    .catch(() => {})
+})
 function selectResponseFile(step: DraftStep, event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
-  if (file.size > 10 * 1024 * 1024) {
-    error.value = t("mock_rule.file_too_large")
+  if (file.size > mockFilesLimitMiB.value * 1024 * 1024) {
+    error.value = t("mock_rule.file_too_large", {
+      limit: mockFilesLimitMiB.value,
+    })
     input.value = ""
     return
   }

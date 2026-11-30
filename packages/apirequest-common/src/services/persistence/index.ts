@@ -325,6 +325,9 @@ export class PersistenceService extends Service {
       "persistence",
       "setupRESTCollectionsPersistence() loading REST collections"
     )
+    // Saved self-hosted collections come from the server. Current device-only
+    // drafts are restored by the remote collection store.
+    if (!window.__APIREQUEST_NATIVE__ && platform.auth.localSessionState) return
     const restLoadResult = await Store.get<any>(
       STORE_NAMESPACE,
       STORE_KEYS.REST_COLLECTIONS
@@ -384,10 +387,6 @@ export class PersistenceService extends Service {
     }
 
     restCollectionStore.subject$.subscribe(async ({ state }) => {
-      // Remote workspaces cache their small index and individual details in
-      // IndexedDB. Serializing the entire tree here blocks the main thread and
-      // exceeds localStorage's quota even after opening just a few folders.
-      if (!window.__APIREQUEST_NATIVE__ && platform?.auth.localSessionState?.value === "ready") return
       await Store.set(STORE_NAMESPACE, STORE_KEYS.REST_COLLECTIONS, state)
     })
   }

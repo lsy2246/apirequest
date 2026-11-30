@@ -37,15 +37,7 @@
       >
         <div
           class="flex min-w-0 flex-1 items-center justify-center"
-          @click="
-            () => {
-              if (props.data?.id && remoteFolderErrors.has(props.data.id)) {
-                void retryRemoteFolder(props.data.id).catch(console.error)
-                return
-              }
-              emit('toggle-children')
-            }
-          "
+          @click="emit('toggle-children')"
         >
           <span
             class="pointer-events-none flex items-center justify-center px-4"
@@ -85,21 +77,13 @@
         >
           <HoppSmartSpinner />
         </div>
-        <span
-          v-else-if="props.data?.id && remoteFolderErrors.has(props.data.id)"
-          class="pr-2 text-tiny text-red-400"
-          :title="remoteFolderErrors.get(props.data.id)"
-          >加载失败，点击重试</span
-        >
         <button
-          v-else-if="props.data?.id && remoteFolderHasMore(props.data.id)"
+          v-else-if="props.data?.id && remoteFolderErrors.has(props.data.id)"
           type="button"
-          class="pr-2 text-tiny text-secondaryLight hover:text-secondary"
-          @click.stop="
-            void ensureRemoteFolder(props.data.id, true).catch(console.error)
-          "
+          class="pr-2 text-tiny text-red-400"
+          @click.stop="void retryRemoteFolder(props.data.id).catch(console.error)"
         >
-          加载全部以编辑
+          重试
         </button>
         <div v-else-if="!unloaded" class="flex">
           <HoppButtonSecondary
@@ -314,6 +298,13 @@
           </span>
         </div>
       </div>
+      <p
+        v-if="props.data?.id && remoteFolderErrors.has(props.data.id)"
+        role="alert"
+        class="break-words px-4 pb-2 text-tiny text-red-400"
+      >
+        接口加载失败：{{ remoteFolderErrors.get(props.data.id) }}
+      </p>
     </div>
     <div
       v-if="isLastItem"
@@ -338,8 +329,6 @@ import { useDocumentationVisibility } from "~/composables/documentationVisibilit
 import { useGqlWorkspaceVisibility } from "~/composables/gqlWorkspaceVisibility"
 import { HoppCollection } from "@apirequest/data"
 import {
-  ensureRemoteFolder,
-  remoteFolderHasMore,
   remoteFolderLoading,
   remoteFolderErrors,
   retryRemoteFolder,

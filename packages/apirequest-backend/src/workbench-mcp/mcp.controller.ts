@@ -21,7 +21,11 @@ import {
   getLocalWorkspaceConfig,
   LOCAL_WORKSPACE_UID,
 } from 'src/auth/local-workspace/policy';
-import { CapacityRate, CapacityService, MIB } from 'src/capacity/capacity.service';
+import {
+  CapacityRate,
+  CapacityService,
+  MIB,
+} from 'src/capacity/capacity.service';
 import { AuthUser } from 'src/types/AuthUser';
 import { ThrottlerBehindProxyGuard } from 'src/guards/throttler-behind-proxy.guard';
 import { WorkbenchMcpService } from './mcp.service';
@@ -33,6 +37,7 @@ import { WorkbenchDataSyncService } from './data-sync.service';
 import { WorkspaceIndexService } from './workspace-index.service';
 import { AutomationWebhookService } from './automation-webhook.service';
 import { SiteSettingsService } from 'src/site-settings/site-settings.service';
+import { WorkbenchRequestCasesService } from './request-cases.service';
 
 type OwnerRequest = Request & { user: AuthUser; workbenchImportBytes?: number };
 @Controller({ path: 'workbench-mcp', version: '1' })
@@ -48,6 +53,7 @@ export class WorkbenchMcpController {
     private readonly webhooks: AutomationWebhookService,
     private readonly site: SiteSettingsService,
     private readonly capacity: CapacityService,
+    private readonly requestCases: WorkbenchRequestCasesService,
   ) {}
   private local(req: Request) {
     const policy = getLocalWorkspaceConfig(this.config);
@@ -79,6 +85,50 @@ export class WorkbenchMcpController {
     res.setHeader('Cache-Control', 'no-store');
     return this.service.state(req.user.uid);
   }
+  @Get('request-cases/all')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  allRequestCases(@Req() req: OwnerRequest) {
+    this.owner(req);
+    return this.requestCases.all(req.user.uid);
+  }
+  @Post('request-cases/catalog')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  requestCaseCatalog(
+    @Req() req: OwnerRequest,
+    @Body() body: { selectedRequestIDs?: unknown },
+  ) {
+    this.owner(req);
+    return this.requestCases.catalog(
+      req.user.uid,
+      body?.selectedRequestIDs ?? [],
+    );
+  }
+  @Post('request-cases/batch')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  requestCaseBatch(@Req() req: OwnerRequest, @Body() body: { ids?: unknown }) {
+    this.owner(req);
+    return this.requestCases.batch(req.user.uid, body?.ids);
+  }
+  @Get('request-cases/requests/:id')
+  @CapacityRate('workspaceReads')
+  @UseGuards(JwtAuthGuard)
+  requestCasesForRequest(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.requestCases.one(req.user.uid, id);
+  }
+  @Post('request-cases/requests/:id')
+  @UseGuards(JwtAuthGuard)
+  saveRequestCases(
+    @Req() req: OwnerRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    this.owner(req);
+    return this.requestCases.replace(req.user.uid, id, body);
+  }
   @Get('collections/index')
   @CapacityRate('batchReads')
   @UseGuards(JwtAuthGuard)
@@ -93,14 +143,20 @@ export class WorkbenchMcpController {
       ? `${isLazy ? 'lazy-' : ''}${await this.workspaceIndex.revision(req.user.uid)}`
       : undefined;
     res.setHeader('Cache-Control', 'private, no-cache');
-    res.setHeader('X-Workbench-Detail-Batch-Size', this.capacity.current.detailBatchSize);
+    res.setHeader(
+      'X-Workbench-Detail-Batch-Size',
+      this.capacity.current.detailBatchSize,
+    );
     if (req.headers['if-none-match'] === `W/"${currentRevision}"`) {
       res.setHeader('ETag', `W/"${currentRevision}"`);
       return res.status(304).end();
     }
     const data = await this.workspaceIndex.index(req.user.uid, isLazy);
     res.setHeader('ETag', `W/"${data.revision}"`);
-    return res.json({ ...data, detailBatchSize: this.capacity.current.detailBatchSize });
+    return res.json({
+      ...data,
+      detailBatchSize: this.capacity.current.detailBatchSize,
+    });
   }
   @Get('collections/folders/:id/requests')
   @CapacityRate('workspaceReads')
@@ -188,7 +244,8 @@ export class WorkbenchMcpController {
   syncWorkspace(@Req() req: OwnerRequest, @Body() body: unknown) {
     this.owner(req);
     const limitMiB = this.capacity.current.configImportMiB;
-    const bytes = req.workbenchImportBytes ?? Buffer.byteLength(JSON.stringify(body) ?? '');
+    const bytes =
+      req.workbenchImportBytes ?? Buffer.byteLength(JSON.stringify(body) ?? '');
     if (bytes > limitMiB * MIB)
       throw new PayloadTooLargeException({
         code: 'WORKSPACE_IMPORT_TOO_LARGE',
@@ -201,7 +258,12 @@ export class WorkbenchMcpController {
   @UseGuards(JwtAuthGuard)
   events(@Req() req: OwnerRequest, @Res() res: Response) {
     this.owner(req);
-    workbenchEvents.stream(req, res, req.user.uid, this.capacity.current.eventConnections);
+    workbenchEvents.stream(
+      req,
+      res,
+      req.user.uid,
+      this.capacity.current.eventConnections,
+    );
   }
   @Post('access')
   @UseGuards(JwtAuthGuard)
@@ -247,14 +309,22 @@ export class WorkbenchMcpController {
   ) {
     this.owner(req);
     entity(kind);
-    const pageSize = limit === undefined ? 100 : Number(limit);
+    const pageSize =
+      limit === undefined
+        ? Math.min(100, this.capacity.current.configPageSize)
+        : Number(limit);
     const start = offset === undefined ? 0 : Number(offset);
     if (
       (limit !== undefined && !/^\d+$/.test(limit)) ||
       (offset !== undefined && !/^\d+$/.test(offset)) ||
-      !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100 ||
-      !Number.isSafeInteger(start) || start < 0 || start > 100000
-    ) throw new BadRequestException('Invalid pagination');
+      !Number.isSafeInteger(pageSize) ||
+      pageSize < 1 ||
+      pageSize > this.capacity.current.configPageSize ||
+      !Number.isSafeInteger(start) ||
+      start < 0 ||
+      !Number.isSafeInteger(start + pageSize)
+    )
+      throw new BadRequestException('Invalid pagination');
     return this.domain.list(kind, req.user.uid, pageSize, start);
   }
   @Get('configs/:kind/:id')

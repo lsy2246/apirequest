@@ -8,6 +8,7 @@ import {
 import { MIB, type RelayCapacity } from 'src/capacity/capacity.service';
 import type { Response } from 'express';
 import { pipeline } from 'node:stream/promises';
+import { readFileSync } from 'node:fs';
 import { fetch, type Dispatcher } from 'undici';
 import { createLocalRelayDispatcher } from './local-relay-settings';
 
@@ -35,6 +36,8 @@ export async function relayLocalRequest(
   input: unknown,
   response: Response,
   capacity: RelayCapacity,
+  ownOrigin?: string,
+  ownCertificatePath?: string,
 ) {
   const maxBytes = capacity.relayBodyMiB * MIB;
   const tooLarge = () => new PayloadTooLargeException({
@@ -107,8 +110,8 @@ export async function relayLocalRequest(
   const cancel = new AbortController();
   const limit =
     typeof timeout === 'number' && Number.isInteger(timeout) && timeout > 0
-      ? Math.min(timeout, capacity.relayMaxTimeoutSeconds * 1000)
-      : capacity.relayDefaultTimeoutSeconds * 1000;
+      ? Math.min(timeout, capacity.relayTimeoutSeconds * 1000)
+      : capacity.relayTimeoutSeconds * 1000;
   const deadline = AbortSignal.timeout(limit);
   const disconnect = () => cancel.abort();
   response.once('close', disconnect);
@@ -117,7 +120,16 @@ export async function relayLocalRequest(
   let dispatcher: Dispatcher | undefined;
   try {
     const signal = AbortSignal.any([cancel.signal, deadline]);
-    dispatcher = createLocalRelayDispatcher(security, proxy, signal);
+    const ownCertificate =
+      ownCertificatePath && target.origin === ownOrigin && target.protocol === 'https:'
+        ? readFileSync(ownCertificatePath)
+        : undefined;
+    dispatcher = createLocalRelayDispatcher(
+      security,
+      proxy,
+      signal,
+      ownCertificate,
+    );
     // 只转发请求编辑器里的头部。工作台会话、请求地址和响应数据不写入日志。
     // 浏览器取消时中止上游读取。每次点击只发起一次请求。
     const upstream = await fetch(target, {

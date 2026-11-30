@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import type { PrismaService } from 'src/prisma/prisma.service';
-import { CapacityService, MIB } from './capacity.service';
+import { CapacityService, capacityLimit, MIB } from './capacity.service';
+import { safeJSON } from 'src/workbench-mcp/contract';
 
 function fixture(lan = false) {
   const base = lan ? 'https://192.168.1.12:3300' : 'http://127.0.0.1:3300';
@@ -50,6 +51,17 @@ describe('service capacity', () => {
     expect(service.current.relayConcurrency).toBe(2);
   });
 
+  it('applies a changed MCP payload limit immediately and restores the default', async () => {
+    const { service } = fixture();
+    await service.save(owner, { mcpConfigMiB: 1 }, 0);
+    expect(capacityLimit('mcpConfigMiB')).toBe(1);
+    expect(() => safeJSON({ data: '界'.repeat(350000) })).toThrow(
+      '单份配置内容超过上限',
+    );
+    await service.save(owner, {}, 1);
+    expect(() => safeJSON({ data: '界'.repeat(350000) })).not.toThrow();
+  });
+
   it('applies configured values above the former ranges and allows disabled rate groups on LAN', async () => {
     const { service } = fixture(true);
     const values = {
@@ -58,8 +70,7 @@ describe('service capacity', () => {
       rateWindowSeconds: 300,
       detailBatchSize: 10001,
       relayConcurrency: 129,
-      relayDefaultTimeoutSeconds: 360,
-      relayMaxTimeoutSeconds: 900,
+      relayTimeoutSeconds: 900,
       relayBodyMiB: 90,
       collectionImportMiB: 125,
       configImportMiB: 150,
@@ -79,16 +90,18 @@ describe('service capacity', () => {
     await expect(service.save(owner, { detailBatchSize: 0 }, 0)).rejects.toThrow('detailBatchSize');
     await expect(service.save(owner, { workspaceReads: -1 }, 0)).rejects.toThrow('workspaceReads');
     await expect(service.save(owner, { batchReads: 1.5 }, 0)).rejects.toThrow('batchReads');
+    await expect(service.save(owner, { workspaceImportEntries: 0 }, 0)).rejects.toThrow('workspaceImportEntries');
     await expect(service.save(owner, { rateWindowSeconds: 2147484 }, 0)).rejects.toThrow('rateWindowSeconds');
-    await expect(
-      service.save(owner, { relayMaxTimeoutSeconds: 3 }, 0),
-    ).rejects.toThrow('Default relay timeout');
+    await expect(service.save(owner, { relayTimeoutSeconds: 2147484 }, 0)).rejects.toThrow('relayTimeoutSeconds');
   });
 
   it('restores saved capacity values, including disabled rate groups on LAN', async () => {
     const { service, db } = fixture(true);
     db.findUnique.mockResolvedValueOnce({
-      value: JSON.stringify({ workspaceReads: 0, collectionImportMiB: 1 }),
+      value: JSON.stringify({
+        workspaceReads: 0,
+        collectionImportMiB: 1,
+      }),
       revision: 3,
     });
     await service.onModuleInit();
@@ -97,5 +110,11 @@ describe('service capacity', () => {
       'exceeds 1 MiB',
     );
     expect(service.view().revision).toBe(3);
+  });
+
+  it('rejects retired settings instead of silently accepting them', async () => {
+    const { service } = fixture();
+    await expect(service.save(owner, { relayMaxTimeoutSeconds: 600 }, 0)).rejects.toThrow('Unknown capacity setting');
+    await expect(service.save(owner, { mcpConfigChars: 512000 }, 0)).rejects.toThrow('Unknown capacity setting');
   });
 });

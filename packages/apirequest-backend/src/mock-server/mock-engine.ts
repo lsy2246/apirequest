@@ -7,6 +7,7 @@ import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
 import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
+import { capacityLimit, MIB } from 'src/capacity/capacity.service';
 const excludedHeaders = new Set([
   'connection',
   'content-length',
@@ -79,8 +80,7 @@ export type MockResponseFile = {
   disposition: 'inline' | 'attachment';
 };
 
-export const MAX_MOCK_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_MOCK_FILES_BYTES = 20 * 1024 * 1024;
+const mockFilesBytes = () => capacityLimit('mockFilesMiB') * MIB;
 export type Rule = {
   id: string;
   name: string;
@@ -191,7 +191,7 @@ function list(input: unknown, field: string, max: number): unknown[] {
 export function parseMockRules(input: unknown): Rule[] {
   const ids = new Set<string>();
   let fileBytes = 0;
-  const rules = list(input, 'rules', 1000).map((item): Rule => {
+  const rules = list(input, 'rules', capacityLimit('mockRuleCount')).map((item): Rule => {
     const rule = object(item, 'rule');
     const id = string(rule.id, 'id', 64);
     if (!/^[a-z0-9-]{8,64}$/i.test(id) || ids.has(id)) invalid('id');
@@ -393,18 +393,18 @@ export function parseMockRules(input: unknown): Rule[] {
         const data = string(
           raw.data,
           'file data',
-          Math.ceil(MAX_MOCK_FILE_BYTES / 3) * 4,
+          Math.ceil(mockFilesBytes() / 3) * 4,
         );
         if (data.length % 4 || /[^A-Za-z0-9+/=]/.test(data))
           invalid('file data');
         const bytes = Buffer.from(data, 'base64');
         if (
-          bytes.length > MAX_MOCK_FILE_BYTES ||
+          bytes.length > mockFilesBytes() ||
           bytes.toString('base64') !== data
         )
           invalid('file data');
         fileBytes += bytes.length;
-        if (fileBytes > MAX_MOCK_FILES_BYTES) invalid('files exceed 20 MiB');
+        if (fileBytes > mockFilesBytes()) invalid('files exceed configured limit');
         const disposition = raw.disposition;
         if (disposition !== 'inline' && disposition !== 'attachment')
           invalid('file disposition');
@@ -486,8 +486,8 @@ export function parseMockRules(input: unknown): Rule[] {
       ...(file ? { file: { ...file, data: '' } } : {}),
     })),
   }));
-  if (Buffer.byteLength(JSON.stringify(metadata)) > 1024 * 1024)
-    invalid('rules exceed 1 MiB');
+  if (Buffer.byteLength(JSON.stringify(metadata)) > capacityLimit('mockRulesMiB') * MIB)
+    invalid('rules exceed configured limit');
   return rules;
 }
 
@@ -1077,7 +1077,7 @@ export function ruleFromLog(log: any): Rule {
             : null;
     if (!decode) invalid('unsupported content encoding');
     try {
-      const body = decode(bytes, { maxOutputLength: MAX_MOCK_FILE_BYTES });
+      const body = decode(bytes, { maxOutputLength: mockFilesBytes() });
       const text = body.toString('utf8');
       response =
         Buffer.from(text).equals(body) && !text.includes('\0')

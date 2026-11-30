@@ -32,7 +32,9 @@
         :request="tab.document.request"
         :request-id="
           tab.document.saveContext && !tab.document.saveContext.exampleID
-            ? (tab.document.request._ref_id ?? tab.document.request.id)
+            ? nativeCases
+              ? (tab.document.request._ref_id ?? tab.document.request.id)
+              : tab.document.request.id
             : undefined
         "
         :inherited="tab.document.inheritedProperties"
@@ -93,6 +95,11 @@ import {
 } from "~/newstore/environments"
 import { getEffectiveVariablesForRequest } from "~/helpers/utils/environments"
 import { useDocumentationVisibility } from "~/composables/documentationVisibility"
+import { platform } from "~/platform"
+
+const nativeCases = !!(
+  import.meta.env.VITE_WORKBENCH_NATIVE || platform.localDesktop
+)
 
 const props = defineProps<{ modelValue: HoppTab<HoppRequestDocument> }>()
 

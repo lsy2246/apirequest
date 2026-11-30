@@ -6,10 +6,12 @@ import { Subject } from "rxjs"
 import { PersistenceService, STORE_KEYS, STORE_NAMESPACE } from "../index"
 import { Store } from "~/kernel/store"
 import { restCollectionStore, setRESTCollections } from "~/newstore/collections"
+import { platform } from "~/platform"
 
 vi.mock("~/kernel/store", () => ({
   Store: { get: vi.fn(), set: vi.fn(), remove: vi.fn(), init: vi.fn() },
 }))
+vi.mock("~/platform", () => ({ platform: { auth: { localSessionState: undefined } } }))
 vi.mock("~/services/tab/workspace-tabs", () => ({
   WorkspaceTabsService: class {},
 }))
@@ -46,6 +48,7 @@ const service = () =>
 describe("current collection persistence", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    ;(platform.auth as any).localSessionState = undefined
     vi.mocked(Store.set).mockResolvedValue(E.right(undefined))
     ;(restCollectionStore as any).subject$ = new Subject()
   })
@@ -63,6 +66,13 @@ describe("current collection persistence", () => {
       expect(Store.set).not.toHaveBeenCalled()
     }
   )
+  it("does not read legacy browser collections for the self-hosted web workspace", async () => {
+    ;(platform.auth as any).localSessionState = { value: "ready" }
+    await service().setupRESTCollectionsPersistence()
+    expect(Store.get).not.toHaveBeenCalled()
+    expect(setRESTCollections).not.toHaveBeenCalled()
+    expect(Store.set).not.toHaveBeenCalled()
+  })
   it("backs up unsupported web data without overwriting it", async () => {
     const old = [{ ...fixture(), v: 11 }]
     vi.mocked(Store.get).mockResolvedValue(E.right(old))

@@ -7,7 +7,29 @@ import AutomationSchedule from "../AutomationSchedule.vue"
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   scheduling: true,
+  native: true,
   caseData: {} as Record<string, unknown[]>,
+  tree: [] as any[],
+  catalogTree: [] as any[],
+  catalog: vi.fn(),
+}))
+vi.mock("~/platform", () => ({
+  platform: {
+    get localDesktop() {
+      return mocks.native
+    },
+  },
+}))
+vi.mock("~/helpers/remote-collections", () => ({
+  buildRemoteCollectionTree: () => mocks.catalogTree,
+}))
+vi.mock("~/helpers/service-capacity", () => ({
+  readServiceCapacity: async () => ({
+    values: {
+      automationMaxIterations: 1000,
+      automationMaxDelaySeconds: 60,
+    },
+  }),
 }))
 vi.mock("../NotificationChannelPicker.vue", async () => {
   const { defineComponent, h } = await import("vue")
@@ -30,7 +52,10 @@ vi.mock("~/composables/workbenchRequestCases", async () => {
   }
 })
 vi.mock("~/helpers/workbench-mcp", () => ({
-  workbenchMcpAPI: mocks.api,
+  workbenchMcpAPI: (path: string, ...args: unknown[]) =>
+    path === "request-cases/catalog"
+      ? mocks.catalog(path, ...args)
+      : mocks.api(path, ...args),
   workbenchSchedulesAvailable: () => mocks.scheduling,
 }))
 vi.mock("~/composables/i18n", () => ({ useI18n: () => (key: string) => key }))
@@ -38,36 +63,7 @@ vi.mock("~/composables/workbenchCollections", async () => {
   const { ref } = await import("vue")
   return {
     useWorkbenchCollections: () => ({
-      collections: ref([
-        {
-          id: "group",
-          name: "Group",
-          requests: [],
-          folders: [
-            {
-              id: "nested",
-              name: "Nested",
-              requests: [{ id: "request", name: "Request", method: "GET" }],
-              folders: [],
-            },
-          ],
-        },
-        {
-          id: "other-group",
-          _ref_id: "local-group",
-          name: "Other group",
-          requests: [
-            {
-              id: "other",
-              _ref_id: "local-request",
-              name: "Other request",
-              method: "GET",
-            },
-            { id: "empty", name: "No cases", method: "GET" },
-          ],
-          folders: [],
-        },
-      ]),
+      collections: ref(mocks.tree),
     }),
   }
 })
@@ -182,6 +178,38 @@ async function choose(target: HTMLElement, label: string, value: string) {
   await nextTick()
 }
 beforeEach(() => {
+  mocks.tree = [
+    {
+      id: "group",
+      name: "Group",
+      requests: [],
+      folders: [
+        {
+          id: "nested",
+          name: "Nested",
+          requests: [{ id: "request", name: "Request", method: "GET" }],
+          folders: [],
+        },
+      ],
+    },
+    {
+      id: "other-group",
+      _ref_id: "local-group",
+      name: "Other group",
+      requests: [
+        {
+          id: "other",
+          _ref_id: "local-request",
+          name: "Other request",
+          method: "GET",
+        },
+        { id: "empty", name: "No cases", method: "GET" },
+      ],
+      folders: [],
+    },
+  ]
+  mocks.catalogTree = mocks.tree
+  mocks.native = true
   mocks.caseData = {
     request: [
       { ...newRequestCase(), id: "case-first", name: "First case" },
@@ -191,6 +219,11 @@ beforeEach(() => {
   }
   mocks.scheduling = true
   mocks.api.mockResolvedValue({})
+  mocks.catalog.mockImplementation(async () => ({
+    index: {},
+    cases: mocks.caseData,
+    revisions: {},
+  }))
 })
 afterEach(() => {
   apps.splice(0).forEach((app) => app.unmount())
@@ -214,6 +247,53 @@ async function expandAll(target: HTMLElement) {
 }
 
 describe("hierarchical automation plan editor", () => {
+  it("opens saved plan cases from the server snapshot when the navigation tree and browser store are empty", async () => {
+    mocks.native = false
+    mocks.caseData = {}
+    mocks.tree = mocks.tree.map((folder) => ({
+      ...folder,
+      requests: [],
+      folders: folder.folders.map((child: any) => ({ ...child, requests: [] })),
+    }))
+    const entry = { ...newRequestCase(), id: "saved-case", name: "Saved case" }
+    const target = mount({
+      plan: {
+        ...plan,
+        config: {
+          ...plan.config,
+          selectedRequestIDs: ["request"],
+          selectedCaseIDs: [entry.id],
+          requestCases: { request: [entry] },
+        },
+      },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(mocks.catalog).toHaveBeenCalledWith("request-cases/catalog", {
+      selectedRequestIDs: ["request"],
+    })
+    expect(target.textContent).toContain("collection_runner.select_all · 1 / 1")
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1].config).toMatchObject({
+      selectedCaseIDs: ["saved-case"],
+      selectedRequestIDs: ["request"],
+    })
+    expect(mocks.api.mock.calls[0][1].config.requestCases).toBeUndefined()
+  })
+
+  it("shows a retry when the case catalog fails", async () => {
+    mocks.native = false
+    mocks.catalog.mockRejectedValueOnce(new Error("offline"))
+    const target = mount({ plan })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(target.textContent).toContain("offline")
+    expect(target.textContent).not.toContain("collection_runner.select_all")
+    Array.from(target.querySelectorAll("button"))
+      .find((button) => button.textContent === "action.retry")!
+      .click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(target.textContent).toContain("collection_runner.select_all")
+  })
+
   it("keeps Webhook summary and error-detail preferences independently when saving", async () => {
     const target = mount({ plan })
     const toggle = (label: string) =>

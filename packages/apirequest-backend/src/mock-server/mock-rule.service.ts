@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { capacityLimit } from 'src/capacity/capacity.service';
 import {
   RuleSet,
   IncomingMock,
@@ -27,7 +28,6 @@ export {
   selectMockStep,
   sseEvents,
   summarizeMockRules,
-  MAX_MOCK_FILE_BYTES,
 } from './mock-engine';
 function invalid(field: string): never {
   throw new BadRequestException(`Invalid Mock rule field: ${field}`);
@@ -184,10 +184,10 @@ export class MockRuleService {
         );
       if (
         target?.ruleSet?.kind === 'single' ||
-        (target?.ruleSet?.rules.length ?? 0) >= 1000
+        (target?.ruleSet?.rules.length ?? 0) >= capacityLimit('mockRuleCount')
       )
         throw new BadRequestException(
-          'Choose a Mock collection with fewer than 1000 rules',
+          `Choose a Mock collection with fewer than ${capacityLimit('mockRuleCount')} rules`,
         );
       const rule = source.ruleSet.rules.find((rule) => rule.id === ruleID);
       if (!rule) throw new NotFoundException('Mock rule not found');

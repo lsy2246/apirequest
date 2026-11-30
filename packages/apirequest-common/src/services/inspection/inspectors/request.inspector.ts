@@ -85,7 +85,7 @@ export class RequestInspectorService extends Service implements Inspector {
     {
       matcher: (req) => {
         const index = req.headers.findIndex((h) =>
-          h.key.toLowerCase().includes("cookie")
+          h.active !== false && h.key.toLowerCase() === "cookie"
         )
         return index !== -1 ? { index, key: req.headers[index].key } : null
       },
@@ -169,7 +169,7 @@ export class RequestInspectorService extends Service implements Inspector {
 
         // Cookie header check
         const cookieIndex = gqlReq.headers.findIndex((h) =>
-          h.key.toLowerCase().includes("cookie")
+          h.active !== false && h.key.toLowerCase() === "cookie"
         )
         if (cookieIndex !== -1 && !capabilities?.advanced.has("cookies")) {
           results.push({

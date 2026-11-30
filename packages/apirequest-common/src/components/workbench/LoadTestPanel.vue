@@ -182,7 +182,8 @@
 </template>
 <script setup lang="ts">
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
-import { computed, onBeforeUnmount, reactive, ref, shallowRef } from "vue"
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue"
+import { readServiceCapacity } from "~/helpers/service-capacity"
 import { useService } from "dioc/vue"
 import type { HoppRESTRequest } from "@apirequest/data"
 import { cloneDeep } from "lodash-es"
@@ -196,6 +197,7 @@ import type { HoppInheritedProperty } from "~/helpers/types/HoppInheritedPropert
 import {
   LOAD_TEST_LIMITS,
   LoadTestRunner,
+  setLoadTestLimits,
   validateLoadTestConfig,
   type LoadTestConfig,
   type LoadTestReport,
@@ -217,6 +219,17 @@ const props = defineProps<{
   initialConfig?: Partial<LoadTestConfig>
 }>()
 const t = useI18n()
+onMounted(() => {
+  void readServiceCapacity().then(({ values }) => {
+    setLoadTestLimits({
+      concurrency: values.loadMaxConcurrency,
+      requests: values.loadMaxRequests,
+      durationSeconds: values.loadMaxDurationSeconds,
+      timeoutMs: values.loadMaxTimeoutMs,
+      attempts: values.loadMaxAttempts,
+    })
+  }).catch(() => {})
+})
 const interceptor = useService(KernelInterceptorService)
 const { add } = useWorkbenchReports()
 const config = reactive<LoadTestConfig>({

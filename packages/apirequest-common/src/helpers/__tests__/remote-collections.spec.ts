@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { getDefaultGQLRequest, getDefaultRESTRequest, type HoppCollection } from "@apirequest/data"
+import { getDefaultGQLRequest, getDefaultRESTRequest, makeCollection, type HoppCollection } from "@apirequest/data"
 import { assertCollectionLoaded, assertCollectionRequestLoaded, collectPendingCollections, isCollectionRequestSummary, mergePendingCollections } from "../collection-summary"
 import type { RemoteCollectionIndex } from "../remote-collections"
 
@@ -15,6 +15,7 @@ vi.mock("~/newstore/collections", () => ({
   setRESTCollections: (tree: HoppCollection[]) => { mocks.state.value.state = tree; mocks.set(tree) },
 }))
 vi.mock("../remote-collection-cache", () => ({ readCollectionCache: mocks.read, writeCollectionCache: mocks.write }))
+vi.mock("../service-capacity", () => ({ readServiceCapacity: vi.fn().mockResolvedValue({ values: { workspaceReads: 0, rateWindowSeconds: 10 } }) }))
 
 const snapshot = (): RemoteCollectionIndex => ({
   schemaVersion: 1, revision: "index-1",
@@ -62,17 +63,33 @@ describe("remote collection detail loading", () => {
     expect(() => assertCollectionLoaded(tree[0])).toThrow("详情尚未加载")
   })
 
-  it("shows a cached index before validation finishes and never downloads full details at startup", async () => {
+  it("does not show a stored index when the server cannot be reached", async () => {
     mocks.read.mockImplementation((store, key) => Promise.resolve(key === "workspace" ? snapshot() : undefined))
-    let complete!: (value: unknown) => void
-    mocks.get.mockReturnValue(new Promise((resolve) => { complete = resolve }))
-    await remote.initRemoteCollectionIndex()
-    expect(mocks.state.value.state[0].folders[0].requests).toHaveLength(1)
+    mocks.get.mockRejectedValueOnce(new Error("offline"))
+    await expect(remote.initRemoteCollectionIndex()).rejects.toThrow("offline")
+    expect(mocks.state.value.state).toEqual([])
+    expect(remote.remoteCollectionIndexError.value).toBe("offline")
+    expect(mocks.read).not.toHaveBeenCalledWith("index", "workspace")
     expect(mocks.get).toHaveBeenCalledTimes(1)
     expect(mocks.get.mock.calls[0][0]).toMatch(/collections\/index$/)
     expect(mocks.post).not.toHaveBeenCalled()
-    complete({ status: 304 })
+    mocks.get.mockResolvedValueOnce({ status: 200, data: snapshot() })
     await remote.refreshRemoteCollectionIndex()
+    expect(mocks.state.value.state[0].folders[0].requests).toHaveLength(1)
+    expect(remote.remoteCollectionIndexError.value).toBeNull()
+  })
+
+  it("retains device-only drafts while the server index is unavailable", async () => {
+    const draft = makeCollection({
+      name: "Draft", folders: [], requests: [getDefaultRESTRequest()],
+      description: null, auth: { authType: "inherit", authActive: true },
+      headers: [], variables: [], preRequestScript: "", testScript: "",
+    })
+    mocks.read.mockImplementation((_store, key) => Promise.resolve(key === "pending" ? [draft] : snapshot()))
+    mocks.get.mockRejectedValueOnce(new Error("offline"))
+    await expect(remote.initRemoteCollectionIndex()).rejects.toThrow("offline")
+    expect(mocks.state.value.state).toEqual([draft])
+    expect(mocks.read).not.toHaveBeenCalledWith("index", "workspace")
   })
 
   it("opens with folders only and loads a folder across cursor pages", async () => {
@@ -95,6 +112,28 @@ describe("remote collection detail loading", () => {
     expect(mocks.get.mock.calls.at(-1)?.[1]?.params).toMatchObject({ cursorID: "one" })
     expect(remote.remoteFolderHasMore("folder")).toBe(false)
     expect(mocks.get).toHaveBeenCalledTimes(3)
+  })
+
+  it("resumes automatic folder loading from the failed page on retry", async () => {
+    mocks.get.mockResolvedValueOnce({ status: 200, data: {
+      ...snapshot(), revision: "lazy-index-1", lazyRequests: true, requests: [],
+    } })
+    await remote.initRemoteCollectionIndex()
+    mocks.get.mockResolvedValueOnce({ data: {
+      revision: "lazy-index-1", requests: [snapshot().requests[0]],
+      nextCursor: { orderIndex: 0, id: "one" },
+    } }).mockRejectedValueOnce(new Error("network down"))
+    await expect(remote.ensureRemoteFolder("folder", true)).rejects.toThrow("network down")
+    expect(remote.remoteFolderErrors.get("folder")).toBe("network down")
+    expect(remote.remoteFolderHasMore("folder")).toBe(true)
+    expect(mocks.state.value.state[0].folders[0].requests[0].name).toBe("One")
+    mocks.get.mockResolvedValueOnce({ data: {
+      revision: "lazy-index-1", requests: [], nextCursor: null,
+    } })
+    await remote.retryRemoteFolder("folder")
+    expect(mocks.get.mock.calls.at(-1)?.[1]?.params).toMatchObject({ cursorID: "one" })
+    expect(remote.remoteFolderErrors.has("folder")).toBe(false)
+    expect(remote.remoteFolderHasMore("folder")).toBe(false)
   })
 
   it("locates an unloaded nested request beyond the first page using its ID", async () => {
@@ -313,7 +352,7 @@ describe("remote collection detail loading", () => {
     expect(isCollectionRequestSummary(full)).toBe(false)
     expect(mocks.get).toHaveBeenCalledTimes(1)
     expect(mocks.state.value.state[0].folders[0].requests[0]).toBe(full)
-    expect(mocks.write).toHaveBeenCalledWith("requests", "one", expect.objectContaining({ revision: "v1", request: full }))
+    expect(mocks.write).not.toHaveBeenCalledWith("requests", "one", expect.anything())
   })
 
   it("hydrates a single indexed request while retaining other tree branches", async () => {
@@ -344,15 +383,15 @@ describe("remote collection detail loading", () => {
     expect(mocks.state.value.state[0].requests[0]).toBe(originalRootRequest)
   })
 
-  it("reuses a matching cached detail and fetches a detail whose version has changed", async () => {
+  it("fetches details from the server and reuses them only in memory", async () => {
     const tree = install()
     mocks.read.mockResolvedValue({ revision: "v1", request: detail().request })
-    await remote.ensureRemoteRequest(tree[0].folders[0].requests[0])
-    expect(mocks.get).not.toHaveBeenCalled()
-    mocks.read.mockResolvedValue({ revision: "old", request: detail("two").request })
-    mocks.get.mockResolvedValue({ data: detail("two") })
-    expect(await remote.ensureRemoteRequest(tree[0].requests[0])).toHaveProperty("query", "query { preserved }")
+    mocks.get.mockResolvedValue({ data: detail() })
+    const summary = tree[0].folders[0].requests[0]
+    await remote.ensureRemoteRequest(summary)
+    await remote.ensureRemoteRequest(summary)
     expect(mocks.get).toHaveBeenCalledTimes(1)
+    expect(mocks.read).not.toHaveBeenCalledWith("requests", "one")
   })
 
   it("hydrates a whole subtree in one batch for export/run, including GraphQL requests", async () => {
@@ -367,7 +406,7 @@ describe("remote collection detail loading", () => {
     expect(mocks.get).not.toHaveBeenCalled()
   })
 
-  it("recovers a corrupt detail cache by fetching the authoritative request", async () => {
+  it("ignores a corrupt persistent detail and fetches the authoritative request", async () => {
     const tree = install()
     mocks.read.mockResolvedValue({ revision: "v1", request: { broken: true } })
     mocks.get.mockResolvedValue({ data: detail() })
@@ -422,5 +461,50 @@ describe("remote collection detail loading", () => {
     expect(JSON.stringify(pending)).not.toContain("__workbenchSummary")
     const merged = mergePendingCollections(remote.buildRemoteCollectionTree(snapshot()), pending)
     expect(merged[0].folders[0].requests.map((request: HoppCollection["requests"][number]) => request.name)).toEqual(["One", "Not uploaded"])
+  })
+
+  it("keeps drafts when their saved parent folder was deleted", () => {
+    const draft = { ...getDefaultRESTRequest(), _ref_id: "local-draft", name: "Draft" }
+    const oldParent = makeCollection({
+      name: "Deleted folder", id: "deleted", folders: [], requests: [draft],
+      description: null, auth: { authType: "inherit", authActive: true },
+      headers: [], variables: [], preRequestScript: "", testScript: "",
+    })
+    const pending = collectPendingCollections([oldParent])
+    expect(mergePendingCollections([], pending, false)[0].id).toBe("deleted")
+    const recovered = mergePendingCollections([], pending)
+    expect(recovered[0].id).toBeUndefined()
+    expect(recovered[0]._ref_id).not.toBe(oldParent._ref_id)
+    expect(recovered[0].requests).toEqual([draft])
+    expect(mergePendingCollections([], collectPendingCollections(recovered))).toHaveLength(1)
+    const oldNested = { ...oldParent, requests: [], folders: [{ ...oldParent, id: "nested", requests: [draft] }] }
+    const serverRoot = { ...oldParent, id: "root", folders: [], requests: [] }
+    const merged = mergePendingCollections([serverRoot], collectPendingCollections([{ ...serverRoot, folders: [oldNested] }]))
+    expect(merged[0].folders[0].id).toBeUndefined()
+    expect(merged[0].folders[0].folders[0].id).toBeUndefined()
+    expect(merged[0].folders[0]._ref_id).not.toBe(oldNested._ref_id)
+    expect(merged[0].folders[0].folders[0].requests).toEqual([draft])
+  })
+
+  it("paces folder reads from the active service rate instead of a fixed delay", async () => {
+    const opening = { ...snapshot(), revision: "lazy-index-1", lazyRequests: true, requests: [] }
+    mocks.get.mockResolvedValueOnce({ status: 200, data: opening })
+    await remote.initRemoteCollectionIndex()
+    remote.setFolderRequestRate(2, 1)
+    mocks.get.mockResolvedValue({ data: { revision: "lazy-index-1", requests: [], nextCursor: null } })
+    vi.useFakeTimers()
+    try {
+      const first = remote.ensureRemoteFolder("root")
+      const second = remote.ensureRemoteFolder("folder")
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mocks.get).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(499)
+      expect(mocks.get).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      await Promise.all([first, second])
+      expect(mocks.get).toHaveBeenCalledTimes(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

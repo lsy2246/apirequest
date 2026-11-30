@@ -13,14 +13,15 @@ import { parseOptions } from '../mock-server/mock-engine';
 import { workbenchEvents } from '../workbench-events';
 import { PubSubService } from 'src/pubsub/pubsub.service';
 import { TopicDef } from 'src/pubsub/topicsDefs';
+import { capacityLimit, MIB } from 'src/capacity/capacity.service';
 import {
   HoppCollection,
   HoppRESTRequest,
   HoppGQLRequest,
   Environment,
+  CaseSchema,
 } from '@apirequest/data';
 
-const LIMIT = 90 * 1024 * 1024;
 type Flow = {
   uid: string;
   server: Server;
@@ -88,7 +89,8 @@ export class WorkbenchDataSyncService {
     }
     if (
       body.body !== undefined &&
-      (typeof body.body !== 'string' || Buffer.byteLength(body.body) > LIMIT)
+      (typeof body.body !== 'string' ||
+        Buffer.byteLength(body.body) > capacityLimit('syncFileMiB') * MIB)
     )
       throw new BadRequestException('同步文件过大');
     try {
@@ -97,14 +99,14 @@ export class WorkbenchDataSyncService {
         headers,
         body: body.body,
         redirect: 'manual',
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(capacityLimit('syncTimeoutSeconds') * 1000),
       });
       const chunks: Uint8Array[] = [];
       let size = 0;
       if (response.body)
         for await (const chunk of response.body) {
           size += chunk.byteLength;
-          if (size > LIMIT) {
+          if (size > capacityLimit('syncFileMiB') * MIB) {
             await response.body.cancel().catch(() => {});
             throw new Error('同步文件超过大小限制');
           }
@@ -209,10 +211,15 @@ export class WorkbenchDataSyncService {
       await Promise.all([
         this.prisma.userCollection.count({ where }),
         this.prisma.userRequest.count({ where }),
-        this.prisma.userEnvironment.count({ where: { ...where, isGlobal: false } }),
+        this.prisma.userEnvironment.count({
+          where: { ...where, isGlobal: false },
+        }),
         this.prisma.workbenchConfig.groupBy({
           by: ['kind'],
-          where: { ownerUid: uid, kind: { in: ['automation', 'load_test', 'websocket'] } },
+          where: {
+            ownerUid: uid,
+            kind: { in: ['automation', 'load_test', 'websocket'] },
+          },
           _count: { _all: true },
         }),
         this.prisma.mockServer.count({ where: this.mockWhere(uid) }),
@@ -220,7 +227,11 @@ export class WorkbenchDataSyncService {
     const countPlan = (kind: string) =>
       plans.find((plan) => plan.kind === kind)?._count._all ?? 0;
     return {
-      interfaces: collections + requests + countPlan('load_test') + countPlan('websocket'),
+      interfaces:
+        collections +
+        requests +
+        countPlan('load_test') +
+        countPlan('websocket'),
       environments: environments + 1,
       automation: countPlan('automation'),
       mock: mocks,
@@ -229,21 +240,28 @@ export class WorkbenchDataSyncService {
 
   async extras(uid: string, selection?: string) {
     const kinds = ['automation', 'load_test', 'websocket', 'mock'];
-    if (selection !== undefined && (typeof selection !== 'string' || selection.length > 40))
+    if (
+      selection !== undefined &&
+      (typeof selection !== 'string' || selection.length > 40)
+    )
       throw new BadRequestException('Invalid configuration types');
     const wanted = selection === undefined ? kinds : selection.split(',');
     if (wanted.some((kind) => !kinds.includes(kind)))
       throw new BadRequestException('Invalid configuration types');
     const planKinds = wanted.filter((kind) => kind !== 'mock');
     const [plans, mocks] = await Promise.all([
-      planKinds.length ? this.prisma.workbenchConfig.findMany({
-        where: { ownerUid: uid, kind: { in: planKinds } },
-        orderBy: { id: 'asc' },
-      }) : [],
-      wanted.includes('mock') ? this.prisma.mockServer.findMany({
-        where: this.mockWhere(uid),
-        orderBy: { id: 'asc' },
-      }) : [],
+      planKinds.length
+        ? this.prisma.workbenchConfig.findMany({
+            where: { ownerUid: uid, kind: { in: planKinds } },
+            orderBy: { id: 'asc' },
+          })
+        : [],
+      wanted.includes('mock')
+        ? this.prisma.mockServer.findMany({
+            where: this.mockWhere(uid),
+            orderBy: { id: 'asc' },
+          })
+        : [],
     ]);
     return [
       ...plans.map((row) => {
@@ -277,7 +295,10 @@ export class WorkbenchDataSyncService {
     ];
   }
   validate(body: any) {
-    if (!Array.isArray(body?.entries) || body.entries.length > 2000)
+    if (
+      !Array.isArray(body?.entries) ||
+      body.entries.length > capacityLimit('workspaceImportEntries')
+    )
       throw new BadRequestException('无效的配置列表');
     for (const entry of body.entries) {
       if (
@@ -328,7 +349,10 @@ export class WorkbenchDataSyncService {
     return { valid: true };
   }
   async importWorkspace(uid: string, body: any) {
-    if (!Array.isArray(body?.entries) || body.entries.length > 20000)
+    if (
+      !Array.isArray(body?.entries) ||
+      body.entries.length > capacityLimit('workspaceImportEntries')
+    )
       throw new BadRequestException('无效的配置列表');
     const entries = body.entries;
     for (const e of entries)
@@ -446,6 +470,11 @@ export class WorkbenchDataSyncService {
               !ids[e.parent]
             )
               throw new BadRequestException('无效的接口配置或缺少所属集合');
+            const parsedCases = CaseSchema.array().safeParse(
+              e.data?.cases ?? [],
+            );
+            if (!parsedCases.success)
+              throw new BadRequestException('无效的接口用例');
             const id = ids[e.id] ?? e.id.slice(8),
               previous = await tx.userRequest.findUnique({ where: { id } }),
               collectionID = ids[e.parent];
@@ -481,6 +510,28 @@ export class WorkbenchDataSyncService {
               update: { title: e.name, request: request },
             });
             ids[e.id] = id;
+            await tx.workbenchRequestCases.upsert({
+              where: { requestID: id },
+              create: {
+                requestID: id,
+                ownerUid: uid,
+                value: encrypt(JSON.stringify(parsedCases.data)),
+                summary: parsedCases.data.map(({ id, name, timeoutMs }) => ({
+                  id,
+                  name,
+                  ...(timeoutMs ? { timeoutMs } : {}),
+                })),
+              },
+              update: {
+                value: encrypt(JSON.stringify(parsedCases.data)),
+                summary: parsedCases.data.map(({ id, name, timeoutMs }) => ({
+                  id,
+                  name,
+                  ...(timeoutMs ? { timeoutMs } : {}),
+                })),
+                revision: { increment: 1 },
+              },
+            });
             events.push({
               topic: `user_request/${uid}/${previous ? 'updated' : 'created'}`,
               data: { ...saved, request: JSON.stringify(saved.request) },
@@ -637,7 +688,7 @@ export class WorkbenchDataSyncService {
           }
           if (body.dryRun === true) throw validationOnly;
         },
-        { timeout: 30000 },
+        { timeout: capacityLimit('workspaceImportTimeoutSeconds') * 1000 },
       );
     } catch (error) {
       if (error !== validationOnly) throw error;

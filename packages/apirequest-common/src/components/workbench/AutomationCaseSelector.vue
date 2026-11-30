@@ -134,9 +134,10 @@
 <script setup lang="ts">
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
 import { computed, ref, watch } from "vue"
-import type { CaseMap, HoppCollection } from "@apirequest/data"
+import type { HoppCollection } from "@apirequest/data"
 import {
   automationCaseTree,
+  type RequestCaseSummary,
   type AutomationCaseNode,
 } from "~/helpers/request-cases/automation"
 import { useI18n } from "~/composables/i18n"
@@ -146,7 +147,7 @@ import IconFlaskConical from "~icons/lucide/flask-conical"
 
 const props = defineProps<{
   collections: HoppCollection[]
-  cases: CaseMap
+  cases: Readonly<Record<string, readonly RequestCaseSummary[]>>
   modelValue?: string[]
 }>()
 const emit = defineEmits<{ (e: "update:modelValue", ids: string[]): void }>()

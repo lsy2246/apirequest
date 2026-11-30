@@ -1,7 +1,8 @@
 import axios from "axios"
 import { serviceLimitMessage } from "./service-limit-error"
+import { readServiceCapacity } from "./service-capacity"
 import { HoppCollection, HoppGQLRequest, HoppRESTRequest, makeCollection } from "@apirequest/data"
-import { reactive } from "vue"
+import { reactive, ref } from "vue"
 import { platform } from "~/platform"
 import { restCollectionStore, setRESTCollections } from "~/newstore/collections"
 import { runDispatchWithOutSyncing } from "~/lib/sync"
@@ -25,9 +26,9 @@ type CachedDetail = { revision: string; request: Request }
 const loaded = new Map<string, CachedDetail>()
 const pending = new Map<string, Promise<Request>>()
 const pendingFolders = new Map<string, Promise<void>>()
-// Restoring a large saved expansion can mount hundreds of folders at once.
-// Space directory reads so they do not exhaust the server's per-IP quota.
-const folderRequestIntervalMs = 250
+// Pace directory reads from the active server limit; 429 responses provide
+// the fallback cooldown if that limit could not be read.
+let folderRequestIntervalMs = 0
 let folderRequestQueue: Promise<void> = Promise.resolve()
 let nextFolderRequestAt = 0
 let folderCooldownUntil = 0
@@ -54,6 +55,7 @@ function throttleCooldown(value: unknown): number {
 export const remoteFolderLoading = reactive(new Set<string>())
 export const remoteFolderErrors = reactive(new Map<string, string>())
 export const remoteRequestLoading = reactive(new Set<string>())
+export const remoteCollectionIndexError = ref<string | null>(null)
 let index: RemoteCollectionIndex | undefined
 let requestIndex = new Map<string, RemoteCollectionIndex["requests"][number]>()
 let loadedFolderIDs = new Set<string>()
@@ -64,6 +66,10 @@ let detailBatchSize = 200
 export function setDetailBatchSize(value: unknown) {
   const size = Number(value)
   if (Number.isSafeInteger(size) && size > 0) detailBatchSize = size
+}
+export function setFolderRequestRate(limit: number, windowSeconds: number) {
+  if (!Number.isFinite(limit) || !Number.isFinite(windowSeconds) || windowSeconds <= 0) return
+  folderRequestIntervalMs = limit <= 0 ? 0 : Math.ceil(windowSeconds * 1000 / limit)
 }
 let generation = 0
 let persistenceStarted = false
@@ -128,7 +134,7 @@ function install(snapshot: RemoteCollectionIndex) {
   remember(restCollectionStore.value.state)
   const tree = mergePendingCollections(
     buildRemoteCollectionTree(snapshot, preserved),
-    mergePendingCollections(collectPendingCollections(restCollectionStore.value.state), recoveredPending),
+    mergePendingCollections(collectPendingCollections(restCollectionStore.value.state), recoveredPending, false),
   )
   recoveredPending = []
   if (index?.revision !== snapshot.revision) remoteFolderErrors.clear()
@@ -155,17 +161,24 @@ function install(snapshot: RemoteCollectionIndex) {
 export async function refreshRemoteCollectionIndex(): Promise<void> {
   if (!usesRemoteCollectionIndex()) return
   refresh ??= (async () => {
-    const ticket = ++generation
-    const response = await axios.get<RemoteCollectionIndex>(`${base()}/index`, {
-      params: { lazy: 1 },
-      withCredentials: true,
-      headers: { ...headers, ...(index ? { "If-None-Match": `W/"${index.revision}"` } : {}) },
-      validateStatus: (status) => status === 200 || status === 304,
-    })
-    setDetailBatchSize(response.headers?.["x-workbench-detail-batch-size"])
-    if (response.status === 304 || ticket !== generation || response.data.revision === index?.revision) return
-    install(response.data)
-    void writeCollectionCache("index", "workspace", response.data)
+    try {
+      const ticket = ++generation
+      const response = await axios.get<RemoteCollectionIndex>(`${base()}/index`, {
+        params: { lazy: 1 },
+        withCredentials: true,
+        headers: { ...headers, ...(index ? { "If-None-Match": `W/"${index.revision}"` } : {}) },
+        validateStatus: (status) => status === 200 || status === 304,
+      })
+      setDetailBatchSize(response.headers?.["x-workbench-detail-batch-size"])
+      if (response.status === 304 && !index)
+        throw new Error("集合索引尚未加载")
+      if (response.status !== 304 && ticket === generation && response.data.revision !== index?.revision)
+        install(response.data)
+      remoteCollectionIndexError.value = null
+    } catch (error) {
+      remoteCollectionIndexError.value = error instanceof Error ? error.message : "集合读取失败"
+      throw error
+    }
   })().finally(() => { refresh = undefined })
   return refresh
 }
@@ -178,6 +191,10 @@ export async function initRemoteCollectionIndex() {
     if (Array.isArray(saved)) recoveredPending = saved.filter((folder) => {
       try { return HoppCollection.safeParse(folder).type === "ok" } catch { return false }
     })
+    if (recoveredPending.length)
+      runDispatchWithOutSyncing(() => setRESTCollections(
+        mergePendingCollections(restCollectionStore.value.state, recoveredPending, false),
+      ))
     let timer: ReturnType<typeof setTimeout>
     restCollectionStore.subject$.subscribe(({ state }) => {
       clearTimeout(timer)
@@ -186,13 +203,10 @@ export async function initRemoteCollectionIndex() {
       }, 200)
     })
   }
-  const cached = await readCollectionCache<RemoteCollectionIndex>("index", "workspace")
-  if (cached) {
-    try { install(cached) } catch { /* Rebuild an obsolete/invalid cache from the server. */ }
-  }
-  const update = refreshRemoteCollectionIndex()
-  if (index) void update.catch((error) => console.warn("工作区索引暂时无法更新", error))
-  else await update
+  void readServiceCapacity().then((capacity) => {
+    setFolderRequestRate(capacity.values.workspaceReads, capacity.values.rateWindowSeconds)
+  }).catch(() => {})
+  await refreshRemoteCollectionIndex()
 }
 
 export const usesLazyRemoteCollections = () => usesRemoteCollectionIndex() && index?.lazyRequests === true
@@ -201,7 +215,7 @@ export const isRemoteFolderLoaded = (id: string) =>
 
 export function retryRemoteFolder(id: string): Promise<void> {
   remoteFolderErrors.delete(id)
-  return ensureRemoteFolder(id)
+  return ensureRemoteFolder(id, true)
 }
 
 export function remoteFolderHasMore(id: string) {
@@ -264,7 +278,6 @@ export function ensureRemoteFolder(id: string, all = false, signal?: AbortSignal
             : [...(latest.loadedFolders ?? []), id],
         }
         install(next)
-        void writeCollectionCache("index", "workspace", next)
         return
       }
       if (limited && folderCooldownUntil > Date.now()) {
@@ -418,16 +431,15 @@ export function ensureRemoteRequest(request: Request): Promise<Request> {
   const task = (async () => {
     remoteRequestLoading.add(id)
     try {
-      // A cached index may be displayed immediately, but detail reads wait for
-      // its in-flight validation to avoid reopening an obsolete cache version.
+      // Wait for an in-flight index refresh before using its revision.
       if (refresh) await refresh
       const entry = requestIndex.get(id)
       if (index && !entry) throw new Error("接口已被删除，请刷新工作区")
       const revision = entry?.updatedOn ?? request.__revision
-      const cached = loaded.get(id) ?? await readCollectionCache<CachedDetail>("requests", id)
+      const cached = loaded.get(id)
       let detail: Request | undefined
       if (cached?.revision === revision && !isCollectionRequestSummary(cached.request)) {
-        // Validate persistent cache entries as well as network responses.
+        // Validate the in-memory detail before using it.
         try {
           detail = parseDetail({ id, title: request.name, collectionID: "", request: cached.request, updatedOn: cached.revision })
           loaded.set(id, { revision: cached.revision, request: detail })
@@ -439,7 +451,6 @@ export function ensureRemoteRequest(request: Request): Promise<Request> {
         detail = parseDetail(response.data)
         const value = { revision: response.data.updatedOn, request: detail }
         loaded.set(id, value)
-        void writeCollectionCache("requests", id, value)
       }
       if (!applySingleDetail(id, detail)) applyDetails(new Map([[id, detail]]))
       return detail
@@ -514,8 +525,6 @@ export async function ensureRemoteCollection(collection: HoppCollection): Promis
     for (const row of rows) {
       const value = { revision: row.updatedOn, request: details.get(row.id)! }
       loaded.set(row.id, value)
-      // An explicit full export/run need not fill the browser cache with every detail.
-      if (ids.length <= 128) void writeCollectionCache("requests", row.id, value)
     }
     applyDetails(details)
     const hydrate = (folder: HoppCollection): HoppCollection => ({

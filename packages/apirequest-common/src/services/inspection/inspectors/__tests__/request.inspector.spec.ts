@@ -109,6 +109,24 @@ describe("RequestInspectorService", () => {
         })
       )
     })
+
+    it("ignores disabled Cookie headers and unrelated header names", () => {
+      const container = new TestContainer()
+      container.bindMock(KernelInterceptorService, {
+        current: ref({ capabilities: {
+          auth: new Set(), content: new Set(), advanced: new Set(),
+        } }),
+      })
+      const inspector = container.bind(RequestInspectorService)
+      const headers = [
+        { key: "Cookie", value: "sid=old", active: false, description: "" },
+        { key: "X-Cookie-Note", value: "note", active: true, description: "" },
+      ]
+      const rest = inspector.getInspections(ref({ ...getDefaultRESTRequest(), headers }))
+      const gql = inspector.getInspections(ref({ ...getDefaultGQLRequest(), headers }))
+      expect(rest.value.some((result) => result.id === "cookie-header")).toBe(false)
+      expect(gql.value.some((result) => result.id === "cookie-header")).toBe(false)
+    })
   })
 
   describe("localhost access inspection", () => {

@@ -91,6 +91,12 @@ export class LocalWorkspaceController {
 
     response.setHeader('Cache-Control', 'no-store');
     response.status(200);
-    return relayLocalRequest(body, response, this.capacity.current);
+    return relayLocalRequest(
+      body,
+      response,
+      this.capacity.current,
+      config.origins[0],
+      this.config.get<string>('APIREQUEST_TLS_CERT'),
+    );
   }
 }

@@ -1,3 +1,5 @@
+import { reactive } from "vue"
+
 export type LoadTestConfig = {
   mode: "requests" | "duration"
   concurrency: number
@@ -49,13 +51,17 @@ export type LoadTestReport = {
   series: { second: number; succeeded: number; failed: number }[]
 }
 
-export const LOAD_TEST_LIMITS = {
+export const LOAD_TEST_LIMITS = reactive({
   concurrency: 32,
   requests: 10000,
   durationSeconds: 300,
   timeoutMs: 120000,
   attempts: 100000,
-} as const
+})
+
+export function setLoadTestLimits(values: Partial<typeof LOAD_TEST_LIMITS>) {
+  Object.assign(LOAD_TEST_LIMITS, values)
+}
 
 export function validateLoadTestConfig(config: LoadTestConfig) {
   if (config.mode !== "requests" && config.mode !== "duration")

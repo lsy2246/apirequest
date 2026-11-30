@@ -97,18 +97,18 @@ export async function bootstrap() {
     credentials: true,
     exposedHeaders: ['Retry-After', 'X-Workbench-Detail-Batch-Size'],
   });
+  const capacity = app.get(CapacityService);
   app.use(
     '/mock',
-    json({
-      limit: '20mb',
+    (req, res, next) => json({
+      limit: `${capacity.current.mockBodyMiB}mb`,
       strict: false,
-      verify: (req, _res, body) => {
-        (req as any).rawBody = Buffer.from(body);
+      verify: (request, _response, body) => {
+        (request as any).rawBody = Buffer.from(body);
       },
-    }),
+    })(req, res, next),
   );
 
-  const capacity = app.get(CapacityService);
   const parseJson: RequestHandler = (
     req: Request & { rawBody?: Buffer; workbenchImportBytes?: number },
     res,
@@ -129,13 +129,13 @@ export async function bootstrap() {
 
   app.use(
     '/mock',
-    raw({
+    (req, res, next) => raw({
       type: () => true,
-      limit: '20mb',
-      verify: (req, _res, body) => {
-        (req as any).rawBody = Buffer.from(body);
+      limit: `${capacity.current.mockBodyMiB}mb`,
+      verify: (request, _response, body) => {
+        (request as any).rawBody = Buffer.from(body);
       },
-    }),
+    })(req, res, next),
   );
   app.use(compression({
     level: 4,

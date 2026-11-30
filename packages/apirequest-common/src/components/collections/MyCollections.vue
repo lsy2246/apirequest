@@ -87,6 +87,10 @@
       </div>
     </div>
     <div ref="collectionTree" class="flex flex-1 flex-col">
+      <div v-if="remoteCollectionIndexError" role="alert" class="flex items-center gap-2 px-4 py-2 text-tiny text-red-400">
+        <span>集合读取失败：{{ remoteCollectionIndexError }}</span>
+        <button type="button" class="shrink-0 underline" @click="void refreshRemoteCollectionIndex().catch(console.error)">重试</button>
+      </div>
       <div v-if="usesLazyRemoteCollections() && filterText.trim()" class="flex flex-col">
         <button v-for="match in searchMatches" :key="match.id" type="button"
           class="truncate px-4 py-2 text-left text-secondaryLight hover:text-secondary"
@@ -349,15 +353,6 @@
               }
             "
           />
-          <button
-            v-if="node.data.type === 'loadMore'"
-            type="button"
-            class="px-4 py-2 text-left text-secondaryLight hover:text-secondary"
-            :disabled="remoteFolderLoading.has(node.data.collectionID)"
-            @click="void retryRemoteFolder(node.data.collectionID).catch(console.error)"
-          >
-            {{ remoteFolderLoading.has(node.data.collectionID) ? '加载中…' : remoteFolderErrors.has(node.data.collectionID) ? '加载失败，点击重试' : '加载更多接口' }}
-          </button>
           <CollectionsRequest
             v-if="node.data.type === 'requests' && node.id !== LAZY_ROOT_ANCHOR"
             :partial-folder="isUnloadedFolder(node.data.data.parentIndex)"
@@ -561,7 +556,7 @@ import IconLocateFixed from "~icons/lucide/locate-fixed"
 import { HoppCollection, HoppRESTRequest, HoppGQLRequest, isGQLRequest } from "@apirequest/data"
 import { computed, nextTick, onBeforeUnmount, type ObjectDirective, PropType, ref, Ref, shallowRef, toRef, watch } from "vue"
 import { ChildrenResult, SmartTreeAdapter } from "@apirequest/ui/helpers"
-import { ensureRemoteRequestLocation, ensureRemoteFolder, isRemoteFolderLoaded, remoteFolderErrors, remoteFolderHasMore, remoteFolderLoading, retryRemoteFolder, remoteRequestLocation, searchRemoteRequests, usesLazyRemoteCollections, type RemoteCollectionIndex } from "~/helpers/remote-collections"
+import { ensureRemoteRequestLocation, ensureRemoteFolder, isRemoteFolderLoaded, remoteCollectionIndexError, remoteFolderErrors, remoteFolderHasMore, remoteFolderLoading, refreshRemoteCollectionIndex, remoteRequestLocation, searchRemoteRequests, usesLazyRemoteCollections, type RemoteCollectionIndex } from "~/helpers/remote-collections"
 import { useI18n } from "@composables/i18n"
 import { useColorMode } from "@composables/theming"
 import { useSetting } from "@composables/settings"
@@ -599,7 +594,6 @@ type Folder = {
 
 const LAZY_ROOT_ANCHOR = "__lazy_root_anchor__"
 
-type LoadMore = { type: "loadMore"; collectionID: string }
 
 type Requests = {
   type: "requests"
@@ -949,7 +943,7 @@ function toggleFolder(
     folderExpansion.value = { ...folderExpansion.value, [id]: !isOpen }
   }
   if (!isOpen && id && usesLazyRemoteCollections())
-    void ensureRemoteFolder(id).catch(console.error)
+    void ensureRemoteFolder(id, true).catch(console.error)
   toggleChildren()
 }
 
@@ -999,7 +993,7 @@ function applyTreeExpansion(
       : (savedOpen ?? (identityChanged ? false : undefined))
   if (target !== undefined && target !== isOpen) {
     if (target && folderID && usesLazyRemoteCollections())
-      void ensureRemoteFolder(folderID, false, expansionController.signal).catch((error) => {
+      void ensureRemoteFolder(folderID, true, expansionController.signal).catch((error) => {
         if (!expansionController.signal.aborted) console.error(error)
       })
     toggleChildren()
@@ -1294,7 +1288,7 @@ const debouncedSorting = useDebounceFn(() => {
   })
 }, 250)
 
-type MyCollectionNode = Collection | Folder | Requests | LoadMore
+type MyCollectionNode = Collection | Folder | Requests
 
 function isUnloadedFolder(path: string): boolean {
   const folder = navigateToFolderWithIndexPath(props.filteredCollections, path.split("/").map(Number))
@@ -1314,7 +1308,7 @@ class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
   ): Ref<ChildrenResult<MyCollectionNode>> {
     return computed(() => {
       // 树会自动展开唯一的根节点；请求是叶子，不能把请求 ID 当作目录路径。
-      if (type === "requests" || type === "loadMore") return { status: "loaded", data: [] }
+      if (type === "requests") return { status: "loaded", data: [] }
       if (id === null) {
         const lazy = usesLazyRemoteCollections()
         const folders = this.data.value.flatMap((item, index) =>
@@ -1411,8 +1405,6 @@ class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
           })),
         ]
 
-        if (item.id && remoteFolderHasMore(item.id))
-          data.push({ id: `${id}/more`, data: { type: "loadMore", collectionID: item.id } })
         return {
           status: "loaded",
           data,

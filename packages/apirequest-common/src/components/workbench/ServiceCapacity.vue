@@ -38,6 +38,7 @@
               class="input w-24 shrink-0"
               :aria-label="label"
               :disabled="saving || loading"
+              :max="key === 'mcpConfigMiB' ? 99 : undefined"
               required
             />
           </label>
@@ -73,7 +74,7 @@
 </template>
 
 <script setup lang="ts">
-import { setDetailBatchSize } from "~/helpers/remote-collections"
+import { setDetailBatchSize, setFolderRequestRate } from "~/helpers/remote-collections"
 import { computed, onBeforeUnmount, onMounted, ref } from "vue"
 import {
   readServiceCapacity,
@@ -84,7 +85,7 @@ import {
 const groups = [
   {
     title: "请求频率",
-    hint: "按客户端 IP 和接口计数。次数设为 0 可关闭对应限频。",
+    hint: "按客户端 IP 和接口计数。次数设为 0 可关闭对应限频。目录读取会按工作台读取额度安排请求，遇到 429 时遵循服务端重试时间。",
     fields: [
       ["rateWindowSeconds", "计数窗口", "秒"],
       ["workspaceReads", "工作台读取", "次 / 窗口"],
@@ -97,22 +98,56 @@ const groups = [
   },
   {
     title: "连接与超时",
-    hint: "降低并发上限后，已在途的请求和已建立的连接可以继续完成。",
+    hint: "Web 转发未单独设置超时时使用此值；单次设置更长时间也以此值为上限。降低并发上限后，已在途的请求和已建立的连接可以继续完成。",
     fields: [
       ["relayConcurrency", "Web 转发在途请求", "个 / 服务"],
       ["eventConnections", "实时事件流连接", "条 / 工作区"],
-      ["relayDefaultTimeoutSeconds", "Web 转发默认超时", "秒"],
-      ["relayMaxTimeoutSeconds", "Web 转发最长超时", "秒"],
+      ["relayTimeoutSeconds", "Web 转发超时", "秒"],
     ],
   },
   {
     title: "数据大小",
-    hint: "Web 转发会流式返回上游响应。",
+    hint: "Web 转发会流式返回上游响应。单份 MCP 配置最高 99 MiB，受桥接接口的 100 MiB 输入容量约束。",
     fields: [
       ["detailBatchSize", "工作台接口详情批量大小", "条 / 批"],
       ["relayBodyMiB", "Web 转发请求正文上限", "MiB"],
       ["collectionImportMiB", "集合导入 API 大小", "MiB"],
       ["configImportMiB", "配置包导入大小", "MiB"],
+      ["jsonBodyMaxMiB", "普通 JSON 请求体", "MiB"],
+      ["syncFileMiB", "同步文件大小", "MiB"],
+      ["mockBodyMiB", "Mock 请求体大小", "MiB"],
+      ["mockRulesMiB", "Mock 规则元数据", "MiB"],
+      ["mockFilesMiB", "单个 Mock 的文件总量", "MiB"],
+      ["mcpConfigMiB", "单份配置内容上限", "MiB"],
+    ],
+  },
+  {
+    title: "列表与导入",
+    fields: [
+      ["folderPageSize", "目录接口每页条数", "条"],
+      ["searchResultSize", "接口搜索结果条数", "条"],
+      ["configPageSize", "配置列表每页上限", "条"],
+      ["workspaceImportEntries", "配置包导入条目", "条"],
+      ["workspaceImportTimeoutSeconds", "配置包导入事务超时", "秒"],
+      ["mockRuleCount", "Mock 规则条数", "条"],
+    ],
+  },
+  {
+    title: "工作台校验与运行",
+    hint: "压测请求数不能超过压测总尝试次数。",
+    fields: [
+      ["mcpReasonChars", "MCP 修改理由长度", "字符"],
+      ["mcpNameChars", "MCP 名称长度", "字符"],
+      ["syncTimeoutSeconds", "同步连接超时", "秒"],
+      ["automationMaxIterations", "自动化迭代次数", "次"],
+      ["automationMaxDelaySeconds", "自动化迭代间隔", "秒"],
+      ["notificationChannels", "通知渠道数量", "个"],
+      ["loadMaxConcurrency", "压测并发数", "个"],
+      ["loadMaxRequests", "压测请求数", "个"],
+      ["loadMaxDurationSeconds", "压测最长时长", "秒"],
+      ["loadMaxTimeoutMs", "压测单请求超时", "毫秒"],
+      ["loadMaxAttempts", "压测总尝试次数", "次"],
+      ["graphqlComplexity", "GraphQL 查询复杂度", "分"],
     ],
   },
 ] as const
@@ -133,6 +168,7 @@ const changed = computed(() =>
 function apply(result: CapacityView) {
   view.value = result
   setDetailBatchSize(result.values.detailBatchSize)
+  setFolderRequestRate(result.values.workspaceReads, result.values.rateWindowSeconds)
   draft.value = { ...result.values }
 }
 function fillDefaults() {
@@ -162,12 +198,6 @@ async function load() {
 }
 async function save() {
   if (!view.value || saving.value || loading.value || !changed.value) return
-  if (
-    draft.value.relayDefaultTimeoutSeconds > draft.value.relayMaxTimeoutSeconds
-  ) {
-    error.value = "Web 转发默认超时不能超过最长超时。"
-    return
-  }
   const overrides = Object.fromEntries(
     Object.entries(draft.value).filter(
       ([key, value]) => value !== view.value?.fields[key].default

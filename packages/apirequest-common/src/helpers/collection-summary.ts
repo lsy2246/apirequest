@@ -1,4 +1,4 @@
-import type { HoppCollection, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data"
+import { generateUniqueRefId, type HoppCollection, type HoppGQLRequest, type HoppRESTRequest } from "@apirequest/data"
 
 /** Read-only navigation entries. They must never become editor documents or writes. */
 export type CollectionRequestSummary = {
@@ -48,15 +48,25 @@ export function collectPendingCollections(tree: HoppCollection[]): HoppCollectio
   })
 }
 
-export function mergePendingCollections(tree: HoppCollection[], pending: HoppCollection[]): HoppCollection[] {
+function restoreAsLocal(folder: HoppCollection): HoppCollection {
+  return {
+    ...folder,
+    id: undefined,
+    _ref_id: generateUniqueRefId("coll"),
+    folders: folder.folders.map(restoreAsLocal),
+  }
+}
+
+/** Recover missing server folders only when merging drafts into the server tree. */
+export function mergePendingCollections(tree: HoppCollection[], pending: HoppCollection[], recoverMissing = true): HoppCollection[] {
   const result = [...tree]
   for (const folder of pending) {
     const target = result.find((item) => folder.id ? item.id === folder.id : item._ref_id === folder._ref_id)
     if (!target) {
-      if (!folder.id) result.push(folder)
+      result.push(recoverMissing && folder.id ? restoreAsLocal(folder) : folder)
       continue
     }
-    target.folders = mergePendingCollections(target.folders, folder.folders)
+    target.folders = mergePendingCollections(target.folders, folder.folders, recoverMissing)
     const refs = new Set(target.requests.map((request) => request._ref_id))
     target.requests.push(...folder.requests.filter((request) => !refs.has(request._ref_id)))
   }

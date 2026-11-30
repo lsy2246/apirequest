@@ -15,6 +15,7 @@ import {
   getAutomationConfig,
   DEFAULT_CASE_TIMEOUT_MS,
   type AutomationConfig,
+  type RequestCase,
 } from '@apirequest/data';
 import { ReqType } from 'src/types/RequestTypes';
 import { LOCAL_WORKSPACE_UID } from 'src/auth/local-workspace/policy';
@@ -26,6 +27,7 @@ import { object, validateData } from './contract';
 import { McpDomainService } from './domain.service';
 import { workbenchEvents } from '../workbench-events';
 import { AutomationWebhookService } from './automation-webhook.service';
+import { WorkbenchRequestCasesService } from './request-cases.service';
 
 type Rule =
   | { type: 'interval'; minutes: number }
@@ -242,7 +244,86 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
     private readonly domain: McpDomainService,
     private readonly collections: UserCollectionService,
     private readonly webhooks?: AutomationWebhookService,
+    private readonly requestCases?: WorkbenchRequestCasesService,
   ) {}
+
+  private async planConfig(
+    ownerUid: string,
+    raw: unknown,
+    previous?: AutomationConfig,
+    refreshCases = false,
+    expectedRevisions?: unknown,
+  ): Promise<AutomationConfig> {
+    const config = getAutomationConfig(raw as Partial<AutomationConfig>);
+    if (!config.selectedRequestIDs) return config;
+    const requestIDs = [...new Set(config.selectedRequestIDs)];
+    const selected = new Set(config.selectedCaseIDs ?? []);
+    if (!requestIDs.length || !selected.size)
+      throw new BadRequestException('No test cases selected');
+    const requests = await this.prisma.userRequest.count({
+      where: { userUid: ownerUid, type: 'REST', id: { in: requestIDs } },
+    });
+    if (requests !== requestIDs.length)
+      throw new BadRequestException('Selected request is missing');
+    const snapshotRows = await this.requestCases!.batchSnapshot(
+      ownerUid,
+      requestIDs,
+    );
+    const current = snapshotRows.cases;
+    if (refreshCases) {
+      const currentIDs = new Set(
+        Object.values(current)
+          .flat()
+          .map((entry) => entry.id),
+      );
+      if ([...selected].some((id) => !currentIDs.has(id)))
+        throw new BadRequestException(
+          'Selected case no longer exists in current cases',
+        );
+    }
+    const expected =
+      expectedRevisions &&
+      typeof expectedRevisions === 'object' &&
+      !Array.isArray(expectedRevisions)
+        ? (expectedRevisions as Record<string, unknown>)
+        : {};
+    for (const requestID of requestIDs) {
+      const oldIDs = new Set(
+        (previous?.requestCases?.[requestID] ?? []).map((entry) => entry.id),
+      );
+      const needsCurrent =
+        refreshCases ||
+        (current[requestID] ?? []).some(
+          (entry) => selected.has(entry.id) && !oldIDs.has(entry.id),
+        );
+      if (
+        needsCurrent &&
+        expected[requestID] !== (snapshotRows.revisions[requestID] ?? 0)
+      )
+        throw new BadRequestException(
+          'Request cases changed; reopen and try again',
+        );
+    }
+    const snapshot: NonNullable<AutomationConfig['requestCases']> = {};
+    const found = new Set<string>();
+    for (const requestID of requestIDs) {
+      const entries = new Map<string, RequestCase>();
+      for (const entry of current[requestID] ?? [])
+        entries.set(entry.id, entry);
+      for (const entry of previous?.requestCases?.[requestID] ?? [])
+        if (!refreshCases || !entries.has(entry.id))
+          entries.set(entry.id, entry);
+      snapshot[requestID] = [...entries.values()];
+      for (const id of entries.keys()) if (selected.has(id)) found.add(id);
+    }
+    if (found.size !== selected.size)
+      throw new BadRequestException('Selected case is missing');
+    return {
+      ...config,
+      requestCases: snapshot,
+      selectedRequestIDs: requestIDs,
+    };
+  }
 
   async schedules(ownerUid: string) {
     const rows = await this.prisma.workbenchConfig.findMany({
@@ -313,6 +394,11 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
 
   async save(ownerUid: string, input: unknown, planID?: string) {
     object(input);
+    if (
+      input.refreshCases !== undefined &&
+      typeof input.refreshCases !== 'boolean'
+    )
+      throw new BadRequestException('Invalid case refresh option');
     if (input.config !== undefined)
       validateData('automation', { config: input.config }, true);
     const rule = parseRule(input.rule);
@@ -407,7 +493,13 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
               name: target.title,
               ...targetFields,
               environmentID,
-              config: getAutomationConfig(input.config),
+              config: await this.planConfig(
+                ownerUid,
+                input.config,
+                undefined,
+                false,
+                input.caseRevisions,
+              ),
             }),
           },
         }),
@@ -452,10 +544,18 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
             environmentID,
             ...(input.config !== undefined
               ? {
-                  config: getAutomationConfig({
-                    ...Object(before.config),
-                    ...Object(input.config),
-                  }),
+                  config: await this.planConfig(
+                    ownerUid,
+                    {
+                      ...Object(before.config),
+                      ...Object(input.config),
+                    },
+                    getAutomationConfig(
+                      before.config as Partial<AutomationConfig>,
+                    ),
+                    input.refreshCases === true,
+                    input.caseRevisions,
+                  ),
                 }
               : {}),
           }),

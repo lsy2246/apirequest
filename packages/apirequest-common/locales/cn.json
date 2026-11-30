@@ -1272,7 +1272,7 @@
     "fallthrough": "交给下一条规则",
     "file_response": "文件",
     "response_file": "响应文件",
-    "file_limit": "单个文件最大 10 MiB，每个 Mock 最多保存 20 MiB 文件。文件随规则保存。",
+    "file_limit": "每个 Mock 最多保存 {total} MiB 文件，单个文件也计入总量。文件随规则保存。",
     "file_empty": "请选择响应文件",
     "file_replace": "替换文件",
     "file_name": "文件名",
@@ -1280,7 +1280,7 @@
     "file_disposition": "打开方式",
     "file_inline": "浏览器预览",
     "file_attachment": "下载附件",
-    "file_too_large": "文件超过 10 MiB，请选择更小的测试样本。",
+    "file_too_large": "文件超过 {limit} MiB，请选择更小的测试样本。",
     "file_read_failed": "文件读取失败，请重新选择。",
     "hits": "已命中 {count} 次",
     "limit_hits": "限制生效次数",
@@ -2978,7 +2978,8 @@
     "target": "执行对象",
     "groups": "分组",
     "delete_confirm": "删除「{name}」及其定时设置？",
-    "request_missing": "该请求已不可用。"
+    "request_missing": "该请求已不可用。",
+    "refresh_cases": "保存时用当前接口用例更新计划副本"
   },
   "workbench_capture": {
     "column_sort": "{column}排序",
@@ -3213,6 +3214,7 @@
     "pause_before_settings": "请先暂停记录，再修改捕获设置。"
   },
   "request_case": {
+    "changed": "用例已在其他窗口修改，请重试加载后再保存。",
     "description": "继承当前接口，可覆盖请求配置，并用多条断言校验结果。",
     "inherit": "继承原接口",
     "inherit_hint": "未修改的配置沿用原接口。参数和请求头可覆盖，也可移除原字段。",

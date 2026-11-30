@@ -25,6 +25,7 @@ import {
 } from './contract';
 import { McpDomainService } from './domain.service';
 import { workbenchEvents } from '../workbench-events';
+import { capacityLimit } from 'src/capacity/capacity.service';
 
 export const MCP_GUIDE = {
   name: 'apirequest-workbench',
@@ -54,9 +55,9 @@ export const MCP_GUIDE = {
     auth: 'Examples: {authType:"bearer",authActive:true,token:"<<token>>"}, {authType:"basic",authActive:true,username:"...",password:"..."}, {authType:"inherit",authActive:true}. Existing secret values are never returned.',
     body: '{contentType:"application/json",body:"{\"key\":\"value\"}"}; use body as a string, not a parsed JSON object.',
     automation:
-      'collectionID:string, environmentID?:string, config:{iterations:1..1000,delay:0..60000,stopOnError?:boolean,persistResponses?:boolean,keepVariableValues?:boolean}. Saved configuration only; load it in the UI before running.',
+      'collectionID:string, environmentID?:string, config:{iterations,delay,stopOnError?,persistResponses?,keepVariableValues?}. Bounds come from service capacity settings. Saved configuration only; load it in the UI before running.',
     load_test:
-      'requestID:string (HTTP only), environmentID?:string, config:{mode:requests|duration,concurrency:1..32,requests:1..10000,durationSeconds:1..300,timeoutMs:1..120000}. Saved configuration only.',
+      'requestID:string (HTTP only), environmentID?:string, config:{mode:requests|duration,concurrency,requests,durationSeconds,timeoutMs}. Bounds come from service capacity settings. Saved configuration only.',
     documentation:
       'title,collectionID,version:string; autoSync:boolean; metadata:object; environmentID?:string|null. Creating publishes a public document according to the owner approval policy. Version defaults to CURRENT.',
     websocket:
@@ -448,15 +449,16 @@ export class WorkbenchMcpService {
     if (name === 'workbench_get')
       return this.read(input.entity, String(input.id), auth.uid);
     if (name === 'workbench_list') {
-      const limit = input.limit ?? 50,
+      const limit =
+          input.limit ?? Math.min(50, capacityLimit('configPageSize')),
         offset = input.offset ?? 0;
       if (
-        !Number.isInteger(limit) ||
+        !Number.isSafeInteger(limit) ||
         limit < 1 ||
-        limit > 100 ||
-        !Number.isInteger(offset) ||
+        limit > capacityLimit('configPageSize') ||
+        !Number.isSafeInteger(offset) ||
         offset < 0 ||
-        offset > 100000
+        !Number.isSafeInteger(offset + limit)
       )
         throw new BadRequestException('Invalid pagination');
       return redact(

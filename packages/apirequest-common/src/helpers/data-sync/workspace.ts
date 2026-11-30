@@ -86,11 +86,21 @@ function hydrate(id: string, vars: any[]) {
 }
 export type CatalogCounts = Partial<Record<ModuleID, number>>
 
-export async function snapshotCatalogCounts(signal?: AbortSignal): Promise<CatalogCounts> {
-  const settings = Object.keys(getDefaultSettings()).filter(isPortablePreference).length
+export async function snapshotCatalogCounts(
+  signal?: AbortSignal
+): Promise<CatalogCounts> {
+  const settings =
+    Object.keys(getDefaultSettings()).filter(isPortablePreference).length
   return native()
     ? { settings }
-    : { ...(await workbenchMcpAPI<CatalogCounts>("data/catalog-counts", undefined, signal)), settings }
+    : {
+        ...(await workbenchMcpAPI<CatalogCounts>(
+          "data/catalog-counts",
+          undefined,
+          signal
+        )),
+        settings,
+      }
 }
 
 const isPortablePreference = (key: string) =>
@@ -104,14 +114,18 @@ export async function snapshot(
 ): Promise<Entry[]> {
   const includes = (module: ModuleID) => !modules || modules.includes(module)
   const interfaces = includes("interfaces")
-  const needsCollectionAliases = interfaces || includes("automation") || includes("mock")
+  const needsCollectionAliases =
+    interfaces || includes("automation") || includes("mock")
   const tree = needsCollectionAliases
-    ? await (await import("~/helpers/remote-collections")).ensureAllRemoteCollections(interfaces)
+    ? await (
+        await import("~/helpers/remote-collections")
+      ).ensureAllRemoteCollections(interfaces)
     : []
   const entries: Entry[] = [],
     aliases = new Map<string, string>()
   const cases = interfaces ? useWorkbenchRequestCases() : undefined
   await cases?.ready
+  if (cases && !native()) await cases.loadAll()
   const visit = (tree: HoppCollection[], parent?: string) => {
     for (const folder of tree) {
       const id = ref(folder)
@@ -120,19 +134,20 @@ export async function snapshot(
       if (folder.id) aliases.set(folder.id, key)
       aliases.set(id, key)
       const { folders, requests, id: _id, _ref_id: _ref, ...meta } = folder
-      if (interfaces) entries.push({
-        id: key,
-        kind: "collection",
-        name: folder.name,
-        parent,
-        dependencies: parent ? [parent] : [],
-        data: {
-          ...cloneDeep(meta),
-          _ref_id: id,
-          variables: hydrate(id, meta.variables ?? []),
-        },
-        omitted: [],
-      })
+      if (interfaces)
+        entries.push({
+          id: key,
+          kind: "collection",
+          name: folder.name,
+          parent,
+          dependencies: parent ? [parent] : [],
+          data: {
+            ...cloneDeep(meta),
+            _ref_id: id,
+            variables: hydrate(id, meta.variables ?? []),
+          },
+          omitted: [],
+        })
       for (const request of requests) {
         const id = ref(request)
         if (!id) throw new Error("接口缺少稳定 ID，请先保存接口")
@@ -178,20 +193,22 @@ export async function snapshot(
   }
   const globalID = getGlobalVariableID()
   if (globalID) aliases.set(globalID, eid("global"))
-  if (includes("environments")) entries.push({
-    id: eid("global"),
-    kind: "environment",
-    name: "Global",
-    dependencies: [],
-    data: {
+  if (includes("environments"))
+    entries.push({
+      id: eid("global"),
+      kind: "environment",
       name: "Global",
-      global: true,
-      variables: hydrate(globalID ?? "", getGlobalVariables()),
-    },
-    omitted: [],
-  })
-  const extraKinds = (["automation", "load_test", "websocket", "mock"] as const)
-    .filter((kind) => includes(moduleFor(kind)))
+      dependencies: [],
+      data: {
+        name: "Global",
+        global: true,
+        variables: hydrate(globalID ?? "", getGlobalVariables()),
+      },
+      omitted: [],
+    })
+  const extraKinds = (
+    ["automation", "load_test", "websocket", "mock"] as const
+  ).filter((kind) => includes(moduleFor(kind)))
   const extras: Entry[] = !extraKinds.length
     ? []
     : native()
@@ -245,7 +262,8 @@ export async function snapshot(
       omitted: [],
     })
   }
-  if (includeCapture && includes("capture")) entries.push(...(await snapshotCapture()))
+  if (includeCapture && includes("capture"))
+    entries.push(...(await snapshotCapture()))
   return entries.map((e) => sanitizeEntry(e, sensitive, attachments))
 }
 
@@ -440,7 +458,9 @@ export async function importEntries(
     // 订阅可能在服务端提交期间更新其他配置，基于最新状态合并，避免回写旧的整棵树。
     return importEntries(
       incoming,
-      await snapshot(true, true, captures.length > 0, [...new Set(items.map((entry) => moduleFor(entry.kind)))]),
+      await snapshot(true, true, captures.length > 0, [
+        ...new Set(items.map((entry) => moduleFor(entry.kind))),
+      ]),
       false,
       result.ids
     )
@@ -489,12 +509,14 @@ export async function importEntries(
   }
   if (envItems.some((e) => e.id !== eid("global")))
     replaceEnvironments(environments)
-  const cases = useWorkbenchRequestCases()
-  await cases.ready
-  for (const entry of items.filter((e) => e.kind === "request"))
-    await cases.update(entry.id.slice(8), () =>
-      cloneDeep((entry.data.cases as any[]) ?? [])
-    )
+  if (native()) {
+    const cases = useWorkbenchRequestCases()
+    await cases.ready
+    for (const entry of items.filter((e) => e.kind === "request"))
+      await cases.update(entry.id.slice(8), () =>
+        cloneDeep((entry.data.cases as any[]) ?? [])
+      )
+  }
   if (Object.keys(preferences).length)
     bulkApplySettings({
       ...validPreferences.data,

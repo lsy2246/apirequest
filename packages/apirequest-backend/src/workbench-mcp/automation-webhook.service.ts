@@ -16,6 +16,7 @@ import {
 } from '@apirequest/data';
 import { workbenchEvents } from '../workbench-events';
 import { object } from './contract';
+import { capacityLimit } from 'src/capacity/capacity.service';
 import {
   assertFeishuResponse,
   feishuWebhookBody,
@@ -230,9 +231,9 @@ export class AutomationWebhookService {
     const before = channels.find((channel) => channel.id === id);
     if (id && !before)
       throw new NotFoundException('Notification channel not found');
-    if (!id && channels.length >= 50)
+    if (!id && channels.length >= capacityLimit('notificationChannels'))
       throw new BadRequestException(
-        'At most 50 notification channels are allowed',
+        `At most ${capacityLimit('notificationChannels')} notification channels are allowed`,
       );
     const merged = { ...before, ...input };
     if (
@@ -522,7 +523,8 @@ export class AutomationWebhookService {
       input.webhook,
     );
     const parsed = AutomationWebhookReportSchema.safeParse(input.report);
-    if (!parsed.success || !options.success || !options.data?.enabled)
+    if (!parsed.success || !options.success || !options.data?.enabled ||
+      (options.data.channelIDs?.length ?? 0) > capacityLimit('notificationChannels'))
       throw new BadRequestException('Invalid completed automation report');
     const report = parsed.data;
     const existing = await this.prisma.workbenchConfig.findFirst({

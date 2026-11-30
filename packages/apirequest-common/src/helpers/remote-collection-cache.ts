@@ -6,7 +6,6 @@ function open() {
       const request = indexedDB.open("apirequest-workspace-cache", 1)
       request.onupgradeneeded = () => {
         request.result.createObjectStore("index")
-        request.result.createObjectStore("requests")
       }
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => resolve(undefined)
@@ -16,7 +15,7 @@ function open() {
   return database
 }
 
-export async function readCollectionCache<T>(store: "index" | "requests", key: string): Promise<T | undefined> {
+export async function readCollectionCache<T>(store: "index", key: string): Promise<T | undefined> {
   const db = await open()
   if (!db) return undefined
   return new Promise((resolve) => {
@@ -28,14 +27,13 @@ export async function readCollectionCache<T>(store: "index" | "requests", key: s
   })
 }
 
-export async function writeCollectionCache(store: "index" | "requests", key: string, value: unknown): Promise<void> {
+export async function writeCollectionCache(store: "index", key: string, value: unknown): Promise<void> {
   const db = await open()
   if (!db) return
   return new Promise((resolve) => {
     try {
       const transaction = db.transaction(store, "readwrite")
-      // Values can come from Vue proxies; serialize only this individual
-      // detail or the small index, never the complete workspace tree.
+      // Pending drafts may come from Vue proxies.
       transaction.objectStore(store).put(JSON.parse(JSON.stringify(value)), key)
       transaction.oncomplete = () => resolve()
       transaction.onerror = transaction.onabort = () => resolve()

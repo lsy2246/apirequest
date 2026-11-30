@@ -7,6 +7,7 @@ import {
 import { createHash } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma } from 'src/generated/prisma/client';
+import { capacityLimit } from 'src/capacity/capacity.service';
 
 type RequestSummary = {
   id: string;
@@ -115,20 +116,21 @@ export class WorkspaceIndexService {
           cursorOrder === undefined
             ? Prisma.empty
             : Prisma.sql`AND ("orderIndex", "id") > (${cursorOrder}, ${cursorID})`;
+        const pageSize = capacityLimit('folderPageSize');
         const rows = await tx.$queryRaw<RequestSummary[]>`
         SELECT "id", "collectionID", "title", "orderIndex", "updatedOn",
                "refID", "method", "endpoint", "gql", "hasResponses"
         FROM "UserRequestSummary"
         WHERE "userUid" = ${userUid} AND "collectionID" = ${collectionID} ${cursor}
-        ORDER BY "orderIndex", "id" LIMIT 201
+        ORDER BY "orderIndex", "id" LIMIT ${pageSize + 1}
       `;
-        const page = rows.slice(0, 200);
+        const page = rows.slice(0, pageSize);
         const last = page[page.length - 1];
         return {
           revision,
           requests: page,
           nextCursor:
-            rows.length > 200
+            rows.length > pageSize
               ? { orderIndex: last.orderIndex, id: last.id }
               : null,
         };
@@ -143,13 +145,14 @@ export class WorkspaceIndexService {
     const text = value.trim();
     if (!text) return [];
     const pattern = `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+    const resultSize = capacityLimit('searchResultSize');
     return this.prisma.$queryRaw<RequestSummary[]>`
       SELECT "id", "collectionID", "title", "orderIndex", "updatedOn",
              "refID", "method", "endpoint", "gql", "hasResponses"
       FROM "UserRequestSummary"
       WHERE "userUid" = ${userUid} AND
         ("title" ILIKE ${pattern} OR "endpoint" ILIKE ${pattern})
-      ORDER BY ("title" ILIKE ${pattern}) DESC, "title", "id" LIMIT 20
+      ORDER BY ("title" ILIKE ${pattern}) DESC, "title", "id" LIMIT ${resultSize}
     `;
   }
 

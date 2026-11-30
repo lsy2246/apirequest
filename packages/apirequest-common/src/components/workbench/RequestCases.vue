@@ -44,6 +44,13 @@
       class="rounded border border-red-300 bg-primary p-3 text-red-500"
     >
       {{ error }}
+      <HoppButtonSecondary
+        v-if="failed"
+        class="ml-3"
+        :label="t('action.retry')"
+        outline
+        @click="loadCases"
+      />
     </p>
     <p
       v-if="!requestId"
@@ -588,7 +595,7 @@ const props = defineProps<{
 }>()
 const t = useI18n(),
   interceptor = useService(KernelInterceptorService)
-const { cases: stored, ready, update } = useWorkbenchRequestCases()
+const { cases: stored, ready, loadRequest, update } = useWorkbenchRequestCases()
 const errorElement = ref<HTMLElement>()
 const loading = ref(true),
   failed = ref(false),
@@ -598,14 +605,31 @@ const loading = ref(true),
 const locked = computed(
   () => loading.value || failed.value || saving.value || uploading.value > 0
 )
-void ready
-  .catch(() => {
-    failed.value = true
-    error.value = t("request_case.load_failed")
-  })
-  .finally(() => {
-    loading.value = false
-  })
+let loadSequence = 0
+async function loadCases() {
+  const sequence = ++loadSequence
+  loading.value = true
+  failed.value = false
+  error.value = ""
+  try {
+    await ready
+    if (props.requestId) await loadRequest(props.requestId)
+  } catch (cause) {
+    if (sequence === loadSequence) {
+      failed.value = true
+      error.value = (cause as Error).message || t("request_case.load_failed")
+    }
+  } finally {
+    if (sequence === loadSequence) loading.value = false
+  }
+}
+watch(
+  () => props.requestId,
+  () => {
+    void loadCases()
+  },
+  { immediate: true }
+)
 const cases = computed(() =>
   props.requestId && Object.hasOwn(stored.value, props.requestId)
     ? stored.value[props.requestId].map((entry) => CaseSchema.parse(entry))
@@ -843,11 +867,15 @@ async function saveCase() {
     delete results.value[entry.id]
     if (props.requestId === requestId) draft.value = undefined
   } catch (e) {
-    error.value = translateError(
-      (e as Error).message.startsWith("case_")
-        ? (e as Error).message
-        : "case_save_failed"
-    )
+    if ((e as Error).message.includes("Cases changed")) {
+      failed.value = true
+      error.value = t("request_case.changed")
+    } else
+      error.value = translateError(
+        (e as Error).message.startsWith("case_")
+          ? (e as Error).message
+          : "case_save_failed"
+      )
   } finally {
     saving.value = false
   }
@@ -861,8 +889,11 @@ async function removeCase(id: string) {
       entries.filter((entry) => entry.id !== id)
     )
     delete results.value[id]
-  } catch {
-    error.value = t("request_case.save_failed")
+  } catch (cause) {
+    if ((cause as Error).message.includes("Cases changed")) {
+      failed.value = true
+      error.value = t("request_case.changed")
+    } else error.value = t("request_case.save_failed")
   } finally {
     saving.value = false
   }

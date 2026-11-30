@@ -4,14 +4,14 @@
       <template #primary>
         <HoppSmartWindows
           v-if="currentTabID"
-          class="request-windows"
           :id="'rest_windows'"
           v-model="currentTabID"
+          class="request-windows"
           :render-inactive-tabs="
             activeTabs.some((tab) => tab.document.type === 'websocket')
           "
           @remove-tab="removeTab"
-          @add-tab="addNewTab"
+          @add-tab="openTabNewMenu"
           @sort="sortTabs"
         >
           <HoppSmartWindow
@@ -147,9 +147,9 @@
           </p>
           <HoppButtonPrimary
             :icon="IconPlus"
-            :label="t('workbench.new_request')"
-            :aria-label="t('workbench.new_request')"
-            @click="addNewTab"
+            :label="t('action.new')"
+            :aria-label="t('action.new')"
+            @click="openNewMenuAt"
           />
         </div>
       </template>
@@ -157,6 +157,11 @@
         <HttpSidebar />
       </template>
     </AppPaneLayout>
+    <CollectionsNewMenu
+      ref="newMenu"
+      external-trigger
+      @new-folder="invokeAction('collection.new')"
+    />
     <CollectionsEditRequest
       v-model="reqName"
       :request-context="requestToRename"
@@ -219,6 +224,7 @@
 <script lang="ts" setup>
 import IconWebsocket from "~icons/hopp/websocket"
 import IconPlus from "~icons/lucide/plus"
+import CollectionsNewMenu from "~/components/collections/NewMenu.vue"
 import WebSocketEditor from "~/components/realtime/WebSocketEditor.vue"
 import AppCollectionSidebarToggle from "~/components/app/CollectionSidebarToggle.vue"
 import AppRequestLayoutToggle from "~/components/app/RequestLayoutToggle.vue"
@@ -350,6 +356,17 @@ const addNewTab = () => {
   })
 
   tabs.setActiveTab(tab.id)
+}
+const newMenu = ref<InstanceType<typeof CollectionsNewMenu> | null>(null)
+const openNewMenuAt = (event: MouseEvent) => {
+  const anchor = event.currentTarget
+  if (anchor instanceof HTMLElement) newMenu.value?.openAt(anchor)
+}
+const openTabNewMenu = () => {
+  const anchor = document.querySelector<HTMLElement>(
+    ".request-windows .create-new-tab"
+  )
+  if (anchor) newMenu.value?.openAt(anchor)
 }
 const sortTabs = (e: { oldIndex: number; newIndex: number }) => {
   const from = allTabs.value.findIndex(

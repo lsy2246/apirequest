@@ -12,6 +12,7 @@ import { WorkbenchMcpController } from './mcp.controller';
 import { WorkbenchDataSyncService } from './data-sync.service';
 import { WorkspaceIndexService } from './workspace-index.service';
 import { AutomationWebhookService } from './automation-webhook.service';
+import { WorkbenchRequestCasesService } from './request-cases.service';
 @Module({
   imports: [
     SiteSettingsModule,
@@ -28,6 +29,7 @@ import { AutomationWebhookService } from './automation-webhook.service';
     WorkbenchMcpService,
     WorkbenchAutomationService,
     AutomationWebhookService,
+    WorkbenchRequestCasesService,
   ],
   controllers: [WorkbenchMcpController],
 })

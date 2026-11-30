@@ -1,13 +1,15 @@
 import type { CaseMap, HoppCollection, RequestCase } from "@apirequest/data"
-import { isGQLRequest } from "@apirequest/data"
+import { CaseSchema, isGQLRequest } from "@apirequest/data"
 import { cloneDeep } from "lodash-es"
 import type { CaseRunResult } from "./execute"
 import { emptyRunnerTestResult } from "~/helpers/test-runner/report"
 
-export function casesForRequest(
+export type RequestCaseSummary = Pick<RequestCase, "id" | "name" | "timeoutMs">
+
+export function casesForRequest<T extends RequestCaseSummary>(
   request: { id?: string; _ref_id?: string },
-  cases: CaseMap = {}
-) {
+  cases: Readonly<Record<string, readonly T[]>> = {}
+): readonly T[] {
   return (
     (request.id && cases[request.id]) ||
     (request._ref_id && cases[request._ref_id]) ||
@@ -15,16 +17,16 @@ export function casesForRequest(
   )
 }
 
-export function collectionCaseChoices(
+export function collectionCaseChoices<T extends RequestCaseSummary>(
   collections: HoppCollection[],
-  cases: CaseMap,
+  cases: Readonly<Record<string, readonly T[]>>,
   selectedRequests?: Set<string>
 ) {
   const result: {
     requestID: string
     collectionID: string
     requestName: string
-    entry: RequestCase
+    entry: T
   }[] = []
   const visit = (collection: HoppCollection, path: string[]) => {
     collection.folders.forEach((folder) =>
@@ -61,7 +63,7 @@ export type AutomationCaseNode = {
 
 export function automationCaseTree(
   collections: HoppCollection[],
-  cases: CaseMap
+  cases: Readonly<Record<string, readonly RequestCaseSummary[]>>
 ): AutomationCaseNode[] {
   const folder = (
     collection: HoppCollection,
@@ -133,11 +135,11 @@ export function selectAutomationRequests(
 }
 
 export function snapshotCases(
-  choices: ReturnType<typeof collectionCaseChoices>
+  choices: { requestID: string; entry: RequestCaseSummary }[]
 ): CaseMap {
   const result: CaseMap = {}
   choices.forEach(({ requestID, entry }) =>
-    (result[requestID] ??= []).push(cloneDeep(entry))
+    (result[requestID] ??= []).push(CaseSchema.parse(cloneDeep(entry)))
   )
   return result
 }

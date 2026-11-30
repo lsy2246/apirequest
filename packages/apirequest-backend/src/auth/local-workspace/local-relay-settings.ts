@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { connect as connectTCP, type Socket } from 'node:net';
 import {
   checkServerIdentity,
+  getCACertificates,
   TLSSocket,
   type ConnectionOptions,
 } from 'node:tls';
@@ -185,11 +186,19 @@ export function createLocalRelayDispatcher(
   securityInput: unknown,
   proxyInput: unknown,
   signal: AbortSignal,
+  ownCertificate?: Buffer,
 ): Dispatcher {
   const security = securityInput === undefined ? {} : record(securityInput);
   const verifyHost = optionalBoolean(security.verifyHost) ?? true;
+  const configuredCertificates = certificates(security.certificates);
   const tls: buildConnector.BuildOptions = {
-    ...certificates(security.certificates),
+    ...configuredCertificates,
+    ...(ownCertificate && {
+      ca: [
+        ...((configuredCertificates.ca as Buffer[] | undefined) ?? getCACertificates('default')),
+        ownCertificate,
+      ],
+    }),
     rejectUnauthorized: optionalBoolean(security.verifyPeer) ?? true,
     checkServerIdentity: verifyHost ? checkServerIdentity : () => undefined,
     // Resumed TLS sessions can omit the peer certificate needed by the

@@ -2,7 +2,6 @@ import express from 'express';
 import request from 'supertest';
 import { MockServerController } from './mock-server.controller';
 import {
-  MAX_MOCK_FILE_BYTES,
   parseMockRules,
   summarizeMockRules,
 } from './mock-rule.service';
@@ -90,22 +89,22 @@ describe('Mock response files', () => {
     expect(() => parse(rule)).toThrow();
   });
 
-  it('accepts empty files and the exact file size limit, rejecting larger files and excessive totals', () => {
+  it('accepts a file up to the total limit and rejects excessive combined files', () => {
+    const totalBytes = 20 * 1024 * 1024;
     const rule = sample();
     rule.steps[0].file.data = '';
     expect(parse(rule).steps[0].file.data).toBe('');
     rule.steps[0].file.data =
-      Buffer.alloc(MAX_MOCK_FILE_BYTES).toString('base64');
+      Buffer.alloc(totalBytes).toString('base64');
     expect(parse(rule).steps[0].file.data).toBe(rule.steps[0].file.data);
+    rule.steps[0].file.data = Buffer.alloc(totalBytes + 1).toString('base64');
+    expect(() => parse(rule)).toThrow();
+    rule.steps[0].file.data = Buffer.alloc(totalBytes / 2).toString('base64');
     const next = { ...rule, id: 'file-rule-456' };
     expect(parseMockRules([rule, next])).toHaveLength(2);
     expect(() =>
       parseMockRules([rule, next, { ...rule, id: 'file-rule-789' }]),
-    ).toThrow('20 MiB');
-    rule.steps[0].file.data = Buffer.alloc(MAX_MOCK_FILE_BYTES + 1).toString(
-      'base64',
-    );
-    expect(() => parse(rule)).toThrow();
+    ).toThrow('configured limit');
   });
 
   it('discards stale file payloads after switching back to HTTP', () => {

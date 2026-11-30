@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import * as E from 'fp-ts/Either';
+import { HoppGQLRequest, HoppRESTRequest } from '@apirequest/data';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UserCollectionService } from 'src/user-collection/user-collection.service';
 import { UserRequestService } from 'src/user-request/user-request.service';
@@ -214,17 +215,13 @@ export class McpDomainService {
       );
       result.request.name = result.title;
       const r = result.request;
-      if (
-        !Array.isArray(r.headers) ||
-        !Array.isArray(r.params ?? []) ||
-        !r.auth ||
-        typeof r.auth !== 'object' ||
-        (result.type === 'REST' &&
-          (!r.body || !r.method || typeof r.endpoint !== 'string')) ||
-        (result.type === 'GQL' &&
-          (typeof r.query !== 'string' || typeof r.url !== 'string'))
-      )
+      const parsed = (result.type === 'GQL'
+        ? HoppGQLRequest
+        : HoppRESTRequest
+      ).safeParse(r);
+      if (parsed.type !== 'ok')
         throw new BadRequestException('Invalid request structure');
+      result.request = parsed.value;
     }
     if (change.entity === 'environment') {
       result.variables ??= [];

@@ -4,8 +4,8 @@ import { CaseMapSchema } from "./request-case"
 /** Shared defaults and limits for saved automation plans and their runners. */
 export const AutomationConfigSchema = z
   .object({
-    iterations: z.number().int().min(1).max(1000).default(1),
-    delay: z.number().int().min(0).max(60000).default(0),
+    iterations: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
+    delay: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
     stopOnError: z.boolean().default(false),
     persistResponses: z.boolean().default(true),
     keepVariableValues: z.boolean().default(false),
@@ -20,7 +20,7 @@ export const AutomationConfigSchema = z
       .object({
         enabled: z.boolean().default(false),
         includeErrorDetails: z.boolean().default(false),
-        channelIDs: z.array(z.string().min(1).max(200)).max(50).optional(),
+        channelIDs: z.array(z.string().min(1).max(200)).optional(),
       })
       .strict()
       .refine(

@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { AutomationConfigSchema } from '@apirequest/data';
 import { createHash, randomUUID } from 'crypto';
+import { capacityLimit, MIB } from 'src/capacity/capacity.service';
 
 export const ENTITIES = [
   'collection',
@@ -27,11 +28,14 @@ export function object(value: unknown): asserts value is Record<string, any> {
 }
 export function safeJSON(value: unknown) {
   const raw = JSON.stringify(value);
-  if (!raw || raw.length > 512000)
-    throw new BadRequestException('Configuration is too large');
+  if (
+    !raw ||
+    Buffer.byteLength(raw, 'utf8') > capacityLimit('mcpConfigMiB') * MIB
+  )
+    throw new BadRequestException('单份配置内容超过上限');
   JSON.parse(raw, (key, val) => {
     if (['__proto__', 'constructor', 'prototype'].includes(key))
-      throw new BadRequestException('Unsafe configuration key');
+      throw new BadRequestException('配置内容包含不安全的字段名');
     return val;
   });
 }
@@ -48,7 +52,7 @@ export function validateChange(value: unknown): Change {
   if (
     typeof value.reason !== 'string' ||
     !value.reason.trim() ||
-    value.reason.length > 2000
+    value.reason.length > capacityLimit('mcpReasonChars')
   )
     throw new BadRequestException('A reason is required');
   if (
@@ -182,7 +186,7 @@ export function validateData(
       value[key] !== undefined &&
       (typeof value[key] !== 'string' ||
         !value[key].trim() ||
-        value[key].length > 255)
+        value[key].length > capacityLimit('mcpNameChars'))
     )
       throw new BadRequestException(`Invalid ${key}`);
   if (value.variables !== undefined && !Array.isArray(value.variables))
@@ -275,10 +279,10 @@ export function validateData(
     )
       throw new BadRequestException('Invalid load mode');
     for (const [k, max] of Object.entries({
-      concurrency: 32,
-      requests: 10000,
-      durationSeconds: 300,
-      timeoutMs: 120000,
+      concurrency: capacityLimit('loadMaxConcurrency'),
+      requests: capacityLimit('loadMaxRequests'),
+      durationSeconds: capacityLimit('loadMaxDurationSeconds'),
+      timeoutMs: capacityLimit('loadMaxTimeoutMs'),
     }))
       if (
         (!partial || c[k] !== undefined) &&
@@ -289,6 +293,11 @@ export function validateData(
   if (kind === 'automation' && value.config !== undefined) {
     if (
       !AutomationConfigSchema.partial().safeParse(value.config).success ||
+      (value.config.iterations !== undefined &&
+        value.config.iterations > capacityLimit('automationMaxIterations')) ||
+      (value.config.delay !== undefined &&
+        value.config.delay > capacityLimit('automationMaxDelaySeconds') * 1000) ||
+      (value.config.webhook?.channelIDs?.length ?? 0) > capacityLimit('notificationChannels') ||
       (!partial &&
         (value.config.iterations === undefined ||
           value.config.delay === undefined))

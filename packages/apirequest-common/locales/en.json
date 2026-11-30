@@ -1272,7 +1272,7 @@
     "fallthrough": "Try the next rule",
     "file_response": "File",
     "response_file": "Response file",
-    "file_limit": "Up to 10 MiB per file and 20 MiB of files per Mock. Files are saved with the rules.",
+    "file_limit": "Up to {total} MiB of files per Mock, including each individual file. Files are saved with the rules.",
     "file_empty": "Choose a response file",
     "file_replace": "Replace file",
     "file_name": "File name",
@@ -1280,7 +1280,7 @@
     "file_disposition": "Open as",
     "file_inline": "Browser preview",
     "file_attachment": "Download attachment",
-    "file_too_large": "This file exceeds 10 MiB. Choose a smaller test sample.",
+    "file_too_large": "This file exceeds {limit} MiB. Choose a smaller test sample.",
     "file_read_failed": "Could not read the file. Please select it again.",
     "hits": "Matched {count} times",
     "limit_hits": "Limit the number of uses",
@@ -2978,7 +2978,8 @@
     "target": "Run target",
     "groups": "Groups",
     "delete_confirm": "Delete “{name}” and its schedule?",
-    "request_missing": "The request is unavailable."
+    "request_missing": "The request is unavailable.",
+    "refresh_cases": "Update the plan's case snapshot from current request cases when saving"
   },
   "workbench_capture": {
     "column_sort": "Sort {column}",
@@ -3213,6 +3214,7 @@
     "pause_before_settings": "Pause recording before changing capture settings."
   },
   "request_case": {
+    "changed": "Cases changed in another window. Reload them and save again.",
     "description": "Inherit the current request, override inputs, and verify the response with multiple assertions.",
     "inherit": "Inherit request",
     "inherit_hint": "Unchanged settings inherit the request. Override fields or remove inherited fields.",
