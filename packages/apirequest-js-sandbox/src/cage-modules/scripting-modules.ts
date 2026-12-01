@@ -393,19 +393,24 @@ const createScriptingModule = (
   }
 ) => {
   return defineCageModule((ctx) => {
-    // Track test promises for keepAlive (only for post-request scripts)
+    // Keep the runtime alive until the script's async execution chain settles.
     const testPromises: Promise<unknown>[] = []
     let resolveKeepAlive: (() => void) | null = null
-    let rejectKeepAlive: ((error: Error) => void) | null = null
 
-    // Only register keepAlive for post-request tests; pre-request scripts shouldn't block on this
-    let testPromiseKeepAlive: Promise<void> | null = null
-    if ((type as ModuleType) === "post") {
-      testPromiseKeepAlive = new Promise<void>((resolve, reject) => {
-        resolveKeepAlive = resolve
-        rejectKeepAlive = reject
-      })
-      ctx.keepAlivePromises.push(testPromiseKeepAlive)
+    const scriptKeepAlive = new Promise<void>((resolve) => {
+      resolveKeepAlive = resolve
+    })
+    ctx.keepAlivePromises.push(scriptKeepAlive)
+    const reportAsyncError = (error: Error) => {
+      if (captureHook && !captureHook.scriptExecutionError) {
+        captureHook.scriptExecutionError = {
+          name: error.name,
+          message: error.message,
+          stack: error.stack ?? "",
+        }
+      }
+      // faraday-cage's keepAlive loop only terminates on fulfillment.
+      resolveKeepAlive?.()
     }
 
     // Wrap onTestPromise to track in testPromises array (post-request only)
@@ -516,51 +521,74 @@ const createScriptingModule = (
       bootstrapResult.error.dispose()
     } else if (bootstrapResult.value) {
       testExecutionChainPromise = bootstrapResult.value
-      // Don't dispose the value yet - we need to await it
+      // The handle stays alive until the execution chain settles below.
     }
 
-    // Wait for test execution chain before resolving keepAlive.
-    // Ensures QuickJS context stays active for callbacks accessing handles (pm.expect, etc.).
-    if ((type as ModuleType) === "post") {
-      ctx.afterScriptExecutionHooks.push(async () => {
-        try {
-          // If we have a test execution chain, await it
-          if (testExecutionChainPromise) {
-            const resolvedPromise = ctx.vm.resolvePromise(
-              testExecutionChainPromise
-            )
-            testExecutionChainPromise.dispose()
-
-            const awaitResult = await resolvedPromise
-            if (awaitResult.error) {
-              const errorDump = ctx.vm.dump(awaitResult.error)
-              awaitResult.error.dispose()
-              // Propagate test execution errors.
-              const error = new Error(
+    // Wait for the execution chain before resolving keepAlive. Pre-request
+    // scripts can use await and hopp.fetch just like post-request scripts.
+    ctx.afterScriptExecutionHooks.push(async () => {
+      try {
+        const scriptPromise = ctx.vm.getProp(
+          ctx.vm.global,
+          "__hoppScriptPromise"
+        )
+        if (ctx.vm.typeof(scriptPromise) !== "undefined") {
+          const settled = ctx.vm.resolvePromise(scriptPromise)
+          scriptPromise.dispose()
+          const result = await settled
+          if (result.error) {
+            const errorDump = ctx.vm.dump(result.error)
+            result.error.dispose()
+            reportAsyncError(
+              new Error(
                 typeof errorDump === "string"
                   ? errorDump
                   : JSON.stringify(errorDump)
               )
-              rejectKeepAlive?.(error)
-              return
-            } else {
-              awaitResult.value?.dispose()
-            }
+            )
+            return
           }
-
-          // Also wait for any old-style test promises (for backwards compatibility)
-          if (testPromises.length > 0) {
-            await Promise.allSettled(testPromises)
-          }
-
-          resolveKeepAlive?.()
-        } catch (error) {
-          rejectKeepAlive?.(
-            error instanceof Error ? error : new Error(String(error))
-          )
+          result.value?.dispose()
+        } else {
+          scriptPromise.dispose()
         }
-      })
-    }
+
+        // If we have a test execution chain, await it
+        if (testExecutionChainPromise) {
+          const resolvedPromise = ctx.vm.resolvePromise(
+            testExecutionChainPromise
+          )
+          testExecutionChainPromise.dispose()
+
+          const awaitResult = await resolvedPromise
+          if (awaitResult.error) {
+            const errorDump = ctx.vm.dump(awaitResult.error)
+            awaitResult.error.dispose()
+            // Propagate test execution errors.
+            const error = new Error(
+              typeof errorDump === "string"
+                ? errorDump
+                : JSON.stringify(errorDump)
+            )
+            reportAsyncError(error)
+            return
+          } else {
+            awaitResult.value?.dispose()
+          }
+        }
+
+        // Also wait for any old-style test promises (for backwards compatibility)
+        if (testPromises.length > 0) {
+          await Promise.allSettled(testPromises)
+        }
+
+        resolveKeepAlive?.()
+      } catch (error) {
+        reportAsyncError(
+          error instanceof Error ? error : new Error(String(error))
+        )
+      }
+    })
   })
 }
 

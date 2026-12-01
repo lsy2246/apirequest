@@ -17,6 +17,17 @@ export function casesForRequest<T extends RequestCaseSummary>(
   )
 }
 
+// Case records are stored under the server request ID. Runner selection IDs
+// can use _ref_id instead, so they cannot be used for the case batch request.
+export function collectCaseRequestIDs(collection: HoppCollection): string[] {
+  return [
+    ...collection.folders.flatMap(collectCaseRequestIDs),
+    ...collection.requests
+      .map((request) => request.id ?? request._ref_id)
+      .filter((id): id is string => !!id),
+  ]
+}
+
 export function collectionCaseChoices<T extends RequestCaseSummary>(
   collections: HoppCollection[],
   cases: Readonly<Record<string, readonly T[]>>,

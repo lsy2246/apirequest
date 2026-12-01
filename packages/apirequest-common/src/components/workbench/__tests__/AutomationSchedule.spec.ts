@@ -247,7 +247,7 @@ async function expandAll(target: HTMLElement) {
 }
 
 describe("hierarchical automation plan editor", () => {
-  it("opens saved plan cases from the server snapshot when the navigation tree and browser store are empty", async () => {
+  it("opens saved plan cases from the current server catalog when the navigation tree and browser store are empty", async () => {
     mocks.native = false
     mocks.caseData = {}
     mocks.tree = mocks.tree.map((folder) => ({
@@ -256,6 +256,11 @@ describe("hierarchical automation plan editor", () => {
       folders: folder.folders.map((child: any) => ({ ...child, requests: [] })),
     }))
     const entry = { ...newRequestCase(), id: "saved-case", name: "Saved case" }
+    mocks.catalog.mockResolvedValueOnce({
+      index: {},
+      cases: { request: [entry] },
+      revisions: {},
+    })
     const target = mount({
       plan: {
         ...plan,
@@ -263,7 +268,6 @@ describe("hierarchical automation plan editor", () => {
           ...plan.config,
           selectedRequestIDs: ["request"],
           selectedCaseIDs: [entry.id],
-          requestCases: { request: [entry] },
         },
       },
     })

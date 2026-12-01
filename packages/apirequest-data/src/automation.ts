@@ -4,6 +4,7 @@ import { CaseMapSchema } from "./request-case"
 /** Shared defaults and limits for saved automation plans and their runners. */
 export const AutomationConfigSchema = z
   .object({
+    dimension: z.enum(["model", "pricing", "gateway", "sichen"]).optional(),
     iterations: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
     delay: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
     stopOnError: z.boolean().default(false),

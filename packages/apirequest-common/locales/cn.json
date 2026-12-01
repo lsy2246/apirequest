@@ -57,7 +57,7 @@
   "automation_cases": {
     "summary": "{count} 个测试用例 · 执行 {iterations} 轮",
     "title": "测试用例",
-    "help": "勾选文件夹或接口可选中其下全部用例，部分选中显示半选。计划保存用例副本，修改用例后请重新保存计划。",
+    "help": "勾选文件夹或接口可选中其下全部用例，部分选中显示半选。计划按用例 ID 选择，运行时读取当前用例。",
     "empty": "请至少选择一个测试用例",
     "search": "搜索文件夹、接口或用例",
     "only_selected": "只看已选",
@@ -2853,7 +2853,11 @@
     "backup_completed": "工作区备份操作已完成",
     "backup_failed": "备份操作未完成，请检查所选文件夹的权限和可用磁盘空间后重试。",
     "load_failed_description": "请检查本地服务连接后重试。",
-    "refresh_failed": "刷新失败，当前保留上次加载的内容。"
+    "refresh_failed": "刷新失败，当前保留上次加载的内容。",
+    "manual_run_running": "正在运行",
+    "manual_run_succeeded": "运行成功",
+    "manual_run_failed": "运行失败",
+    "manual_run_paused": "运行已暂停"
   },
   "history_results": {
     "body_missing": "已保存的响应正文不可用。",
@@ -2955,6 +2959,12 @@
     }
   },
   "workbench_schedule": {
+    "dimension": "验证维度",
+    "dimension_model": "模型验证",
+    "dimension_pricing": "计价与账务",
+    "dimension_gateway": "天枢机制",
+    "dimension_sichen": "司辰联调",
+    "dimension_other": "未分类",
     "keep_variable_values_notice": "开启后，下一轮沿用上一轮脚本修改的变量值；后台执行不会写回调试环境。",
     "keep_variable_values": "在轮次间保留变量值",
     "target_missing": "原执行对象已不可用，请重新选择分组或请求。",

@@ -15,7 +15,6 @@ import {
   getAutomationConfig,
   DEFAULT_CASE_TIMEOUT_MS,
   type AutomationConfig,
-  type RequestCase,
 } from '@apirequest/data';
 import { ReqType } from 'src/types/RequestTypes';
 import { LOCAL_WORKSPACE_UID } from 'src/auth/local-workspace/policy';
@@ -250,8 +249,6 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
   private async planConfig(
     ownerUid: string,
     raw: unknown,
-    previous?: AutomationConfig,
-    refreshCases = false,
     expectedRevisions?: unknown,
   ): Promise<AutomationConfig> {
     const config = getAutomationConfig(raw as Partial<AutomationConfig>);
@@ -270,17 +267,13 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
       requestIDs,
     );
     const current = snapshotRows.cases;
-    if (refreshCases) {
-      const currentIDs = new Set(
-        Object.values(current)
-          .flat()
-          .map((entry) => entry.id),
-      );
-      if ([...selected].some((id) => !currentIDs.has(id)))
-        throw new BadRequestException(
-          'Selected case no longer exists in current cases',
-        );
-    }
+    const currentIDs = new Set(
+      Object.values(current)
+        .flat()
+        .map((entry) => entry.id),
+    );
+    if ([...selected].some((id) => !currentIDs.has(id)))
+      throw new BadRequestException('Selected case no longer exists');
     const expected =
       expectedRevisions &&
       typeof expectedRevisions === 'object' &&
@@ -288,39 +281,17 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         ? (expectedRevisions as Record<string, unknown>)
         : {};
     for (const requestID of requestIDs) {
-      const oldIDs = new Set(
-        (previous?.requestCases?.[requestID] ?? []).map((entry) => entry.id),
-      );
-      const needsCurrent =
-        refreshCases ||
-        (current[requestID] ?? []).some(
-          (entry) => selected.has(entry.id) && !oldIDs.has(entry.id),
-        );
       if (
-        needsCurrent &&
+        expectedRevisions &&
         expected[requestID] !== (snapshotRows.revisions[requestID] ?? 0)
       )
         throw new BadRequestException(
           'Request cases changed; reopen and try again',
         );
     }
-    const snapshot: NonNullable<AutomationConfig['requestCases']> = {};
-    const found = new Set<string>();
-    for (const requestID of requestIDs) {
-      const entries = new Map<string, RequestCase>();
-      for (const entry of current[requestID] ?? [])
-        entries.set(entry.id, entry);
-      for (const entry of previous?.requestCases?.[requestID] ?? [])
-        if (!refreshCases || !entries.has(entry.id))
-          entries.set(entry.id, entry);
-      snapshot[requestID] = [...entries.values()];
-      for (const id of entries.keys()) if (selected.has(id)) found.add(id);
-    }
-    if (found.size !== selected.size)
-      throw new BadRequestException('Selected case is missing');
     return {
       ...config,
-      requestCases: snapshot,
+      requestCases: undefined,
       selectedRequestIDs: requestIDs,
     };
   }
@@ -496,8 +467,6 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
               config: await this.planConfig(
                 ownerUid,
                 input.config,
-                undefined,
-                false,
                 input.caseRevisions,
               ),
             }),
@@ -550,10 +519,6 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
                       ...Object(before.config),
                       ...Object(input.config),
                     },
-                    getAutomationConfig(
-                      before.config as Partial<AutomationConfig>,
-                    ),
-                    input.refreshCases === true,
                     input.caseRevisions,
                   ),
                 }
@@ -625,7 +590,10 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
           where: { id: row.id, revision: row.revision },
           data: { value: encode(schedule), revision: { increment: 1 } },
         });
-        if (count) workbenchEvents.publish(ownerUid, 'automation');
+        if (count) {
+          workbenchEvents.publish(ownerUid, 'automation');
+          workbenchEvents.publish(ownerUid, 'plans');
+        }
         if (count && shouldRun) {
           void this.execute(ownerUid, schedule, due).catch(() =>
             this.logger.warn('Could not record an automation run'),
@@ -877,19 +845,48 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         ]);
         if (schedule.environmentID && !selected)
           throw new Error('environment_missing');
+        let runConfig = plan.config ?? {};
+        if (
+          runConfig.selectedRequestIDs?.length &&
+          runConfig.selectedCaseIDs?.length
+        ) {
+          const current = (
+            await this.requestCases!.batchSnapshot(
+              ownerUid,
+              runConfig.selectedRequestIDs,
+            )
+          ).cases;
+          const selected = new Set<string>(runConfig.selectedCaseIDs);
+          const found = new Set<string>();
+          const requestCases: NonNullable<AutomationConfig['requestCases']> =
+            {};
+          for (const requestID of runConfig.selectedRequestIDs) {
+            requestCases[requestID] = (current[requestID] ?? []).filter(
+              (entry) => {
+                if (!selected.has(entry.id)) return false;
+                found.add(entry.id);
+                return true;
+              },
+            );
+          }
+          if (found.size !== selected.size)
+            throw new Error('selected_case_missing');
+          runConfig = { ...runConfig, requestCases };
+        }
         const caseEnvironments: Record<
           string,
           ReturnType<typeof variables>
         > = {};
         const caseEnvironmentIDs = new Set<string>();
-        for (const entries of Object.values(
-          plan.config?.requestCases ?? {},
-        ) as { id: string; environmentID?: string | null }[][])
+        for (const entries of Object.values(runConfig.requestCases ?? {}) as {
+          id: string;
+          environmentID?: string | null;
+        }[][])
           for (const entry of entries)
             if (
               entry.environmentID &&
-              (!plan.config.selectedCaseIDs ||
-                plan.config.selectedCaseIDs.includes(entry.id))
+              (!runConfig.selectedCaseIDs ||
+                runConfig.selectedCaseIDs.includes(entry.id))
             )
               caseEnvironmentIDs.add(entry.environmentID);
         for (const environmentID of caseEnvironmentIDs) {
@@ -912,7 +909,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
               selected: variables(selected?.variables, schedule.overrides),
               global: variables(global?.variables),
             },
-            config: plan.config ?? {},
+            config: runConfig,
           },
           progressCallback,
           id,

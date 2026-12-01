@@ -36,6 +36,7 @@
     />
     <p v-else-if="error" role="alert" class="px-5 py-3 text-secondary">
       {{ t("workbench.refresh_failed") }}
+      <span class="block break-words text-xs">{{ error }}</span>
     </p>
     <div
       v-for="report in filtered"

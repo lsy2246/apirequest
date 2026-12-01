@@ -48,6 +48,11 @@ const node = (
   testScript: "",
 })
 
+test("starts without a collection until the user creates one", async () => {
+  const { restCollectionStore } = await import("../collections")
+  expect(restCollectionStore.value.state).toEqual([])
+})
+
 describe("getRESTCollectionInheritedProps — collection variable values", () => {
   test("resolves every ancestor level's CURRENT value, not just the top one", async () => {
     const { getRESTCollectionInheritedProps } = await import("../collections")

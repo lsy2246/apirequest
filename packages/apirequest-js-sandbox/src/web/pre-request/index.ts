@@ -58,6 +58,14 @@ const executePreRequestOnCage = async (
     ),
   ])
 
+  // The script can report a real failure before QuickJS reports a cleanup
+  // error. Preserve that failure and avoid replaying requests on a retry.
+  if (captureHook.scriptExecutionError) {
+    const { name, message } = captureHook.scriptExecutionError
+    const prefix = name ? `${name}: ` : ""
+    return E.left(`Script execution failed: ${prefix}${message}`)
+  }
+
   if (result.type === "error") {
     const bootstrapFailed = captureHook.bootstrapError !== undefined
     const errorToAnalyze = bootstrapFailed
@@ -83,16 +91,6 @@ const executePreRequestOnCage = async (
     }
 
     return E.left(`Script execution failed: ${String(result.err)}`)
-  }
-
-  // Check for errors reported via the generated try/catch wrapper.
-  // faraday-cage's keepAlive loop swallows rejected promises and does not
-  // await afterScriptExecutionHooks, so async-boundary errors reach us
-  // only via this synchronous host reporter.
-  if (captureHook.scriptExecutionError) {
-    const { name, message } = captureHook.scriptExecutionError
-    const prefix = name ? `${name}: ` : ""
-    return E.left(`Script execution failed: ${prefix}${message}`)
   }
 
   if (captureHook.capture) {

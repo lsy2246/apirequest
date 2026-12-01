@@ -206,12 +206,14 @@ export const combineScriptsWithIIFE = (scripts: string[]): string => {
 
 const synthesizeReporterWrapper = (bodyLines: string): string =>
   [
+    "globalThis.__hoppScriptPromise = (async () => {",
     "const __hoppReporter = globalThis.__hoppReportScriptExecutionError;",
     "try {",
     bodyLines,
     "} catch (__hoppScriptExecutionError) {",
     "  __hoppReporter(__hoppScriptExecutionError);",
     "}",
+    "})();",
   ].join("\n")
 
 // Monaco prepends "export {};\n" to empty scripts — strip before checking.

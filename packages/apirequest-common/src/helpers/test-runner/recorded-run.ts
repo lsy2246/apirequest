@@ -26,6 +26,50 @@ import {
   workbenchMcpAPI,
   workbenchSchedulesAvailable,
 } from "~/helpers/workbench-mcp"
+import {
+  getRESTCollectionInheritedProps,
+  restCollectionStore,
+} from "~/newstore/collections"
+import {
+  getCurrentEnvironment,
+  getSelectedEnvironmentType,
+} from "~/newstore/environments"
+
+export async function startRunnerTab(tab: HoppTab<HoppTestRunnerDocument>) {
+  const document = tab.document
+  const noEnvironment = getSelectedEnvironmentType() === "NO_ENV_SELECTED"
+  document.environmentID = noEnvironment ? null : getCurrentEnvironment().id
+  document.environmentName = noEnvironment
+    ? undefined
+    : getCurrentEnvironment().name
+  const inherited = getRESTCollectionInheritedProps(
+    document.collectionID,
+    restCollectionStore.value.state,
+    document.collectionType
+  )
+  const collection = {
+    ...document.collection,
+    auth: inherited?.auth ?? { authActive: true, authType: "none" as const },
+    headers: inherited?.headers ?? [],
+    variables: document.collection.variables ?? [],
+  }
+  try {
+    return await startRecordedRun(
+      tab,
+      collection,
+      { ...document.config },
+      {
+        pre: inherited?.ancestorPreRequestScripts ?? [],
+        test: inherited?.ancestorTestScripts ?? [],
+        variables: inherited?.ancestorVariables ?? [],
+      }
+    )
+  } catch (error) {
+    document.status = "error"
+    document.runError = error
+    throw error
+  }
+}
 
 export function startRecordedRun(
   tab: HoppTab<HoppTestRunnerDocument>,

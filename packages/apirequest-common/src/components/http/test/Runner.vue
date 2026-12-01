@@ -268,7 +268,7 @@
 <script setup lang="ts">
 import AutomationRunControls from "~/components/workbench/AutomationRunControls.vue"
 import { useI18n } from "@composables/i18n"
-import { HoppCollection, HoppCollectionVariable } from "@apirequest/data"
+import { HoppCollection } from "@apirequest/data"
 import { SmartTreeAdapter } from "@apirequest/ui"
 import { useVModel } from "@vueuse/core"
 import { useService } from "dioc/vue"
@@ -287,15 +287,7 @@ import {
 } from "~/helpers/runner/adapter"
 
 import { collectRequestIDs } from "~/helpers/runner/selection"
-import {
-  getRESTCollectionByRefId,
-  getRESTCollectionInheritedProps,
-  restCollectionStore,
-} from "~/newstore/collections"
-import {
-  getCurrentEnvironment,
-  getSelectedEnvironmentType,
-} from "~/newstore/environments"
+import { getRESTCollectionByRefId } from "~/newstore/collections"
 import { HoppTab } from "~/services/tab"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
 import {
@@ -322,7 +314,7 @@ import {
   useWorkbenchReports,
 } from "~/composables/workbenchReports"
 import {
-  startRecordedRun,
+  startRunnerTab,
   resumeRecordedRun,
 } from "~/helpers/test-runner/recorded-run"
 const { reports: savedReports, ready: reportsReady } = useWorkbenchReports()
@@ -401,9 +393,6 @@ watch(
   },
   { immediate: true }
 )
-const collection = computed(() => {
-  return tab.value.document.collection
-})
 // for re-run config
 const showCollectionsRunnerModal = ref(false)
 const isActive = computed(() =>
@@ -428,66 +417,9 @@ const showResult = computed(() => {
   )
 })
 const runTests = async () => {
-  const { collectionID, collectionType } = tab.value.document
-  const noEnvironment = getSelectedEnvironmentType() === "NO_ENV_SELECTED"
-  tab.value.document.environmentID = noEnvironment
-    ? null
-    : getCurrentEnvironment().id
-  tab.value.document.environmentName = noEnvironment
-    ? undefined
-    : getCurrentEnvironment().name
-  const collections = restCollectionStore.value.state
-  const collectionInheritedProps = getRESTCollectionInheritedProps(
-    collectionID,
-    collections,
-    collectionType
+  await startRunnerTab(tab.value).catch(() =>
+    toast.error(t("workbench.report_save_failed"))
   )
-  let resolvedCollection: HoppCollection = collection.value
-  // Scripts declared on ancestors above the selected run-start node — must be
-  // seeded into the runner so partial-scope runs still honor the documented
-  // Root → Parent → Child → Request inheritance chain.
-  let ancestorPreRequestScripts: string[] = []
-  let ancestorTestScripts: string[] = []
-  // Ancestor collection variables, already resolved under their owning
-  // collections — passed separately from the run root's own variables so the
-  // runner never re-resolves a merged array under a single ID.
-  let ancestorVariables: HoppCollectionVariable[] = []
-  {
-    const {
-      auth,
-      headers,
-      ancestorVariables: varAncestors,
-      ancestorPreRequestScripts: preAncestors,
-      ancestorTestScripts: testAncestors,
-    } = collectionInheritedProps ?? {
-      auth: { authActive: true, authType: "none" },
-      headers: [],
-      ancestorVariables: [],
-      ancestorPreRequestScripts: [],
-      ancestorTestScripts: [],
-    }
-    ancestorPreRequestScripts = preAncestors
-    ancestorTestScripts = testAncestors
-    ancestorVariables = varAncestors
-    resolvedCollection = {
-      ...collection.value,
-      auth,
-      headers,
-      // The run root keeps its own RAW variable list — the plan walk resolves
-      // it; ancestors travel separately, already resolved.
-      variables: collection.value.variables ?? [],
-    }
-  }
-  await startRecordedRun(
-    tab.value,
-    resolvedCollection,
-    { ...testRunnerConfig.value },
-    {
-      pre: ancestorPreRequestScripts,
-      test: ancestorTestScripts,
-      variables: ancestorVariables,
-    }
-  ).catch(() => toast.error(t("workbench.report_save_failed")))
 }
 
 const controlTests = () => {

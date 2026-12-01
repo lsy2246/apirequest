@@ -11,6 +11,9 @@
       <div
         class="flex min-w-0 w-full flex-col bg-primary lg:flex-row lg:h-[calc(60vh_-_2.0625rem)] lg:min-h-0"
       >
+        <p v-if="autoRunError" role="alert" class="p-4 text-red-500">
+          {{ autoRunError }}
+        </p>
         <div
           class="flex-1 min-w-0 p-4 overflow-y-auto border-divider lg:border-r"
         >
@@ -236,6 +239,11 @@
           >
             <span class="text-secondaryLight">
               {{ t("collection_runner.collection_load_failed") }}
+              <span
+                v-if="collectionLoadError"
+                class="block break-words text-xs"
+                >{{ collectionLoadError }}</span
+              >
             </span>
             <HoppButtonSecondary
               :label="t('action.retry')"
@@ -401,6 +409,7 @@ import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import AutomationCaseSelector from "~/components/workbench/AutomationCaseSelector.vue"
 import { useWorkbenchRequestCases } from "~/composables/workbenchRequestCases"
 import {
+  collectCaseRequestIDs,
   collectionCaseChoices,
   snapshotCases,
   selectAutomationRequests,
@@ -412,7 +421,11 @@ import { useI18n } from "~/composables/i18n"
 import { HoppCollection, makeCollection } from "@apirequest/data"
 import { useService } from "dioc/vue"
 import { useToast } from "~/composables/toast"
-import { TestRunnerConfig } from "~/helpers/tab/document"
+import {
+  TestRunnerConfig,
+  type HoppTestRunnerDocument,
+} from "~/helpers/tab/document"
+import type { HoppTab } from "~/services/tab"
 import { parseDatasetFile } from "~/helpers/runner/dataset"
 import { collectRequestIDs } from "~/helpers/runner/selection"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
@@ -433,6 +446,8 @@ const tabs = useService(WorkspaceTabsService)
 
 const loadingCollection = ref(false)
 const autoRunFailed = ref(false)
+const collectionLoadError = ref("")
+const autoRunError = ref("")
 
 export type CollectionRunnerData =
   | {
@@ -459,10 +474,13 @@ const props = defineProps<{
   prevSelection?: string[]
   initialSelection?: string[]
   autoRun?: boolean
+  backgroundRun?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: "hide-modal"): void
+  (e: "run-created", tab: HoppTab<HoppTestRunnerDocument>): void
+  (e: "run-failed", message: string): void
 }>()
 
 const showDataPreview = ref(false)
@@ -558,6 +576,8 @@ const collectionLoadFailed = ref(false)
 
 const loadCollectionTree = async () => {
   collectionLoadFailed.value = false
+  collectionLoadError.value = ""
+  loadingCollection.value = true
 
   let tree: HoppCollection | undefined
   try {
@@ -565,13 +585,17 @@ const loadCollectionTree = async () => {
       props.collectionRunnerData.type,
       props.collectionRunnerData.collectionID
     )
-  } catch {
+  } catch (error) {
     collectionLoadFailed.value = true
+    collectionLoadError.value = (error as Error).message
+    loadingCollection.value = false
     return
   }
 
   if (!tree) {
     collectionLoadFailed.value = true
+    collectionLoadError.value = t("collection_runner.collection_not_found")
+    loadingCollection.value = false
     return
   }
 
@@ -579,15 +603,18 @@ const loadCollectionTree = async () => {
   try {
     const stored = useWorkbenchRequestCases()
     await stored.ready
-    await stored.loadRequests(collectRequestIDs(collectionTree.value))
+    await stored.loadRequests(collectCaseRequestIDs(collectionTree.value))
     config.value.requestCases ??= snapshotCases(
       collectionCaseChoices([collectionTree.value], stored.cases.value)
     )
-  } catch {
+  } catch (error) {
     collectionLoadFailed.value = true
+    collectionLoadError.value = (error as Error).message
     collectionTree.value = null
+    loadingCollection.value = false
     return
   }
+  loadingCollection.value = false
 
   const available = collectRequestIDs(collectionTree.value)
 
@@ -638,8 +665,21 @@ onMounted(async () => {
   }
 
   await loadCollectionTree()
-  if (props.autoRun && collectionTree.value && !(await runTests()))
+  if (!props.autoRun) return
+  if (!collectionTree.value) {
+    if (props.backgroundRun) emit("run-failed", collectionLoadError.value)
+    return
+  }
+  try {
+    if (!(await runTests())) {
+      autoRunFailed.value = true
+      if (props.backgroundRun) emit("run-failed", autoRunError.value)
+    }
+  } catch (error) {
+    autoRunError.value = (error as Error).message
     autoRunFailed.value = true
+    if (props.backgroundRun) emit("run-failed", autoRunError.value)
+  }
 })
 
 const resetFileInputs = () => {
@@ -711,18 +751,22 @@ const handleDatasetFile = async (event: Event) => {
 }
 
 const router = useRouter()
+const rejectRun = (message: string) => {
+  autoRunError.value = message
+  toast.error(message)
+  return false
+}
 const runTests = async () => {
+  autoRunError.value = ""
   const iterations = Number(config.value.iterations)
   const delay = Number(config.value.delay)
 
   if (!Number.isFinite(iterations) || iterations < 1) {
-    toast.error(t("collection_runner.invalid_iterations"))
-    return
+    return rejectRun(t("collection_runner.invalid_iterations"))
   }
 
   if (!Number.isFinite(delay) || delay < 0) {
-    toast.error(t("collection_runner.negative_delay"))
-    return
+    return rejectRun(t("collection_runner.negative_delay"))
   }
 
   const tree =
@@ -733,22 +777,18 @@ const runTests = async () => {
     )) as HoppCollection | null)
 
   if (!tree) {
-    toast.error(t("collection_runner.collection_not_found"))
-    return
+    return rejectRun(t("collection_runner.collection_not_found"))
   }
 
   if (checkIfCollectionIsEmpty(tree)) {
-    toast.error(t("collection_runner.empty_collection"))
-    return
+    return rejectRun(t("collection_runner.empty_collection"))
   }
 
   if (selectedRequestIDs.value.size === 0) {
-    toast.error(t("collection_runner.no_requests_selected"))
-    return
+    return rejectRun(t("collection_runner.no_requests_selected"))
   }
   if (caseChoices.value.length && config.value.selectedCaseIDs?.length === 0) {
-    toast.error(t("automation_cases.empty"))
-    return
+    return rejectRun(t("automation_cases.empty"))
   }
   if (caseChoices.value.length) {
     const chosen = caseChoices.value.filter(
@@ -772,40 +812,51 @@ const runTests = async () => {
 
   let tabIdToClose = null
   if (props.sameTab) tabIdToClose = cloneDeep(tabs.currentTabID.value)
-  const runTab = tabs.createNewTab({
-    type: "test-runner",
-    collectionType: props.collectionRunnerData.type,
-    collectionID: config.value.selectedRequestIDs
-      ? tree._ref_id!
-      : props.collectionRunnerData.collectionID,
-    collection: tree,
-    isDirty: false,
-    config: {
-      ...config.value,
-      iterations,
-      delay,
+  const runTab = tabs.createNewTab(
+    {
+      type: "test-runner",
+      collectionType: props.collectionRunnerData.type,
+      collectionID: config.value.selectedRequestIDs
+        ? tree._ref_id!
+        : props.collectionRunnerData.collectionID,
+      collection: tree,
+      isDirty: false,
+      config: {
+        ...config.value,
+        iterations,
+        delay,
+      },
+      selectedRequestRefIds,
+      status: "idle",
+      request: null,
+      testRunnerMeta: {
+        completedRequests: 0,
+        totalRequests: 0,
+        totalTime: 0,
+        failedTests: 0,
+        passedTests: 0,
+        totalTests: 0,
+      },
+      inheritedProperties:
+        "inheritedProperties" in props.collectionRunnerData
+          ? props.collectionRunnerData.inheritedProperties
+          : undefined,
     },
-    selectedRequestRefIds,
-    status: "idle",
-    request: null,
-    testRunnerMeta: {
-      completedRequests: 0,
-      totalRequests: 0,
-      totalTime: 0,
-      failedTests: 0,
-      passedTests: 0,
-      totalTests: 0,
-    },
-    inheritedProperties:
-      "inheritedProperties" in props.collectionRunnerData
-        ? props.collectionRunnerData.inheritedProperties
-        : undefined,
-  })
+    !props.backgroundRun
+  ) as HoppTab<HoppTestRunnerDocument>
 
   if (tabIdToClose) tabs.closeTab(tabIdToClose)
 
-  emit("hide-modal")
-  await router.push({ path: "/automation", query: { run: runTab.id } })
+  if (props.backgroundRun) {
+    emit(
+      "run-created",
+      tabs.getTabRef(runTab.id).value as HoppTab<HoppTestRunnerDocument>
+    )
+    emit("hide-modal")
+  } else {
+    emit("hide-modal")
+    await router.push({ path: "/automation", query: { run: runTab.id } })
+  }
   return true
 }
 

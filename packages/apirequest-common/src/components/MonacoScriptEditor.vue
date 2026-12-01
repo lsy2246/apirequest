@@ -1,5 +1,5 @@
 <template>
-  <vue-monaco-editor
+  <VueMonacoEditor
     v-model:value="value"
     :theme="monacoEditorTheme"
     language="typescript"
@@ -9,6 +9,7 @@
 </template>
 
 <script setup lang="ts">
+import { VueMonacoEditor } from "@guolao/vue-monaco-editor";
 import { watchDebounced } from "@vueuse/core";
 import * as monaco from "monaco-editor";
 import { v4 as uuidv4 } from "uuid";

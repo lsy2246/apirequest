@@ -34,13 +34,6 @@
             :collections="selectorCollections"
             :cases="availableCases"
           />
-          <label
-            v-if="plan && !nativeCases && !catalogLoading && !catalogError"
-            class="mt-3 flex items-center gap-2 text-xs text-secondaryLight"
-          >
-            <input v-model="refreshCurrentCases" type="checkbox" />
-            {{ t("workbench_schedule.refresh_cases") }}
-          </label>
           <p
             v-if="missingSelectedCases.length"
             role="alert"
@@ -51,6 +44,14 @@
           </p>
         </div>
         <div class="min-w-0 space-y-4">
+          <label class="block space-y-1">
+            <span>{{ t("workbench_schedule.dimension") }}</span>
+            <WorkbenchSelect
+              v-model="config.dimension"
+              :label="t('workbench_schedule.dimension')"
+              :options="dimensionOptions"
+            />
+          </label>
           <label class="block space-y-1">
             <span>{{ t("workbench_schedule.environment") }}</span>
             <WorkbenchSelect
@@ -293,7 +294,6 @@ const catalogCases = shallowRef<Record<string, RequestCaseSummary[]>>({})
 const catalogRevisions = shallowRef<Record<string, number>>({})
 const catalogLoading = ref(!nativeCases)
 const catalogError = ref("")
-const refreshCurrentCases = ref(false)
 const selectorCollections = computed(() =>
   nativeCases ? collections.value : editorCollections.value
 )
@@ -337,14 +337,18 @@ watch(
   },
   { flush: "sync" }
 )
-const config = ref(
-  getAutomationConfig(
+const config = ref({
+  ...getAutomationConfig(
     props.plan?.config,
     props.plan && !schedulingAvailable
       ? { delay: 500, keepVariableValues: true }
       : {}
-  )
-)
+  ),
+  dimension: props.plan?.config?.dimension ?? ("model" as const),
+})
+const dimensionOptions = (
+  ["model", "pricing", "gateway", "sichen"] as const
+).map((value) => ({ value, label: t(`workbench_schedule.dimension_${value}`) }))
 function setWebhook(key: "enabled" | "includeErrorDetails", value: boolean) {
   config.value.webhook = {
     enabled: false,
@@ -369,7 +373,7 @@ const availableCases = computed(() => {
     ...(nativeCases ? storedCases.cases.value : catalogCases.value),
   }
   for (const [requestID, entries] of Object.entries(
-    config.value.requestCases ?? {}
+    nativeCases ? (config.value.requestCases ?? {}) : {}
   )) {
     const merged = new Map(
       (result[requestID] ?? []).map((entry) => [entry.id, entry])
@@ -599,7 +603,6 @@ const save = async () => {
           environmentID: environmentID.value || null,
           rule,
           draftRule: draftRule.value,
-          refreshCases: refreshCurrentCases.value,
           caseRevisions: Object.fromEntries(
             parsed.data.selectedRequestIDs!.map((id) => [
               id,

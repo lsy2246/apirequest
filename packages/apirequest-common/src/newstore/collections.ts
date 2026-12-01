@@ -16,22 +16,7 @@ import { populateValuesInInheritedCollectionVars } from "~/helpers/utils/inherit
 const secretEnvironmentService = getService(SecretEnvironmentService)
 const currentEnvironmentValueService = getService(CurrentValueService)
 const defaultRESTCollectionState = {
-  state: [
-    makeCollection({
-      name: "My Collection",
-      folders: [],
-      requests: [],
-      auth: {
-        authType: "inherit",
-        authActive: false,
-      },
-      headers: [],
-      variables: [],
-      description: null,
-      preRequestScript: "",
-      testScript: "",
-    }),
-  ],
+  state: [] as HoppCollection[],
 }
 
 type RESTCollectionStoreType = typeof defaultRESTCollectionState

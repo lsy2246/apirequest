@@ -57,7 +57,7 @@
   "automation_cases": {
     "summary": "{count} test cases · {iterations} iterations",
     "title": "Test cases",
-    "help": "Select folders or requests to select their cases. Partially selected folders show a mixed checkbox. Plans save a copy of cases; save again after editing them.",
+    "help": "Select folders or requests to select their cases. Partially selected folders show a mixed checkbox. Plans read current cases by ID when they run.",
     "empty": "Select at least one test case",
     "search": "Search folders, requests or cases",
     "only_selected": "Selected only",
@@ -2853,7 +2853,11 @@
     "backup_completed": "Workspace backup operation completed",
     "backup_failed": "The backup operation could not complete. Check folder permissions and available disk space before trying again.",
     "load_failed_description": "Check the connection to the local service and try again.",
-    "refresh_failed": "Refresh failed. Previously loaded content is still shown."
+    "refresh_failed": "Refresh failed. Previously loaded content is still shown.",
+    "manual_run_running": "Running",
+    "manual_run_succeeded": "Run succeeded",
+    "manual_run_failed": "Run failed",
+    "manual_run_paused": "Run paused"
   },
   "history_results": {
     "body_missing": "The saved response body is unavailable.",
@@ -2955,6 +2959,12 @@
     }
   },
   "workbench_schedule": {
+    "dimension": "Test area",
+    "dimension_model": "Model validation",
+    "dimension_pricing": "Pricing and billing",
+    "dimension_gateway": "Gateway behavior",
+    "dimension_sichen": "Sichen integration",
+    "dimension_other": "Uncategorized",
     "keep_variable_values_notice": "When enabled, each iteration retains values changed by scripts in the previous iteration. Background runs do not write back to the debugging environment.",
     "keep_variable_values": "Keep variable values between iterations",
     "target_missing": "The original run target is unavailable. Select a group or request.",

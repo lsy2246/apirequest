@@ -123,9 +123,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
 
       const promiseHandle = ctx.scope.manage(
         ctx.vm.newPromise((resolve, reject) => {
-          const fetchPromise = trackAsyncOperation(fetchImpl(input, dumpedInit))
-
-          fetchPromise
+          const fetchPromise = Promise.resolve()
+            .then(() => fetchImpl(input, dumpedInit))
             .then(async (response) => {
               // If response doesn't have _bodyBytes, read the body and add it
               // This handles cases where fetchImpl returns a native Response
@@ -920,6 +919,9 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                 )
               )
             })
+          // Keep QuickJS alive through response serialization and VM resolve,
+          // not only until the host fetch returns its Response.
+          trackAsyncOperation(fetchPromise)
         })
       )
 
