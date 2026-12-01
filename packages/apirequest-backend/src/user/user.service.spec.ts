@@ -47,23 +47,6 @@ describe('single-user identity', () => {
     prisma.user.findUniqueOrThrow.mockRejectedValue(new Error('missing'));
     expect(await service.findUserById('missing')).toEqual(O.none);
   });
-  it('stores the refresh token hash for the same workspace owner', async () => {
-    const updated = { ...user, refreshToken: 'hashed-token' };
-    prisma.user.update.mockResolvedValue(updated);
-    expect(
-      await service.updateUserRefreshToken('hashed-token', user.uid),
-    ).toEqual(E.right(updated));
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { uid: user.uid },
-      data: { refreshToken: 'hashed-token' },
-    });
-  });
-  it('reports a missing owner when updating the refresh token', async () => {
-    prisma.user.update.mockRejectedValue(new Error('missing'));
-    expect(
-      await service.updateUserRefreshToken('hashed-token', 'missing'),
-    ).toEqual(E.left(USER_NOT_FOUND));
-  });
   it.each([
     ['updateUserLastLoggedOn', 'lastLoggedOn'],
     ['updateUserLastActiveOn', 'lastActiveOn'],

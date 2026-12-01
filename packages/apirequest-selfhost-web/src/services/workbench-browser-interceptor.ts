@@ -11,10 +11,6 @@ import { BrowserKernelInterceptorService } from "@apirequest/common/platform/std
 import { KernelInterceptorNativeStore } from "@apirequest/common/platform/std/kernel-interceptors/native/store"
 import SettingsNative from "@apirequest/common/components/settings/Native.vue"
 import type { getI18n } from "@apirequest/common/modules/i18n"
-import {
-  def as webAuth,
-  renewLocalWorkspaceSession,
-} from "@app/platform/auth/web"
 import * as E from "fp-ts/Either"
 
 const RELAY_CONTENT_TYPE = "application/x-workbench-relay"
@@ -90,15 +86,6 @@ export class WorkbenchBrowserInterceptor extends BrowserKernelInterceptorService
         : undefined
       if (!target || !["http:", "https:"].includes(target.protocol))
         return E.left<RelayError>({ kind: "network", message: "Invalid target URL" })
-      if (webAuth.localSessionState?.value !== "ready") {
-        try {
-          await renewLocalWorkspaceSession()
-        } catch (error) {
-          return E.left<RelayError>(signal.aborted
-            ? { kind: "abort", message: "Request cancelled" }
-            : { kind: "auth", message: "Local workspace session unavailable", cause: error })
-        }
-      }
       await this.settings.whenReady()
       signal.throwIfAborted()
       const effective = this.settings.completeRequest({ ...request, url: target.href })
@@ -174,7 +161,7 @@ async function sendLocal(
     const relay = () =>
       fetch(`${import.meta.env.VITE_BACKEND_API_URL}/auth/local-relay`, {
         method: "POST",
-        credentials: "include",
+        credentials: "omit",
         headers: {
           "content-type": "application/json",
           "x-workbench-local": "1",
@@ -184,18 +171,8 @@ async function sendLocal(
         signal,
         redirect: "error",
       })
-    let res = await relay()
-    let error = res.ok ? null : await res.json().catch(() => null)
-    // 目标的 401 封装在成功的转发响应内。只有本机会话鉴权拦截才允许重试。
-    if (
-      res.status === 401 ||
-      (res.status === 403 && error?.message === "auth/cookies_not_found")
-    ) {
-      signal.throwIfAborted()
-      await renewLocalWorkspaceSession()
-      res = await relay()
-      error = res.ok ? null : await res.json().catch(() => null)
-    }
+    const res = await relay()
+    const error = res.ok ? null : await res.json().catch(() => null)
     if (!res.ok) {
       if (res.status === 504)
         return E.left({ kind: "timeout", message: "Target request timed out" })

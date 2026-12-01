@@ -1,7 +1,7 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 
 /**
- ** Decorator to fetch refresh_token from cookie
+ ** Decorator to read a bearer token from the Authorization header.
  */
 export const BearerToken = createParamDecorator(
   (data: unknown, context: ExecutionContext) => {

@@ -90,7 +90,6 @@ const groups = [
       ["rateWindowSeconds", "计数窗口", "秒"],
       ["workspaceReads", "工作台读取", "次 / 窗口"],
       ["batchReads", "批量读取", "次 / 窗口"],
-      ["sessionRequests", "建立工作台会话", "次 / 窗口"],
       ["externalMcp", "外部 MCP", "次 / 窗口"],
       ["publicMock", "Mock 请求", "次 / 窗口"],
       ["relayRequests", "Web 转发", "次 / 窗口"],

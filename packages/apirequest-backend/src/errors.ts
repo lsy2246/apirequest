@@ -572,22 +572,10 @@ export const AUTH_HEADER_NOT_FOUND = 'auth/auth_header_not_found' as const;
 export const INVALID_AUTH_HEADER = 'auth/invalid_auth_header' as const;
 
 /**
- * No cookies were found in the auth request
- * (AuthService)
- */
-export const COOKIES_NOT_FOUND = 'auth/cookies_not_found' as const;
-
-/**
  * Access Token is malformed or invalid
  * (AuthService)
  */
 export const INVALID_ACCESS_TOKEN = 'auth/invalid_access_token' as const;
-
-/**
- * Refresh Token is malformed or invalid
- * (AuthService)
- */
-export const INVALID_REFRESH_TOKEN = 'auth/invalid_refresh_token' as const;
 
 /**
  * The provided title for the user collection is short (less than 3 characters)

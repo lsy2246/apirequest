@@ -1,22 +1,22 @@
 import {
   assertLocalWorkspaceRequest,
   getLocalWorkspaceConfig,
+  LOCAL_WORKSPACE_UID,
 } from './auth/local-workspace/policy';
 import { CapacityModule } from './capacity/capacity.module';
 import { WorkbenchMcpModule } from './workbench-mcp/mcp.module';
-import { HttpException, Module } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { GraphQLModule } from '@nestjs/graphql';
 import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
 import { UserModule } from './user/user.module';
+import { PrismaService } from './prisma/prisma.service';
 import { GQLComplexityPlugin } from './plugins/GQLComplexityPlugin';
 import { AuthModule } from './auth/auth.module';
 import { UserSettingsModule } from './user-settings/user-settings.module';
 import { UserEnvironmentsModule } from './user-environment/user-environments.module';
 import { UserRequestModule } from './user-request/user-request.module';
 import { UserHistoryModule } from './user-history/user-history.module';
-import { subscriptionContextCookieParser } from './auth/helper';
 import { UserCollectionModule } from './user-collection/user-collection.module';
-import { COOKIES_NOT_FOUND } from './errors';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -41,8 +41,8 @@ import { PublishedDocsModule } from './published-docs/published-docs.module';
     }),
     GraphQLModule.forRootAsync<ApolloDriverConfig>({
       driver: ApolloDriver,
-      inject: [ConfigService],
-      useFactory: async (configService: ConfigService) => {
+      inject: [ConfigService, PrismaService],
+      useFactory: async (configService: ConfigService, prisma: PrismaService) => {
         return {
           buildSchemaOptions: {
             numberScalarMode: 'integer',
@@ -53,21 +53,24 @@ import { PublishedDocsModule } from './published-docs/published-docs.module';
           subscriptions: {
             'graphql-ws': {
               path: '/graphql',
-              onConnect: (context: any) => {
+              onConnect: async (context: any) => {
                 const request = context.extra.request;
                 const local = getLocalWorkspaceConfig(configService);
                 assertLocalWorkspaceRequest(request, local);
                 const headers = { ...request.headers };
-                const cookies: Record<string, unknown> = headers.cookie
-                  ? subscriptionContextCookieParser(headers.cookie)
-                  : {};
                 if (context.connectionParams?.authorization) {
                   headers.authorization =
                     context.connectionParams.authorization;
                 }
-                if (!cookies.access_token && !headers.authorization)
-                  throw new HttpException(COOKIES_NOT_FOUND, 401);
-                context.extra.authRequest = { headers, cookies };
+                context.extra.authRequest = headers.authorization
+                  ? { headers }
+                  : {
+                      headers,
+                      localWorkspaceAuthenticated: true,
+                      user: await prisma.user.findUniqueOrThrow({
+                        where: { uid: LOCAL_WORKSPACE_UID },
+                      }),
+                    };
               },
             },
           },

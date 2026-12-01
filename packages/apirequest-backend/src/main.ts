@@ -1,12 +1,13 @@
 import { CapacityService } from './capacity/capacity.service';
+import { PrismaService } from './prisma/prisma.service';
 import {
   assertLocalWorkspaceRequest,
   getLocalWorkspaceConfig,
+  LOCAL_WORKSPACE_UID,
 } from './auth/local-workspace/policy';
 import { NestFactory } from '@nestjs/core';
 import { json, raw, type Request, type RequestHandler } from 'express';
 import { AppModule } from './app.module';
-import cookieParser from 'cookie-parser';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { emitGQLSchemaFile } from './gql-schema';
 import morgan from 'morgan';
@@ -94,7 +95,6 @@ export async function bootstrap() {
   });
   app.enableCors({
     origin: localWorkspace.origins,
-    credentials: true,
     exposedHeaders: ['Retry-After', 'X-Workbench-Detail-Batch-Size'],
   });
   const capacity = app.get(CapacityService);
@@ -148,7 +148,38 @@ export async function bootstrap() {
   app.enableVersioning({
     type: VersioningType.URI,
   });
-  app.use(cookieParser());
+  const owner = await app.get(PrismaService).user.upsert({
+    where: { uid: LOCAL_WORKSPACE_UID },
+    update: { refreshToken: null },
+    create: {
+      uid: LOCAL_WORKSPACE_UID,
+      displayName: '本地工作区',
+      isAdmin: true,
+    },
+  });
+  app.use((req, res, next) => {
+    // Clear credentials issued by earlier versions of the local web app.
+    if (
+      !isMockEndpoint(req.path) &&
+      /(?:^|;\s*)(?:access_token|refresh_token)=/.test(req.headers.cookie ?? '')
+    ) {
+      res.clearCookie('access_token');
+      res.clearCookie('refresh_token');
+    }
+    if (
+      !isMockEndpoint(req.path) &&
+      !req.path.startsWith('/v1/published-docs/') &&
+      !req.headers.authorization
+    ) {
+      const localRequest = req as Request & {
+        localWorkspaceAuthenticated?: boolean;
+        user?: typeof owner;
+      };
+      localRequest.localWorkspaceAuthenticated = true;
+      localRequest.user = owner;
+    }
+    next();
+  });
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,

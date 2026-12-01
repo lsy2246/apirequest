@@ -3,21 +3,14 @@ import { UserCollectionService } from 'src/user-collection/user-collection.servi
 import { ReqType } from 'src/types/RequestTypes';
 import { ReqType as DBReqType } from 'src/generated/prisma/client';
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { JwtService } from '@nestjs/jwt';
 import * as E from 'fp-ts/Either';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { AuthService } from '../auth.service';
 import { LOCAL_WORKSPACE_UID } from './policy';
-import { throwHTTPErr } from 'src/utils';
 
 @Injectable()
 export class LocalWorkspaceService {
   constructor(
-    private readonly config: ConfigService,
     private readonly prisma: PrismaService,
-    private readonly jwt: JwtService,
-    private readonly auth: AuthService,
     private readonly collections: UserCollectionService,
   ) {}
 
@@ -74,31 +67,4 @@ export class LocalWorkspaceService {
     }
   }
 
-  async establishSession(accessToken?: string) {
-    // 独立固定归属，不复用邮箱账户或测试账户；并发打开标签时依靠数据库主键保证只创建一份。
-    await this.prisma.user.upsert({
-      where: { uid: LOCAL_WORKSPACE_UID },
-      update: {},
-      create: {
-        uid: LOCAL_WORKSPACE_UID,
-        displayName: '本地工作区',
-        isAdmin: true,
-      },
-    });
-    if (accessToken) {
-      try {
-        const payload = await this.jwt.verifyAsync(accessToken, {
-          issuer: this.config.get('VITE_BASE_URL'),
-          audience: this.config.get('VITE_BASE_URL'),
-          algorithms: ['HS256'],
-        });
-        if (payload.sub === LOCAL_WORKSPACE_UID) return undefined;
-      } catch {
-        /* 过期或其他身份的凭证不复用，重新建立本地会话。 */
-      }
-    }
-    const tokens = await this.auth.generateAuthTokens(LOCAL_WORKSPACE_UID);
-    if (E.isLeft(tokens)) throwHTTPErr(tokens.left);
-    return E.isRight(tokens) ? tokens.right : undefined;
-  }
 }

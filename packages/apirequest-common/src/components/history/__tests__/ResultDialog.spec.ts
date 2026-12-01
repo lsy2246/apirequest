@@ -91,12 +91,12 @@ describe("history response preview", () => {
     )
   })
 
-  it("keeps session credentials for the web response endpoint", async () => {
+  it("loads the web response endpoint without session credentials", async () => {
     const target = mount()
     await vi.waitFor(() => expect(target.querySelector("pre")).not.toBeNull())
     expect(mocks.fetch).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ credentials: "include" })
+      expect.objectContaining({ credentials: "omit" })
     )
   })
 

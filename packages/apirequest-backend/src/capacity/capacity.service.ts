@@ -17,7 +17,6 @@ const defaultValues = {
   rateWindowSeconds: 10,
   workspaceReads: 100,
   batchReads: 100,
-  sessionRequests: 100,
   externalMcp: 100,
   publicMock: 100,
   relayRequests: 100,
@@ -61,7 +60,6 @@ export const capacityLimit = (key: Setting) => activeCapacity[key];
 export type CapacityRateGroup =
   | 'workspaceReads'
   | 'batchReads'
-  | 'sessionRequests'
   | 'externalMcp'
   | 'publicMock'
   | 'relayRequests';
@@ -78,7 +76,6 @@ export type RelayCapacity = Pick<
 const rateGroups: CapacityRateGroup[] = [
   'workspaceReads',
   'batchReads',
-  'sessionRequests',
   'externalMcp',
   'publicMock',
   'relayRequests',
@@ -127,6 +124,7 @@ export class CapacityService implements OnModuleInit {
       throw new BadRequestException('Invalid service capacity');
     const overrides: Partial<CapacityValues> = {};
     for (const [key, value] of Object.entries(input)) {
+      if (key === 'sessionRequests') continue;
       if (!Object.hasOwn(defaultValues, key))
         throw new BadRequestException('Unknown capacity setting');
       const setting = key as Setting;

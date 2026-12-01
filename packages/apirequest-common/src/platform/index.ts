@@ -43,7 +43,7 @@ type SharedPlatformDef = {
     /**
      * Whether the platform uses cookie-based authentication.
      * This affects CSRF security warnings for same-origin fetch calls in scripts.
-     * Self-hosted web instances use cookies, while cloud/desktop use bearer tokens.
+     * Set only when the host actually authenticates the browser with cookies.
      *
      * If not provided, defaults to false (no cookie-based auth).
      */

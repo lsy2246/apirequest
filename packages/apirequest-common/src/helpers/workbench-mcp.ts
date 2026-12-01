@@ -66,7 +66,7 @@ export async function workbenchMcpAPI<T>(
   const base = import.meta.env.VITE_BACKEND_API_URL.replace(/\/$/, "")
   const send = () =>
     fetch(`${base}/workbench-mcp/${path}`, {
-      credentials: "include",
+      credentials: "omit",
       cache: "no-store",
       signal,
       method: body === undefined ? "GET" : "POST",
@@ -76,12 +76,7 @@ export async function workbenchMcpAPI<T>(
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
-  let response = await send()
-  // 仅在实际过期时重新领取原有本机会话，不将 MCP 令牌放入浏览器存储。
-  if (response.status === 401) {
-    await platform.auth.performAuthInit()
-    response = await send()
-  }
+  const response = await send()
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
     throw new Error(

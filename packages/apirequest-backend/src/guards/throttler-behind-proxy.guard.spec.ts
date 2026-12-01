@@ -58,7 +58,7 @@ describe('Web relay request rate', () => {
   });
 
   it('keeps non-relay rate groups on their existing shared route key', async () => {
-    group = 'sessionRequests';
+    group = 'workspaceReads';
     await expect(send('https://example.test/third')).resolves.toBe(true);
     await expect(send('https://example.test/fourth')).rejects.toMatchObject({
       status: 429,

@@ -19,7 +19,7 @@ createHoppApp("#app", {
     exportAsGIST: false,
     hasTelemetry: false,
     cookiesEnabled: false,
-    hasCookieBasedAuth: true,
+    hasCookieBasedAuth: false,
   },
   limits: { collectionImportSizeLimit: 50 },
   backend,

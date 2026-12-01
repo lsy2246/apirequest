@@ -44,28 +44,6 @@ export class UserService {
     }
   }
   /**
-   * Update User with new generated hashed refresh token
-   *
-   * @param refreshTokenHash Hash of newly generated refresh token
-   * @param userUid User uid
-   * @returns Either of User with updated refreshToken
-   */
-  async updateUserRefreshToken(refreshTokenHash: string, userUid: string) {
-    try {
-      const user = await this.prisma.user.update({
-        where: {
-          uid: userUid,
-        },
-        data: {
-          refreshToken: refreshTokenHash,
-        },
-      });
-      return E.right(user);
-    } catch {
-      return E.left(USER_NOT_FOUND);
-    }
-  }
-  /**
    * Update user's lastLoggedOn timestamp
    * @param userUID User UID
    */

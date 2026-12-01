@@ -1,5 +1,3 @@
-import { platform } from "~/platform"
-
 export type RuleServer = {
   id: string
   name: string
@@ -165,7 +163,7 @@ export async function mockRuleAPI<T>(path = "", data?: unknown): Promise<T> {
   const url = `${base}/workbench-mock-rules${path ? `/${path}` : ""}`
   const send = () =>
     fetch(url, {
-      credentials: "include",
+      credentials: "omit",
       cache: "no-store",
       method: data === undefined ? "GET" : "POST",
       headers: {
@@ -174,11 +172,7 @@ export async function mockRuleAPI<T>(path = "", data?: unknown): Promise<T> {
       },
       body: data === undefined ? undefined : JSON.stringify(data),
     })
-  let response = await send()
-  if (response.status === 401) {
-    await platform.auth.performAuthInit()
-    response = await send()
-  }
+  const response = await send()
   const payload = await response.json()
   if (!response.ok)
     throw new Error(payload.message || `HTTP ${response.status}`)

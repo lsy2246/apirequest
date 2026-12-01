@@ -296,8 +296,7 @@ async function loadPreview(json: boolean) {
   previewLoading.value = true
   try {
     const response = await fetch(bodyURL.value, {
-      // Tauri's asset protocol does not accept credentialed CORS requests.
-      credentials: nativeWorkspace ? "omit" : "include",
+      credentials: "omit",
       signal: controller.signal,
     })
     if (response.status === 404 || response.status === 410) {

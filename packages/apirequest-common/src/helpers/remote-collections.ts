@@ -165,7 +165,7 @@ export async function refreshRemoteCollectionIndex(): Promise<void> {
       const ticket = ++generation
       const response = await axios.get<RemoteCollectionIndex>(`${base()}/index`, {
         params: { lazy: 1 },
-        withCredentials: true,
+        adapter: "fetch", withCredentials: false,
         headers: { ...headers, ...(index ? { "If-None-Match": `W/"${index.revision}"` } : {}) },
         validateStatus: (status) => status === 200 || status === 304,
       })
@@ -242,7 +242,7 @@ export function ensureRemoteFolder(id: string, all = false, signal?: AbortSignal
           nextCursor: { orderIndex: number; id: string } | null } }
         try {
           result = await axios.get(`${base()}/folders/${encodeURIComponent(id)}/requests`, {
-            headers, withCredentials: true, signal,
+            headers, adapter: "fetch", withCredentials: false, signal,
             params: { revision: current.revision,
               ...(cursor ? { cursorOrder: cursor.orderIndex, cursorID: cursor.id } : {}) },
           })
@@ -300,7 +300,7 @@ export function ensureRemoteFolder(id: string, all = false, signal?: AbortSignal
 export async function searchRemoteRequests(text: string) {
   if (!usesLazyRemoteCollections() || !text.trim()) return [] as RemoteCollectionIndex["requests"]
   const response = await axios.get<RemoteCollectionIndex["requests"]>(`${base()}/search`, {
-    headers, withCredentials: true, params: { q: text.trim() },
+    headers, adapter: "fetch", withCredentials: false, params: { q: text.trim() },
   })
   return response.data
 }
@@ -387,7 +387,7 @@ export async function ensureRemoteRequestLocation(
     // requests move. The detail endpoint supplies the authoritative folder.
     try {
       const { data } = await axios.get<Detail>(`${base()}/requests/${encodeURIComponent(request.id)}`, {
-        headers, withCredentials: true,
+        headers, adapter: "fetch", withCredentials: false,
       })
       if (options.recoverDetached && (request._ref_id || request.id) !==
         ((data.request as Partial<Request>)?._ref_id || data.id)) return
@@ -446,7 +446,7 @@ export function ensureRemoteRequest(request: Request): Promise<Request> {
         } catch { /* Ignore a corrupt cache and obtain the authoritative detail. */ }
       }
       if (!detail) {
-        const response = await axios.get<Detail>(`${base()}/requests/${encodeURIComponent(id)}`, { headers, withCredentials: true })
+        const response = await axios.get<Detail>(`${base()}/requests/${encodeURIComponent(id)}`, { headers, adapter: "fetch", withCredentials: false })
         if (response.data.id !== id) throw new Error("接口详情与请求不匹配")
         detail = parseDetail(response.data)
         const value = { revision: response.data.updatedOn, request: detail }
@@ -512,7 +512,7 @@ export async function ensureRemoteCollection(collection: HoppCollection): Promis
     const batchSize = detailBatchSize
     for (let start = 0; start < ids.length; start += batchSize) {
       const response = await axios.post<Detail[]>(`${base()}/requests/batch`,
-        { ids: ids.slice(start, start + batchSize) }, { headers, withCredentials: true })
+        { ids: ids.slice(start, start + batchSize) }, { headers, adapter: "fetch", withCredentials: false })
         .catch((error: unknown) => {
           if (axios.isAxiosError(error) && error.response?.status === 429)
             throw new Error(serviceLimitMessage(429, error.response.data, error.response.headers?.["retry-after"]))
@@ -546,7 +546,7 @@ export async function ensureAllRemoteCollections(loadDetails = true) {
     // Export and sync need the whole tree. The complete index provides every
     // request summary in one snapshot instead of one request per folder.
     const { data: complete } = await axios.get<RemoteCollectionIndex>(`${base()}/index`, {
-      headers, withCredentials: true,
+      headers, adapter: "fetch", withCredentials: false,
     })
     if (complete.lazyRequests) throw new Error("工作区索引格式不正确")
     install(complete)

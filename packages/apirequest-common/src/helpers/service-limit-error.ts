@@ -1,7 +1,6 @@
 const labels: Record<string, string> = {
   workspaceReads: "工作台读取",
   batchReads: "批量读取",
-  sessionRequests: "建立工作台会话",
   externalMcp: "外部 MCP",
   publicMock: "Mock 请求",
   relayRequests: "Web 转发",

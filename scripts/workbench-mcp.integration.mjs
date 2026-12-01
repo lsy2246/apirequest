@@ -6,21 +6,19 @@ import { fileURLToPath } from 'node:url'
 const base = process.env.MCP_TEST_BACKEND
 if (!/^http:\/\/(?:127\.0\.0\.1|localhost):317[12]$/.test(base ?? '')) throw new Error('Set MCP_TEST_BACKEND to the isolated loopback test backend on port 3171 or 3172')
 const headers = { Origin: base.includes('localhost') ? 'http://localhost:3001' : 'http://127.0.0.1:3000', 'Content-Type': 'application/json', 'X-Workbench-Local': '1' }
-let cookie = '', token = '', child, count = 0
+let token = '', child, count = 0
 const check = (value, message) => { assert.ok(value, message); count++ }
 const http = async (path, body, extra = {}) => {
- const response = await fetch(`${base}/v1/${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, ...(cookie ? { Cookie: cookie } : {}), ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+ const response = await fetch(`${base}/v1/${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
  return { response, data: await response.json().catch(() => ({})) }
 }
 try {
- const connected = await http('auth/local-session', {})
- check(connected.response.ok, 'local session established')
- cookie = connected.response.headers.getSetCookie().map(v => v.split(';')[0]).join('; ')
+ check((await http('workbench-mcp/state')).response.ok, 'local workspace works without a session cookie')
  const enabled = await http('workbench-mcp/access', { enabled: true })
  check(enabled.response.ok && enabled.data.token, 'isolated MCP token created')
  token = enabled.data.token
- check((await http('workbench-mcp/tool', { name: 'workbench_help' })).response.status === 401, 'cookie cannot replace MCP token')
- check((await http('workbench-mcp/access', { enabled: true }, { Cookie: '', Authorization: `Bearer ${token}` })).response.status === 401, 'MCP token cannot administer access')
+ check((await http('workbench-mcp/tool', { name: 'workbench_help' })).response.status === 401, 'local workspace cannot replace MCP token')
+ check((await http('workbench-mcp/access', { enabled: true }, { Authorization: `Bearer ${token}` })).response.status === 401, 'MCP token cannot administer access')
  check((await http('workbench-mcp/tool', { name: 'workbench_help' }, { Origin: 'https://untrusted.example', Authorization: `Bearer ${token}` })).response.status === 403, 'wrong origin rejected')
  child = spawn(process.execPath, [fileURLToPath(new URL('./workbench-mcp.mjs', import.meta.url))], { env: { ...process.env, APIREQUEST_BACKEND: base, APIREQUEST_MCP_TOKEN: token, APIREQUEST_ORIGIN: headers.Origin }, stdio: ['pipe', 'pipe', 'pipe'] })
  let buffer = '', sequence = 0
@@ -44,7 +42,7 @@ try {
  check((await call('workbench_list',{entity:'collection'})).items.length===baseline,'proposal does not mutate before approval')
  const duplicate=await call('workbench_propose_change',proposal.change)
  check(duplicate.id===proposal.id,'transport retry is idempotent')
- check((await http(`workbench-mcp/proposals/${proposal.id}/decision`,{approve:true},{Cookie:'',Authorization:`Bearer ${token}`})).response.status===401,'MCP token cannot approve')
+ check((await http(`workbench-mcp/proposals/${proposal.id}/decision`,{approve:true},{Authorization:`Bearer ${token}`})).response.status===401,'MCP token cannot approve')
  const collection=await apply(proposal)
  check((await decide(proposal)).response.status===409,'approval cannot replay')
  const request=await apply(await propose('request','create',{title:'本地 HTTP',collectionID:collection,type:'REST',request:{endpoint:'http://127.0.0.1:3188/api/echo',method:'POST',headers:[{key:'Authorization',value:'Bearer mcp-only-test-secret',active:true,description:''}],body:{contentType:'application/json',body:'{"check":true}'}}}))
@@ -71,7 +69,7 @@ try {
  // 覆盖关闭审批后的策略边界、已排队变更和幂等重试。
  const queued = await propose('request','update',{title:'等待手工审批'},request)
  const policyPath = 'workbench-mcp/approval-policy'
- check((await http(policyPath,{required:false},{Cookie:'',Authorization:`Bearer ${token}`})).response.status===401,'MCP token cannot change the approval policy')
+ check((await http(policyPath,{required:false},{Authorization:`Bearer ${token}`})).response.status===401,'MCP token cannot change the approval policy')
  check((await http(policyPath,{required:false})).data.approvalRequired===false,'owner can allow automatic changes')
  check((await call('workbench_change_status',{proposalID:queued.id})).status==='pending','existing proposals remain pending')
  const autoKey = randomUUID()
@@ -106,7 +104,7 @@ try {
  check((await call('workbench_help',{},true)).isError,'revoked token is rejected')
  console.log(JSON.stringify({status:'passed',assertions:count,transport:'MCP stdio 2025-11-25',domains:8,backend:base},null,2))
 } finally {
- if (cookie) await http('workbench-mcp/approval-policy',{required:true}).catch(()=>{})
- if (cookie) await http('workbench-mcp/access',{enabled:false}).catch(()=>{})
+ if (token) await http('workbench-mcp/approval-policy',{required:true}).catch(()=>{})
+ if (token) await http('workbench-mcp/access',{enabled:false}).catch(()=>{})
  if(child && child.exitCode===null) { child.kill('SIGTERM');await new Promise(resolve=>{child.once('exit',resolve);setTimeout(()=>{child.kill('SIGKILL');resolve()},1500).unref()}) }
 }

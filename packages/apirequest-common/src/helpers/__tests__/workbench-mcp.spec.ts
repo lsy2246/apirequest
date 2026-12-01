@@ -26,7 +26,7 @@ describe("workbench API routing", () => {
     })
     expect(fetcher).toHaveBeenLastCalledWith(
       "https://example.test/preview/v1/workbench-mcp/automation/plans",
-      expect.objectContaining({ method: "GET", credentials: "include" })
+      expect.objectContaining({ method: "GET", credentials: "omit" })
     )
     await workbenchMcpAPI("automation/plans", { name: "Example" })
     expect(fetcher).toHaveBeenLastCalledWith(

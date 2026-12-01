@@ -151,7 +151,7 @@ export class ScriptingInterceptorInspectorService
         return results
       }
 
-      // 浏览器同源请求仍可能携带会话 Cookie，保留原有安全提示。
+      // Only cookie-authenticated hosts need this same-origin warning.
       if (
         currentInterceptorId === "browser" &&
         platform.platformFeatureFlags.hasCookieBasedAuth

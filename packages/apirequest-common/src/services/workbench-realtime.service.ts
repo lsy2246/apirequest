@@ -90,20 +90,14 @@ function connect(key: string, source: LiveSource) {
           : `${import.meta.env.VITE_BACKEND_API_URL.replace(/\/$/, "")}/workbench-mcp/events`
         const send = () =>
           fetch(url, {
-            credentials: "include",
+            credentials: "omit",
             cache: "no-store",
             signal,
             headers: capture
               ? { "X-Workbench-Capture": "1" }
               : { "X-Workbench-Local": "1" },
           })
-        let response = await send()
-        if (response.status === 401 && !capture) {
-          const { platform } = await import("~/platform")
-          await platform.auth.performAuthInit()
-          if (signal.aborted) break
-          response = await send()
-        }
+        const response = await send()
         if (capture && response.status === 401)
           captureAuthenticationRequired.value = true
         if (

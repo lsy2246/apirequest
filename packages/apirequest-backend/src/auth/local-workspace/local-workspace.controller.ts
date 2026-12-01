@@ -15,7 +15,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 import { ThrottlerBehindProxyGuard } from 'src/guards/throttler-behind-proxy.guard';
-import { authCookieHandler } from '../helper';
 import { assertLocalWorkspaceRequest, getLocalWorkspaceConfig } from './policy';
 import { LocalWorkspaceService } from './local-workspace.service';
 import { RELAY_CONTENT_TYPE, relayLocalRequest } from './local-relay';
@@ -29,26 +28,6 @@ export class LocalWorkspaceController {
     private readonly capacity: CapacityService,
   ) {}
 
-  @Post('local-session')
-  @CapacityRate('sessionRequests')
-  async connect(@Req() request: Request, @Res() response: Response) {
-    const config = getLocalWorkspaceConfig(this.config);
-    assertLocalWorkspaceRequest(request, config);
-    // 只能由配置的工作台 AJAX 请求建立会话；普通跨站表单及无来源请求不得领取身份。
-    if (
-      request.headers['x-workbench-local'] !== '1' ||
-      !request.is('application/json')
-    )
-      throw new ForbiddenException(
-        'Local workspace request header is required',
-      );
-    response.setHeader('Cache-Control', 'no-store');
-    const tokens = await this.workspace.establishSession(
-      request.cookies?.access_token,
-    );
-    if (tokens) return authCookieHandler(response, tokens, this.config);
-    return response.status(200).send();
-  }
   @Post('local-collections')
   @UseGuards(JwtAuthGuard)
   async adopt(

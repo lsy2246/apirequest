@@ -114,7 +114,7 @@ export async function historyResultAPI<T>(path: string, options?: RequestInit) {
   if (import.meta.env.VITE_WORKBENCH_NATIVE || window.__APIREQUEST_NATIVE__)
     return nativeHistoryAPI<T>(path, options)
   const response = await fetch(historyResultURL(path), {
-    credentials: "include",
+    credentials: "omit",
     ...options,
   })
   if (!response.ok)

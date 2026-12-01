@@ -252,7 +252,7 @@ async function loadUserCollections(collectionType: "REST" | "GQL") {
       await axios.post(`${import.meta.env.VITE_BACKEND_API_URL}/auth/local-collections`, {
         collectionType,
         collectionsJSON: JSON.stringify(pending.map(translateToPersonalCollectionFormat)),
-      }, { withCredentials: true, headers: { "X-Workbench-Local": "1" } })
+      }, { adapter: "fetch", withCredentials: false, headers: { "X-Workbench-Local": "1" } })
     }
     await remote.initRemoteCollectionIndex()
     return
@@ -285,7 +285,7 @@ async function loadUserCollections(collectionType: "REST" | "GQL") {
               pending.map(translateToPersonalCollectionFormat)
             ),
           },
-          { withCredentials: true, headers: { "X-Workbench-Local": "1" } }
+          { adapter: "fetch", withCredentials: false, headers: { "X-Workbench-Local": "1" } }
         )
         collectionsJSONString = adopted.data.exportedCollection
       } catch (error) {
