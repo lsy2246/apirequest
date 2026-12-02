@@ -24,6 +24,7 @@ const transformCollectionForBackend = (collection: HoppCollection): any => {
     description: collection.description ?? null,
     preRequestScript: collection.preRequestScript ?? "",
     testScript: collection.testScript ?? "",
+    shareCaseVariables: collection.shareCaseVariables,
   }
 
   return {
@@ -222,6 +223,7 @@ const recursivelySyncCollections = async (
       description: collection.description ?? null,
       preRequestScript: collection.preRequestScript ?? "",
       testScript: collection.testScript ?? "",
+      shareCaseVariables: collection.shareCaseVariables,
     }
     const res = await createRESTRootUserCollection(
       collection.name,
@@ -270,6 +272,7 @@ const recursivelySyncCollections = async (
       description: collection.description ?? null,
       preRequestScript: collection.preRequestScript ?? "",
       testScript: collection.testScript ?? "",
+      shareCaseVariables: collection.shareCaseVariables,
     }
 
     const res = await createRESTChildUserCollection(
@@ -506,6 +509,7 @@ export const storeSyncDefinition: StoreSyncDefinitionOf<
       description: collection.description ?? null,
       preRequestScript: collection.preRequestScript ?? "",
       testScript: collection.testScript ?? "",
+      shareCaseVariables: collection.shareCaseVariables,
     }
 
     if (collectionID) {
@@ -605,6 +609,7 @@ export const storeSyncDefinition: StoreSyncDefinitionOf<
       description: folder.description,
       preRequestScript: folder.preRequestScript ?? "",
       testScript: folder.testScript ?? "",
+      shareCaseVariables: folder.shareCaseVariables,
     }
     if (folderID) {
       updateUserCollection(folderID, folderName, JSON.stringify(data))

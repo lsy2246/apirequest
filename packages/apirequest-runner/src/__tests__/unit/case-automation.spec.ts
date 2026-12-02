@@ -5,7 +5,7 @@ import {
   newRequestCase,
   type RequestCase,
 } from "@apirequest/data";
-import { runWorkbenchAutomation } from "../../workbench";
+import { runWorkbenchAutomation, type WorkbenchRecovery } from "../../workbench";
 
 let server: Server;
 let endpoint: string;
@@ -78,6 +78,95 @@ function input(cases: RequestCase[], config: Record<string, unknown> = {}) {
   };
 }
 describe("saved cases through the background HTTP runner", () => {
+  it("keeps a nested folder's shared variables out of sibling folders", async () => {
+    const setup = {
+      ...newRequestCase(),
+      id: "setup",
+      name: "Set shared value",
+      scripts: "custom" as const,
+      testScript: 'hopp.env.set("shared", "ready")',
+    };
+    const use = { ...newRequestCase(), id: "use", name: "Read shared value" };
+    use.overrides.headers = [
+      { key: "X-Case", value: "<<shared>>", remove: false },
+    ];
+    const data = input([setup, use], { casesOnly: true });
+    const source = data.collection.requests[0];
+    received.length = 0;
+    const scopedInput = {
+      ...data,
+      collection: {
+        ...data.collection,
+        requests: [],
+        folders: [
+          {
+            id: "shared-folder",
+            name: "Shared",
+            data: JSON.stringify({ shareCaseVariables: true }),
+            requests: [],
+            folders: [
+              {
+                id: "nested",
+                name: "Nested",
+                data: null,
+                requests: [source],
+                folders: [],
+              },
+            ],
+          },
+          {
+            id: "sibling",
+            name: "Sibling",
+            data: null,
+            requests: [{ ...source, id: "other" }],
+            folders: [],
+          },
+        ],
+      },
+      config: { ...data.config, requestCases: { source: [setup, use], other: [use] } },
+    };
+    let checkpoint: WorkbenchRecovery | undefined;
+    await expect(
+      runWorkbenchAutomation(scopedInput, (progress) => {
+        if (progress.completed === 1) {
+          checkpoint = structuredClone(progress.recovery);
+          throw new Error("paused after setup");
+        }
+      })
+    ).rejects.toThrow("paused after setup");
+    expect(checkpoint?.scopedEnvs?.["Fixture/0"]?.selected).toEqual(
+      expect.arrayContaining([expect.objectContaining({ key: "shared" })])
+    );
+    const result = await runWorkbenchAutomation({ ...scopedInput, recovery: checkpoint });
+    expect(result.summary).toMatchObject({ completed: 3, failed: 0 });
+    expect(received.map(({ marker }) => marker)).toEqual([null, "ready", ""]);
+  });
+
+  it("shares successful case variables only when the root collection enables it", async () => {
+    const setup = {
+      ...newRequestCase(),
+      id: "setup",
+      name: "Set token",
+      scripts: "custom" as const,
+      testScript: 'hopp.env.set("shared", "ready")',
+      variables: { local: "temporary" },
+    };
+    const use = { ...newRequestCase(), id: "use", name: "Use token" };
+    use.overrides.headers = [
+      { key: "X-Case", value: "<<shared>>/<<local>>", remove: false },
+    ];
+    for (const enabled of [false, true]) {
+      received.length = 0;
+      const data = input([setup, use]);
+      data.collection.data = JSON.stringify({ shareCaseVariables: enabled });
+      await runWorkbenchAutomation(data);
+      expect(received).toHaveLength(2);
+      expect(received[1].marker).toBe(
+        enabled ? "ready/" : "/"
+      );
+    }
+  });
+
   it("cancels a timed-out request, records its limit and continues to the next case", async () => {
     received.length = 0;
     cancelled.length = 0;

@@ -34,14 +34,23 @@ import {
   getCurrentEnvironment,
   getSelectedEnvironmentType,
 } from "~/newstore/environments"
+import type { InitialEnvironmentState } from "~/helpers/RequestRunner"
 
-export async function startRunnerTab(tab: HoppTab<HoppTestRunnerDocument>) {
+export async function startRunnerTab(
+  tab: HoppTab<HoppTestRunnerDocument>,
+  planID?: string,
+  initialEnvironmentState?: InitialEnvironmentState
+) {
   const document = tab.document
-  const noEnvironment = getSelectedEnvironmentType() === "NO_ENV_SELECTED"
-  document.environmentID = noEnvironment ? null : getCurrentEnvironment().id
+  const noEnvironment = initialEnvironmentState
+    ? initialEnvironmentState.initialEnvironmentIndex.type === "NO_ENV_SELECTED"
+    : getSelectedEnvironmentType() === "NO_ENV_SELECTED"
+  document.environmentID = noEnvironment
+    ? null
+    : (initialEnvironmentState?.initialEnvID ?? getCurrentEnvironment().id)
   document.environmentName = noEnvironment
     ? undefined
-    : getCurrentEnvironment().name
+    : (initialEnvironmentState?.initialEnvName ?? getCurrentEnvironment().name)
   const inherited = getRESTCollectionInheritedProps(
     document.collectionID,
     restCollectionStore.value.state,
@@ -62,7 +71,11 @@ export async function startRunnerTab(tab: HoppTab<HoppTestRunnerDocument>) {
         pre: inherited?.ancestorPreRequestScripts ?? [],
         test: inherited?.ancestorTestScripts ?? [],
         variables: inherited?.ancestorVariables ?? [],
-      }
+      },
+      undefined,
+      undefined,
+      planID,
+      initialEnvironmentState
     )
   } catch (error) {
     document.status = "error"
@@ -81,7 +94,9 @@ export function startRecordedRun(
     variables?: HoppCollectionVariable[]
   } = {},
   previous?: WorkbenchReport,
-  recovery?: ManualRunRecovery
+  recovery?: ManualRunRecovery,
+  planID?: string,
+  initialEnvironmentState?: InitialEnvironmentState
 ) {
   const { add } = useWorkbenchReports()
   const runningTab = ref(tab)
@@ -97,6 +112,7 @@ export function startRecordedRun(
         ...config,
         stopRef: ref(false),
         recovery,
+        initialEnvironmentState,
         onProgress: async () => {
           const doc = runningTab.value.document
           const steps = collectReportSteps(doc.iterationResults ?? [])
@@ -114,6 +130,9 @@ export function startRecordedRun(
             source: {
               collectionID: doc.collectionID,
               config: cloneDeep(config),
+              ...(planID || previous?.source?.planID
+                ? { planID: planID ?? previous?.source?.planID }
+                : {}),
             },
             recovery: checkpoint,
             canResume: !!checkpoint,

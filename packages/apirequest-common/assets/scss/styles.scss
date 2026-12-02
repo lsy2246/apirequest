@@ -74,12 +74,10 @@ body {
   @apply bg-primary;
   @apply text-body text-secondary;
   @apply font-normal;
-  @apply select-none;
   @apply overflow-x-hidden;
   @apply leading-body #{!important};
   animation: fade 300ms forwards;
   -webkit-tap-highlight-color: transparent;
-  -webkit-touch-callout: none;
 }
 
 @keyframes fade {
@@ -392,10 +390,6 @@ pre.ace_editor {
 
 .capitalize-first {
   @apply first-letter:capitalize;
-}
-
-details {
-  @apply select-none;
 }
 
 details summary::-webkit-details-marker {

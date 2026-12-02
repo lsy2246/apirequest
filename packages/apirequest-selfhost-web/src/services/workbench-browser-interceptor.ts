@@ -129,7 +129,10 @@ async function sendLocal(
       )
       const blob = await payload.blob()
       if (multipart || !headers.has("content-type")) {
-        headers.set("content-type", blob.type)
+        headers.set(
+          "content-type",
+          payload.headers.get("content-type") ?? blob.type
+        )
       }
       data = await readBase64(blob)
     }

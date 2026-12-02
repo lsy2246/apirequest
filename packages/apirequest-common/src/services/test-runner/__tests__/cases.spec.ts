@@ -107,7 +107,108 @@ beforeEach(() => {
     })
 })
 
+function mockSharedCaseVariable(observed?: string[][]) {
+  const original = vi.mocked(executeRequestCase).getMockImplementation()!
+  vi.mocked(executeRequestCase).mockImplementation(async (...args) => {
+    observed?.push(
+      args[5]?.environment?.selected?.map(({ key }) => key) ?? []
+    )
+    const result = await original(...args)
+    if (args[1].id !== "valid") return result
+    const variable = (key: string) => ({
+      key,
+      initialValue: "ready",
+      currentValue: "ready",
+      secret: false,
+    })
+    return {
+      ...result,
+      envDiff: {
+        selected: {
+          additions: [variable("shared"), variable("local")],
+          updations: [],
+          deletions: [],
+        },
+        global: { additions: [], updations: [], deletions: [] },
+      },
+    }
+  })
+}
+
 describe("saved request cases in automation", () => {
+  it("shares case variables only when enabled on the collection", async () => {
+    mockSharedCaseVariable()
+    for (const enabled of [false, true]) {
+      const { tab, collection, settings } = fixture()
+      collection.shareCaseVariables = enabled
+      settings.requestCases.source[0] = {
+        ...first,
+        variables: { local: "temporary" },
+      }
+      vi.mocked(executeRequestCase).mockClear()
+      await getService(TestRunnerService).runTests(tab, collection, {
+        ...settings,
+        stopRef: ref(false),
+      })
+      const selected =
+        vi.mocked(executeRequestCase).mock.calls[1][5]?.environment?.selected
+      expect(selected?.map(({ key }) => key)).toEqual(enabled ? ["shared"] : [])
+    }
+  })
+
+  it("confines a child folder's shared variables to its descendants", async () => {
+    const observed: string[][] = []
+    mockSharedCaseVariable(observed)
+    const { tab, collection, settings } = fixture()
+    const source = collection.requests[0]
+    collection.requests = []
+    collection.folders = [
+      makeCollection({
+        ...collection,
+        id: "shared-folder",
+        name: "Shared",
+        shareCaseVariables: true,
+        requests: [],
+        folders: [
+          makeCollection({
+            ...collection,
+            id: "nested",
+            name: "Nested",
+            requests: [source],
+            folders: [],
+          }),
+        ],
+      }),
+      makeCollection({
+        ...collection,
+        id: "sibling",
+        name: "Sibling",
+        requests: [{ ...source, id: "other" }],
+        folders: [],
+      }),
+    ]
+    const requestCases = { ...settings.requestCases, other: [second] }
+    const stopRef = ref(false)
+    await getService(TestRunnerService).runTests(tab, collection, {
+      ...settings,
+      requestCases,
+      stopRef,
+      onProgress: async () => {
+        if (tab.value.document.recovery?.nextRequest === 1) stopRef.value = true
+      },
+    })
+    expect(tab.value.document.status).toBe("stopped")
+    const restored = ref(JSON.parse(JSON.stringify(tab.value)))
+    await getService(TestRunnerService).runTests(restored, collection, {
+      ...settings,
+      requestCases,
+      stopRef: ref(false),
+      recovery: restored.value.document.recovery,
+    })
+    expect(restored.value.document.status).toBe("completed")
+    expect(observed).toEqual([[], ["shared", "local"], []])
+  })
+
   it("resumes the frozen case plan without repeating completed cases", async () => {
     const { tab, collection, settings } = fixture()
     const service = getService(TestRunnerService)

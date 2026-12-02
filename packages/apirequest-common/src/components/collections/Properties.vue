@@ -22,7 +22,6 @@
             v-model="editableCollection"
             :is-collection-property="true"
             :envs="envs"
-            @change-tab="changeOptionTab"
           />
           <div
             class="bg-bannerInfo px-4 py-2 flex items-center sticky bottom-0"
@@ -32,27 +31,36 @@
           </div>
         </HoppSmartTab>
 
-        <HoppSmartTab
-          v-if="hasTeamWriteAccess"
-          id="authorization"
-          :label="`${t('tab.authorization')}`"
-        >
-          <HttpAuthorization
-            v-model="editableCollection.auth"
-            :is-collection-property="true"
-            :is-root-collection="editingProperties.isRootCollection"
-            :inherited-properties="editingProperties.inheritedProperties"
-            :envs="envs"
-          />
-          <div
-            class="bg-bannerInfo px-4 py-2 flex items-center sticky bottom-0"
-          >
-            <icon-lucide-info class="svg-icons mr-2" />
-            {{ t("helpers.collection_properties_authorization") }}
-          </div>
-        </HoppSmartTab>
-
         <HoppSmartTab id="variables" :label="`${t('tab.variables')}`">
+          <div class="border-b border-dividerLight p-4">
+            <HoppSmartCheckbox
+              :on="
+                editableCollection.shareCaseVariables ||
+                editingProperties.inheritedShareCaseVariables === true
+              "
+              :disabled="
+                !hasTeamWriteAccess ||
+                editingProperties.inheritedShareCaseVariables === true
+              "
+              @change="
+                editableCollection.shareCaseVariables =
+                  !editableCollection.shareCaseVariables
+              "
+            >
+              <div class="flex flex-col">
+                <span>{{ t("collection.share_case_variables") }}</span>
+                <span class="text-tiny text-secondaryLight">
+                  {{
+                    t(
+                      editingProperties.inheritedShareCaseVariables
+                        ? "helpers.collection_share_case_variables_inherited"
+                        : "helpers.collection_share_case_variables"
+                    )
+                  }}
+                </span>
+              </div>
+            </HoppSmartCheckbox>
+          </div>
           <CollectionsVariables
             v-model="editableCollection.variables"
             :inherited-properties="editingProperties.inheritedProperties"
@@ -230,7 +238,6 @@ import { PersistenceService } from "~/services/persistence"
 
 import IconCheck from "~icons/lucide/check"
 import IconCopy from "~icons/lucide/copy"
-import { RESTOptionTabs } from "../http/RequestOptions.vue"
 
 const persistenceService = useService(PersistenceService)
 const { copy: copyToClipboard } = useClipboard()
@@ -239,6 +246,7 @@ const t = useI18n()
 export type EditingProperties = {
   collection: Partial<HoppCollection> | null
   isRootCollection: boolean
+  inheritedShareCaseVariables?: boolean
   path: string
   inheritedProperties?: HoppInheritedProperty
   // Key the collection's secret/current values are stored under, computed
@@ -280,12 +288,14 @@ const editableCollection = ref<{
   variables: HoppCollectionVariable[]
   preRequestScript: string
   testScript: string
+  shareCaseVariables: boolean
 }>({
   headers: [],
   auth: { authType: "inherit", authActive: false },
   variables: [],
   preRequestScript: "",
   testScript: "",
+  shareCaseVariables: false,
 })
 
 const copyIcon = refAutoReset<typeof IconCopy | typeof IconCheck>(
@@ -408,17 +418,14 @@ const handleModalVisibility = async (show: boolean) => {
 }
 
 const enforceTabAccessRules = () => {
-  // `Details` tab doesn't exist for personal workspace, hence switching to the `Headers` tab
-  // The modal can appear empty while switching from a team workspace with `Details` as the active tab
-  if (activeTab.value === "details" && !props.showDetails)
-    activeTab.value = "headers"
-  // If the user doesn't have write access to the team, switch to `Variables` tab
-  // when the `Headers` or `Authorization` tab is active
-  if (
-    !props.hasTeamWriteAccess &&
-    ["headers", "authorization"].includes(activeTab.value)
-  )
-    activeTab.value = "variables"
+  const availableTabs = [
+    "variables",
+    "scripts",
+    ...(props.hasTeamWriteAccess ? ["headers"] : []),
+    ...(props.showDetails ? ["details"] : []),
+  ]
+  if (!availableTabs.includes(activeTab.value))
+    activeTab.value = props.hasTeamWriteAccess ? "headers" : "variables"
 }
 
 const loadEditableCollection = () => {
@@ -432,6 +439,8 @@ const loadEditableCollection = () => {
     preRequestScript:
       props.editingProperties.collection!.preRequestScript || "",
     testScript: props.editingProperties.collection!.testScript || "",
+    shareCaseVariables:
+      props.editingProperties.collection!.shareCaseVariables === true,
   }
 }
 
@@ -443,17 +452,19 @@ const resetEditableCollection = () => {
     variables: [],
     preRequestScript: "",
     testScript: "",
+    shareCaseVariables: false,
   }
 }
 
 const saveEditedCollection = async () => {
   if (!props.editingProperties) return
+  const collection: Partial<HoppCollection> = {
+    ...props.editingProperties.collection,
+    ...clone(editableCollection.value),
+  }
   emit("set-collection-properties", {
     path: props.editingProperties.path,
-    collection: {
-      ...props.editingProperties.collection,
-      ...clone(editableCollection.value),
-    },
+    collection,
     isRootCollection: props.editingProperties.isRootCollection,
   } as EditingProperties)
   await persistenceService.remove("unsaved_collection_properties")
@@ -465,10 +476,6 @@ watch(() => props.show, handleModalVisibility)
 const hideModal = async () => {
   await persistenceService.remove("unsaved_collection_properties")
   emit("hide-modal")
-}
-
-const changeOptionTab = (tab: RESTOptionTabs) => {
-  activeTab.value = tab
 }
 
 const copyCollectionID = async () => {

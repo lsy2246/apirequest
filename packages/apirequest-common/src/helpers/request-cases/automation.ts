@@ -157,6 +157,7 @@ export function snapshotCases(
 
 export function caseTestResult(result: CaseRunResult) {
   const tests = emptyRunnerTestResult()
+  if (result.envDiff) tests.envDiff = result.envDiff
   tests.scriptError = !!result.scriptError
   tests.scriptErrorDetails = result.scriptError
   const printable = (value: unknown) =>

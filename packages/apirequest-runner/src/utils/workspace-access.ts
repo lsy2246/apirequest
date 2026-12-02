@@ -187,6 +187,7 @@ export const transformWorkspaceCollections = (
       description: string | null;
       preRequestScript?: string;
       testScript?: string;
+      shareCaseVariables?: boolean;
     } = data ? JSON.parse(data) : {};
 
     const {
@@ -196,6 +197,7 @@ export const transformWorkspaceCollections = (
       description = null,
       preRequestScript = "",
       testScript = "",
+      shareCaseVariables = false,
     } = parsedData;
 
     const transformedAuth = transformAuth(auth);
@@ -223,6 +225,7 @@ export const transformWorkspaceCollections = (
       description,
       preRequestScript,
       testScript,
+      shareCaseVariables,
     };
   });
 };

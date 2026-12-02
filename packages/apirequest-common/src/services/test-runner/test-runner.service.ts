@@ -16,7 +16,7 @@ import { assertCollectionLoaded } from "~/helpers/collection-summary"
 import { hasActualScript } from "@apirequest/js-sandbox/scripting"
 import * as E from "fp-ts/Either"
 import { cloneDeep } from "lodash-es"
-import { nextTick, Ref } from "vue"
+import { nextTick, ref, Ref } from "vue"
 import {
   captureInitialEnvironmentState,
   runTestRunnerRequest,
@@ -38,11 +38,7 @@ import {
   applyRunOrder,
   getRequestSelectionID,
 } from "~/helpers/runner/selection"
-import {
-  clearTemporaryVariables,
-  getTemporaryVariables,
-  setTemporaryVariables,
-} from "~/helpers/runner/temp_envs"
+import { getTemporaryVariables } from "~/helpers/runner/temp_envs"
 import { requestHasResult, requestFailed } from "~/helpers/runner/outcome"
 import {
   casesForRequest,
@@ -63,6 +59,8 @@ export type TestRunnerOptions = {
   recovery?: ManualRunRecovery
   onProgress?: () => Promise<void>
   stopRef: Ref<boolean>
+  initialEnvironmentState?: InitialEnvironmentState
+  runTemporaryVariables?: Ref<ReturnType<typeof getTemporaryVariables>>
 } & TestRunnerConfig
 
 /**
@@ -71,6 +69,8 @@ export type TestRunnerOptions = {
  */
 export type PlannedRequest = {
   testCase?: import("@apirequest/data").RequestCase
+  shareCaseVariables?: boolean
+  shareScopeID?: string
   /** Selection ID — how the run sequence refers to this request. */
   id: string
   request: TestRunnerRequest
@@ -96,6 +96,7 @@ export type ManualRunRecovery = {
   inFlight?: { name: string; iteration: number }
   environment?: InitialEnvironmentState
   baseEnvironment?: InitialEnvironmentState
+  scopeEnvironments?: Record<string, InitialEnvironmentState>
   temporaryVariables: ReturnType<typeof getTemporaryVariables>
 }
 
@@ -338,6 +339,9 @@ export class TestRunnerService extends Service {
 
     this.activeRunStops.set(tabID, options.stopRef)
     this.runControls.set(tabID, { tab, options, paused: false })
+    options.runTemporaryVariables = ref(
+      cloneDeep(options.recovery?.temporaryVariables ?? [])
+    )
 
     // Reset the result collection
     tab.value.document.status = "running"
@@ -348,8 +352,8 @@ export class TestRunnerService extends Service {
       tab.value.document.iterationResults = []
       tab.value.document.selectedIteration = 0
       tab.value.document.testRunnerMeta = this.createEmptyMeta()
-      clearTemporaryVariables()
-    } else setTemporaryVariables(cloneDeep(options.recovery.temporaryVariables))
+      options.runTemporaryVariables.value = []
+    }
 
     // One run per dataset row when a data file is attached; config.iterations
     // only drives dataset-less runs (persisted/external state can diverge
@@ -402,6 +406,7 @@ export class TestRunnerService extends Service {
               )
               .map((testCase) => ({
                 ...entry,
+                shareCaseVariables: !!entry.shareScopeID,
                 id: `${entry.id}::case:${testCase.id}`,
                 request: {
                   ...entry.request,
@@ -418,8 +423,13 @@ export class TestRunnerService extends Service {
       iteration: 0,
       nextRequest: 0,
       temporaryVariables: [],
-      environment: cloneDeep(captureInitialEnvironmentState()),
-      baseEnvironment: cloneDeep(captureInitialEnvironmentState()),
+      environment: cloneDeep(
+        options.initialEnvironmentState ?? captureInitialEnvironmentState()
+      ),
+      baseEnvironment: cloneDeep(
+        options.initialEnvironmentState ?? captureInitialEnvironmentState()
+      ),
+      scopeEnvironments: {},
     }
     tab.value.document.recovery = options.recovery
     if (!options.recovery.plan.length) {
@@ -476,8 +486,9 @@ export class TestRunnerService extends Service {
 
       const recovery = options.recovery!
       if (!options.keepVariableValues && recovery.nextRequest === 0) {
-        clearTemporaryVariables()
+        options.runTemporaryVariables!.value = []
         recovery.environment = cloneDeep(recovery.baseEnvironment)
+        recovery.scopeEnvironments = {}
       }
 
       // Advance frozen scopes only after settled results; resetting a new
@@ -547,7 +558,9 @@ export class TestRunnerService extends Service {
       recovery.iteration = iterationIndex + 1
       recovery.nextRequest = 0
       recovery.inFlight = undefined
-      recovery.temporaryVariables = cloneDeep(getTemporaryVariables())
+      recovery.temporaryVariables = cloneDeep(
+        options.runTemporaryVariables!.value
+      )
       await options.onProgress?.()
     }
   }
@@ -570,8 +583,14 @@ export class TestRunnerService extends Service {
     parentAuth?: HoppRESTRequest["auth"],
     parentVariables: HoppCollection["variables"] = [],
     parentPreRequestScripts: string[] = [],
-    parentTestScripts: string[] = []
+    parentTestScripts: string[] = [],
+    parentShareScopeID?: string
   ): PlannedRequest[] {
+    const shareScopeID =
+      parentShareScopeID ??
+      (collection.shareCaseVariables === true
+        ? `scope:${sourceParentPath.join("/") || "root"}`
+        : undefined)
     const inheritedAuth =
       collection.auth?.authType === "inherit" && collection.auth.authActive
         ? parentAuth || { authType: "none", authActive: false }
@@ -638,7 +657,8 @@ export class TestRunnerService extends Service {
           inheritedAuth,
           inheritedVariables,
           inheritedPreRequestScripts,
-          inheritedTestScripts
+          inheritedTestScripts,
+          shareScopeID
         )
       )
     }
@@ -669,6 +689,7 @@ export class TestRunnerService extends Service {
       // between them (precedence: request > auth > inherited).
       planned.push({
         id: getRequestSelectionID(request, sourcePath),
+        shareScopeID,
         request: {
           ...request,
           auth:
@@ -707,6 +728,16 @@ export class TestRunnerService extends Service {
       for (const [index, entry] of plan.entries()) {
         const recovery = options.recovery
         if (recovery && index < recovery.nextRequest) continue
+        let activeState = recovery?.environment ?? iterationEnvState
+        if (
+          activeState &&
+          recovery &&
+          entry.shareScopeID &&
+          entry.shareScopeID !== "scope:root"
+        ) {
+          const scopes = (recovery.scopeEnvironments ??= {})
+          activeState = scopes[entry.shareScopeID] ??= cloneDeep(activeState)
+        }
         if (options.stopRef?.value) {
           tab.value.document.status = "stopped"
           throw new Error("Test execution stopped")
@@ -727,7 +758,8 @@ export class TestRunnerService extends Service {
               index,
               options,
               iterationMeta,
-              iterationVars
+              iterationVars,
+              activeState
             )
           } else {
             await this.runTestRequest(
@@ -742,7 +774,7 @@ export class TestRunnerService extends Service {
               entry.inheritedVariables,
               entry.inheritedPreRequestScripts,
               entry.inheritedTestScripts,
-              recovery?.environment ?? iterationEnvState,
+              activeState,
               entry.inheritedHeaders
             )
           }
@@ -753,9 +785,21 @@ export class TestRunnerService extends Service {
           if (recovery && requestHasResult(result)) {
             recovery.nextRequest = index + 1
             recovery.inFlight = undefined
-            recovery.temporaryVariables = cloneDeep(getTemporaryVariables())
-            const state = recovery.environment
-            if (state && result.testResults?.envDiff) {
+            recovery.temporaryVariables = cloneDeep(
+              options.runTemporaryVariables!.value
+            )
+            const state = activeState
+            if (
+              state &&
+              result.testResults?.envDiff &&
+              (!entry.testCase ||
+                (entry.shareCaseVariables &&
+                  entry.testCase.environmentID === undefined &&
+                  !requestFailed(result)))
+            ) {
+              const localKeys = new Set(
+                Object.keys(entry.testCase?.variables ?? {})
+              )
               for (const scope of ["global", "selected"] as const) {
                 const diff = result.testResults.envDiff[scope]
                 const values = new Map(
@@ -766,9 +810,10 @@ export class TestRunnerService extends Service {
                     ]
                   )
                 )
-                for (const value of diff.deletions) values.delete(value.key)
+                for (const value of diff.deletions)
+                  if (!localKeys.has(value.key)) values.delete(value.key)
                 for (const value of [...diff.additions, ...diff.updations])
-                  values.set(value.key, value)
+                  if (!localKeys.has(value.key)) values.set(value.key, value)
                 state.initialEnvs[scope] = cloneDeep([...values.values()])
               }
               state.initialGlobalEnvs = cloneDeep(state.initialEnvs.global)
@@ -821,7 +866,8 @@ export class TestRunnerService extends Service {
     index: number,
     options: TestRunnerOptions,
     iterationMeta: TestRunnerMeta,
-    iterationVars: Environment["variables"]
+    iterationVars: Environment["variables"],
+    environmentState?: InitialEnvironmentState
   ) {
     const path = [index]
     this.updateRequestAtPath(tab.value.document.resultCollection!, path, {
@@ -867,7 +913,7 @@ export class TestRunnerService extends Service {
           variables: Object.fromEntries(
             iterationVars.map((value) => [value.key, value.currentValue])
           ),
-          environment: options.recovery?.environment?.initialEnvs,
+          environment: environmentState?.initialEnvs,
         }
       )
       const testResults = caseTestResult(result)
@@ -1015,7 +1061,8 @@ export class TestRunnerService extends Service {
         initialEnvironmentState,
         options.executeScripts === false ? [] : inheritedPreRequestScripts,
         options.executeScripts === false ? [] : inheritedTestScripts,
-        iterationVars
+        iterationVars,
+        options.runTemporaryVariables
       )
 
       if (results && E.isRight(results)) {
@@ -1165,7 +1212,8 @@ export class TestRunnerService extends Service {
         inheritedHeaders,
         options.executeScripts === false ? [] : inheritedPreRequestScripts,
         options.executeScripts === false ? [] : inheritedTestScripts,
-        iterationVars
+        iterationVars,
+        options.runTemporaryVariables
       )
 
       if (E.isRight(results)) {

@@ -120,9 +120,17 @@
           "
           :aria-label="t('workbench.delete_report')"
           :disabled="isActive(report) || deleting"
+          :loading="deletingReportID === report.id"
           @click="requestDelete(report)"
         />
       </div>
+      <p
+        v-if="deletingReportID === report.id"
+        role="status"
+        class="col-span-full text-xs text-secondaryLight"
+      >
+        {{ t("workbench.deleting_report") }}
+      </p>
       <details
         v-if="report.notification?.channels?.length"
         class="col-span-full text-xs text-secondaryLight"
@@ -219,6 +227,7 @@ const reportStatusLabel = (report: WorkbenchReport) => {
 const selectedReport = ref<WorkbenchReport>()
 const deleteTarget = ref<WorkbenchReport>()
 const deleting = ref(false),
+  deletingReportID = ref(""),
   deleteError = ref("")
 const requestDelete = (report: WorkbenchReport) => {
   deleteError.value = ""
@@ -256,7 +265,9 @@ const controller = new AbortController()
 const deleteReport = async () => {
   const report = deleteTarget.value
   if (!report || deleting.value || isActive(report)) return
+  deleteTarget.value = undefined
   deleting.value = true
+  deletingReportID.value = report.id
   deleteError.value = ""
   try {
     if (report.trigger === "schedule" || report.backendStored) {
@@ -280,11 +291,11 @@ const deleteReport = async () => {
       }
     }
     if (selectedReport.value?.id === report.id) selectedReport.value = undefined
-    deleteTarget.value = undefined
   } catch (failure) {
     deleteError.value = `${t("workbench.report_delete_failed")} · ${(failure as Error).message}`
   } finally {
     deleting.value = false
+    deletingReportID.value = ""
   }
 }
 const refreshScheduled = async () => {

@@ -7,5 +7,6 @@ export type CollectionDataProps = {
   description: string | null
   preRequestScript: string
   testScript: string
+  shareCaseVariables?: boolean
   _ref_id?: string
 }

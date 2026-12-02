@@ -25,7 +25,7 @@ const executePreRequestOnCage = async (
   request: HoppRESTRequest,
   cookies: Cookie[] | null,
   hoppFetchHook?: HoppFetchHook,
-): Promise<E.Either<string, SandboxPreRequestResult> | "retry"> => {
+): Promise<E.Either<string, SandboxPreRequestResult> | { retry: string }> => {
   const consoleEntries: ConsoleEntry[] = []
   let finalEnvs = envs
   let finalRequest = request
@@ -74,7 +74,7 @@ const executePreRequestOnCage = async (
 
     if (bootstrapFailed || isInfraError(errorToAnalyze)) {
       resetCage()
-      return "retry"
+      return { retry: String(errorToAnalyze) }
     }
 
     if (
@@ -124,7 +124,7 @@ const runPreRequestScriptWithFaradayCage = async (
       hoppFetchHook,
     )
 
-    if (firstAttempt !== "retry") {
+    if (!("retry" in firstAttempt)) {
       return firstAttempt
     }
 
@@ -139,10 +139,10 @@ const runPreRequestScriptWithFaradayCage = async (
       hoppFetchHook,
     )
 
-    if (retryResult === "retry") {
+    if ("retry" in retryResult) {
       // Two consecutive bootstrap failures — don't loop, report the error
       return E.left(
-        "Script execution failed: sandbox initialization error (persistent)",
+        `Script execution failed: sandbox initialization error (persistent): ${retryResult.retry}`,
       )
     }
 

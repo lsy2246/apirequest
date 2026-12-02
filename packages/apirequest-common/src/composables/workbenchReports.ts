@@ -6,6 +6,7 @@ import { NATIVE_STORE_SCOPE } from "~/kernel/store"
 import * as E from "fp-ts/Either"
 import { PersistenceService } from "~/services/persistence"
 import type { LoadTestReport } from "~/helpers/load-test/runner"
+import { redactReportEnvironmentValues } from "~/helpers/test-runner/redact-report"
 
 export type WorkbenchReportStep = {
   name: string
@@ -48,6 +49,7 @@ export type WorkbenchReport = {
   source?: {
     collectionID: string
     config: import("~/helpers/tab/document").TestRunnerConfig
+    planID?: string
   }
   events?: { at: string; action: string; details?: unknown }[]
   recovery?: import("~/services/test-runner/test-runner.service").ManualRunRecovery
@@ -155,10 +157,18 @@ async function load() {
       .filter((report) => !deletedIDs.has(report.id))
       .map((report) => [report.id, report])
   )
+  for (const [id, report] of byID) {
+    const redacted = redactReportEnvironmentValues(report)
+    if (redacted !== report) {
+      await write(redacted)
+      byID.set(id, redacted)
+    }
+  }
   for (const report of previous)
     if (!byID.has(report.id) && !deletedIDs.has(report.id)) {
-      await write(report)
-      byID.set(report.id, report)
+      const redacted = redactReportEnvironmentValues(report)
+      await write(redacted)
+      byID.set(report.id, redacted)
     }
   // A restarted process cannot resume an old in-memory execution. Keep all recorded results.
   for (const report of byID.values())
@@ -182,7 +192,9 @@ export function useWorkbenchReports() {
   void ready.catch(() => {})
   const currentReady = ready
   const add = async (report: WorkbenchReport) => {
-    const snapshot: WorkbenchReport = JSON.parse(JSON.stringify(report))
+    const snapshot: WorkbenchReport = redactReportEnvironmentValues(
+      JSON.parse(JSON.stringify(report))
+    )
     try {
       await currentReady
     } catch (error) {
@@ -239,10 +251,17 @@ export function useWorkbenchReports() {
 export function downloadWorkbenchReport(
   report: WorkbenchReport | LoadTestReport
 ) {
+  const safeReport =
+    "kind" in report && report.kind === "automation"
+      ? redactReportEnvironmentValues(report)
+      : report
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify({ ...report, recovery: undefined }, null, 2)], {
-      type: "application/json",
-    })
+    new Blob(
+      [JSON.stringify({ ...safeReport, recovery: undefined }, null, 2)],
+      {
+        type: "application/json",
+      }
+    )
   )
   const link = document.createElement("a")
   link.href = url

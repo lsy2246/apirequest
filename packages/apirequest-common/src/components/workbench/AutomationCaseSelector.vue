@@ -21,23 +21,33 @@
       <label class="flex items-center gap-2">
         <input
           type="checkbox"
-          :checked="allIDs.length > 0 && selected.length === allIDs.length"
-          :indeterminate="
-            selected.length > 0 && selected.length < allIDs.length
+          :checked="
+            selectableIDs.length > 0 &&
+            selectedVisibleCount === selectableIDs.length
           "
-          :disabled="!allIDs.length"
-          @change="toggleIDs(allIDs)"
+          :indeterminate="
+            selectedVisibleCount > 0 &&
+            selectedVisibleCount < selectableIDs.length
+          "
+          :disabled="!selectableIDs.length"
+          @change="toggleIDs(selectableIDs)"
         />
         <span
-          >{{ t("collection_runner.select_all") }} · {{ selected.length }} /
-          {{ allIDs.length }}</span
+          >{{
+            t(
+              filtering
+                ? "automation_cases.select_filtered"
+                : "collection_runner.select_all"
+            )
+          }}
+          · {{ selectedVisibleCount }} / {{ selectableIDs.length }}</span
         >
       </label>
       <div class="flex gap-3 text-secondaryLight">
         <button type="button" @click="expandAll">
           {{ t("automation_cases.expand_all") }}
         </button>
-        <button type="button" @click="expanded = new Set()">
+        <button type="button" @click="collapseAll">
           {{ t("automation_cases.collapse_all") }}
         </button>
       </div>
@@ -79,8 +89,8 @@
               :data-node-key="row.node.key"
               :checked="isChecked(row.node)"
               :indeterminate="isMixed(row.node)"
-              :disabled="!row.node.caseIDs.length"
-              @change="toggleIDs(row.node.caseIDs)"
+              :disabled="!caseIDsForNode(row.node).length"
+              @change="toggleIDs(caseIDsForNode(row.node))"
             />
             <IconFolder
               v-if="row.node.kind === 'folder'"
@@ -111,7 +121,7 @@
               class="shrink-0 text-tiny text-secondaryLight"
               >{{
                 row.node.caseIDs.length
-                  ? `${selectedCount(row.node)} / ${row.node.caseIDs.length}`
+                  ? `${selectedCount(row.node)} / ${caseIDsForNode(row.node).length}`
                   : t("automation_cases.no_cases")
               }}</span
             >
@@ -155,6 +165,7 @@ const t = useI18n()
 const search = ref("")
 const onlySelected = ref(false)
 const expanded = ref(new Set<string>())
+const filterCollapsed = ref(new Set<string>())
 const tree = computed(() => automationCaseTree(props.collections, props.cases))
 const allIDs = computed(() => tree.value.flatMap((node) => node.caseIDs))
 const selected = computed(() =>
@@ -163,20 +174,37 @@ const selected = computed(() =>
   )
 )
 const selection = computed(() => new Set(selected.value))
+const selectableIDSet = computed(() => new Set(selectableIDs.value))
+const caseIDsForNode = (node: AutomationCaseNode) =>
+  filtering.value
+    ? node.caseIDs.filter((id) => selectableIDSet.value.has(id))
+    : node.caseIDs
 const selectedCount = (node: AutomationCaseNode) =>
-  node.caseIDs.filter((id) => selection.value.has(id)).length
+  caseIDsForNode(node).filter((id) => selection.value.has(id)).length
 const isChecked = (node: AutomationCaseNode) =>
-  node.caseIDs.length > 0 && selectedCount(node) === node.caseIDs.length
+  caseIDsForNode(node).length > 0 &&
+  selectedCount(node) === caseIDsForNode(node).length
 const isMixed = (node: AutomationCaseNode) =>
   selectedCount(node) > 0 && !isChecked(node)
 const filtering = computed(() => !!search.value.trim() || onlySelected.value)
-const isExpanded = (key: string) => filtering.value || expanded.value.has(key)
+const isExpanded = (key: string) =>
+  filtering.value ? !filterCollapsed.value.has(key) : expanded.value.has(key)
 function toggleExpanded(key: string) {
+  if (filtering.value) {
+    const next = new Set(filterCollapsed.value)
+    if (!next.delete(key)) next.add(key)
+    filterCollapsed.value = next
+    return
+  }
   const next = new Set(expanded.value)
   if (!next.delete(key)) next.add(key)
   expanded.value = next
 }
 function expandAll() {
+  if (filtering.value) {
+    filterCollapsed.value = new Set()
+    return
+  }
   const next = new Set<string>()
   const visit = (nodes: AutomationCaseNode[]) =>
     nodes.forEach((node) => {
@@ -186,6 +214,18 @@ function expandAll() {
   visit(tree.value)
   expanded.value = next
 }
+function collapseAll() {
+  if (filtering.value) {
+    filterCollapsed.value = new Set(
+      rows.value
+        .filter(({ node }) => node.children.length)
+        .map(({ node }) => node.key)
+    )
+  } else expanded.value = new Set()
+}
+watch([search, onlySelected], () => {
+  filterCollapsed.value = new Set()
+})
 watch(
   () => props.collections,
   () => {
@@ -194,25 +234,19 @@ watch(
   },
   { immediate: true }
 )
+const query = computed(() => search.value.trim().toLocaleLowerCase())
+const matches = (node: AutomationCaseNode, ancestorMatch = false): boolean => {
+  if (onlySelected.value && !node.caseIDs.some((id) => selection.value.has(id)))
+    return false
+  return (
+    !query.value ||
+    ancestorMatch ||
+    node.name.toLocaleLowerCase().includes(query.value) ||
+    node.children.some((child) => matches(child))
+  )
+}
 const rows = computed(() => {
   const result: { node: AutomationCaseNode; depth: number }[] = []
-  const query = search.value.trim().toLocaleLowerCase()
-  const matches = (
-    node: AutomationCaseNode,
-    ancestorMatch = false
-  ): boolean => {
-    if (
-      onlySelected.value &&
-      !node.caseIDs.some((id) => selection.value.has(id))
-    )
-      return false
-    return (
-      !query ||
-      ancestorMatch ||
-      node.name.toLocaleLowerCase().includes(query) ||
-      node.children.some((child) => matches(child))
-    )
-  }
   const visit = (
     nodes: AutomationCaseNode[],
     depth: number,
@@ -226,13 +260,38 @@ const rows = computed(() => {
           node.children,
           depth + 1,
           ancestorMatch ||
-            (!!query && node.name.toLocaleLowerCase().includes(query))
+            (!!query.value &&
+              node.name.toLocaleLowerCase().includes(query.value))
         )
     }
   }
   visit(tree.value, 0)
   return result
 })
+const selectableIDs = computed(() =>
+  filtering.value
+    ? (() => {
+        const result: string[] = []
+        const visit = (nodes: AutomationCaseNode[], ancestorMatch = false) => {
+          for (const node of nodes) {
+            if (!matches(node, ancestorMatch)) continue
+            if (node.kind === "case") result.push(...node.caseIDs)
+            visit(
+              node.children,
+              ancestorMatch ||
+                (!!query.value &&
+                  node.name.toLocaleLowerCase().includes(query.value))
+            )
+          }
+        }
+        visit(tree.value)
+        return [...new Set(result)]
+      })()
+    : allIDs.value
+)
+const selectedVisibleCount = computed(
+  () => selectableIDs.value.filter((id) => selection.value.has(id)).length
+)
 function toggleIDs(ids: string[]) {
   const next = new Set(selected.value)
   const remove = ids.length > 0 && ids.every((id) => next.has(id))

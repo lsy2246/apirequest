@@ -96,6 +96,7 @@ export function buildRemoteCollectionTree(snapshot: RemoteCollectionIndex, prese
       auth: data.auth ?? { authType: "inherit", authActive: true },
       headers: data.headers ?? [], variables: data.variables ?? [],
       preRequestScript: data.preRequestScript ?? "", testScript: data.testScript ?? "",
+      shareCaseVariables: data.shareCaseVariables,
       id: row.id, _ref_id: data._ref_id || row.id,
       name: row.title, folders: [], requests: [],
     })
@@ -536,6 +537,10 @@ export async function ensureRemoteCollection(collection: HoppCollection): Promis
 }
 
 export async function ensureAllRemoteCollections(loadDetails = true) {
+  // A run can start before the sidebar has finished loading the first index.
+  // Without it, an empty local tree looks like deleted selected requests.
+  if (usesRemoteCollectionIndex() && !index)
+    await refreshRemoteCollectionIndex()
   // One batch prevents thousands of individual HTTP requests for an export.
   const root = makeCollection({
     name: "workspace", folders: restCollectionStore.value.state, requests: [],

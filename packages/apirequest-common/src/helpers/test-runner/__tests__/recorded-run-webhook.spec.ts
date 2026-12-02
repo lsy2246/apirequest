@@ -60,6 +60,34 @@ beforeEach(() => {
   })
 })
 describe("manual automation Webhook completion", () => {
+  it("keeps the saved plan ID on the report and its resumed run", async () => {
+    const noWebhook = {
+      ...config,
+      webhook: { ...config.webhook, enabled: false },
+    }
+    await startRecordedRun(
+      tab("paused"),
+      collection,
+      noWebhook,
+      {},
+      undefined,
+      undefined,
+      "plan-1"
+    )
+    const pausedReport = mocks.add.mock.lastCall![0]
+    expect(pausedReport.source.planID).toBe("plan-1")
+
+    await startRecordedRun(
+      tab("completed"),
+      collection,
+      noWebhook,
+      {},
+      pausedReport,
+      {} as any
+    )
+    expect(mocks.add.mock.lastCall![0].source.planID).toBe("plan-1")
+  })
+
   it("sends the final report through the backend once after persistence", async () => {
     await expect(
       startRecordedRun(tab("completed"), collection, config)

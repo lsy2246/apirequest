@@ -55,6 +55,7 @@ export type WorkbenchRecovery = {
     caseEnvironments?: Record<string, HoppEnvs["selected"]>;
   };
   envs: HoppEnvs;
+  scopedEnvs?: Record<string, HoppEnvs>;
   results: RequestReport[];
   inFlight?: { name: string; iteration: number };
 };
@@ -134,6 +135,7 @@ export async function runWorkbenchAutomation(
       };
   recovery.results.forEach(retainResponse);
   const envs = snapshot(recovery.envs);
+  const scopedEnvs = snapshot(recovery.scopedEnvs ?? {});
   let completed = recovery.results.length;
   const partial: RequestReport[] = [...recovery.results];
   let pauseForError = false;
@@ -152,6 +154,7 @@ export async function runWorkbenchAutomation(
     executeCaseScripts: config.executeScripts,
     collections: [fromTree(input.collection, config.executeScripts)],
     envs,
+    scopedEnvs,
     initialEnvs: recovery.input.envs,
     resumeResults: recovery.results,
     delay: config.delay,
@@ -176,6 +179,7 @@ export async function runWorkbenchAutomation(
       partial.push(report);
       recovery.results = [...partial];
       recovery.envs = snapshot(envs);
+      recovery.scopedEnvs = snapshot(scopedEnvs);
       recovery.inFlight = undefined;
       pauseForError =
         config.stopOnError &&

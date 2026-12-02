@@ -8,6 +8,7 @@ import type {
 import type { TestRunnerRequest } from "~/services/test-runner/test-runner.service"
 import type { HoppTab } from "~/services/tab"
 import { emptyRunnerTestResult } from "./report"
+import { redactReportEnvironmentValues } from "./redact-report"
 
 const collection = (
   name: string,
@@ -29,11 +30,22 @@ const collection = (
 export function savedReportTab(
   report: WorkbenchReport
 ): HoppTab<HoppTestRunnerDocument> {
+  report = redactReportEnvironmentValues(report)
   const groups = new Map<number, TestRunnerRequest[]>()
   for (const [index, step] of (report.steps ?? []).entries()) {
+    const requestName = step.requestName ?? step.name
+    const path = step.name.endsWith(`/${requestName}`)
+      ? step.name.slice(0, -requestName.length - 1)
+      : ""
+    const folderPath = path.startsWith(`${report.name}/`)
+      ? path.slice(report.name.length + 1)
+      : path === report.name
+        ? ""
+        : path
     const request = {
       ...getDefaultRESTRequest(),
-      name: step.requestName ?? step.name,
+      name: requestName,
+      folderPath: folderPath ? [folderPath] : [],
       method: step.method ?? "",
       endpoint: step.endpoint ?? "",
     }
@@ -176,7 +188,9 @@ export function savedReportTab(
           persistResponses: true,
           keepVariableValues: false,
         }),
-        persistResponses: true,
+        persistResponses:
+          (report.steps ?? []).some((step) => !!step.response) ||
+          report.source?.config?.persistResponses !== false,
       },
       iterationResults: iterations,
       resultCollection: iterations[0]?.resultCollection,

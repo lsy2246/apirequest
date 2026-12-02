@@ -7,19 +7,14 @@
       :class="{ 'bg-primaryLight': isSelected }"
       @click="selectRequest()"
     >
+      <p
+        v-if="request.folderPath?.length"
+        class="mb-1 truncate text-left text-xs text-secondaryLight"
+        :title="request.folderPath.join(' / ')"
+      >
+        {{ request.folderPath.join(" / ") }}
+      </p>
       <div class="flex gap-4 mb-1 items-center">
-        <!-- Results are flat, so the folder shows here instead of by nesting. -->
-        <span
-          v-if="request.folderPath?.length"
-          v-tippy="{ theme: 'tooltip' }"
-          :title="request.folderPath.join(' / ')"
-          class="flex items-center flex-shrink-0 text-secondaryLight"
-        >
-          <template v-for="(folder, depth) in request.folderPath" :key="depth">
-            <component :is="IconFolder" class="svg-icons" />
-            <component :is="IconChevronRight" class="svg-icons opacity-60" />
-          </template>
-        </span>
         <span
           v-if="requestChip.kind === 'rest'"
           class="flex items-center justify-center truncate pointer-events-none"
@@ -100,8 +95,6 @@ import { isRESTRequest } from "~/helpers/request-type"
 import { getStatusCodePhrase } from "~/helpers/utils/statusCodes"
 import { TestRunnerRequest } from "~/services/test-runner/test-runner.service"
 import IconGraphql from "~icons/hopp/graphql"
-import IconChevronRight from "~icons/lucide/chevron-right"
-import IconFolder from "~icons/lucide/folder"
 import { useI18n } from "~/composables/i18n"
 
 const props = withDefaults(

@@ -153,8 +153,8 @@
         >
           <button
             type="button"
-            class="row-name flex min-w-0 items-start gap-3 text-left"
-            @click="openRow(row)"
+            class="row-name flex min-w-0 select-text items-start gap-3 text-left"
+            @click="openRow(row, $event)"
           >
             <span class="mt-0.5 rounded bg-primaryLight p-2 text-accent"
               ><IconLayers v-if="row.kind === 'collection'" /><IconRoute v-else
@@ -1552,7 +1552,18 @@ useWorkbenchLiveQuery(
     ),
   }
 )
-function openRow(row: Row) {
+function openRow(row: Row, event: MouseEvent) {
+  const selection = window.getSelection()
+  if (
+    event.detail > 0 &&
+    event.currentTarget instanceof HTMLElement &&
+    selection &&
+    !selection.isCollapsed &&
+    selection.containsNode(event.currentTarget, true)
+  ) {
+    return
+  }
+
   if (row.kind === "collection") {
     scopeID.value = row.server.id
     search.value = ""

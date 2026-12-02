@@ -83,6 +83,7 @@ export const collectionsRunner = async (
 
   const originalSelectedEnvs = [...(param.initialEnvs ?? envs).selected];
   const originalGlobalEnvs = [...(param.initialEnvs ?? envs).global];
+  const scopedEnvs = (param.scopedEnvs ??= {});
 
   for (let count = 0; count < resolvedIterationCount; count++) {
     if (resolvedIterationCount > 1) {
@@ -93,6 +94,8 @@ export const collectionsRunner = async (
     if (!(remainingSkip > 0 && count + 1 <= resumeIteration)) {
       if (!keepVariableValues) envs.selected = [...originalSelectedEnvs];
       if (keepVariableValues === false) envs.global = [...originalGlobalEnvs];
+      if (!keepVariableValues)
+        for (const key of Object.keys(scopedEnvs)) delete scopedEnvs[key];
     }
 
     if (iterationData) {
@@ -132,7 +135,9 @@ export const collectionsRunner = async (
           }
           return false;
         },
-        param
+        param,
+        collection.shareCaseVariables === true,
+        path
       );
       for (const report of requestsReport.slice(firstResult))
         report.iteration = count + 1;
@@ -161,7 +166,9 @@ const processCollection = async (
   }) => Promise<void>,
   iteration = 1,
   skipRequest?: () => boolean,
-  caseOptions?: CollectionRunnerParam
+  caseOptions?: CollectionRunnerParam,
+  shareCaseVariables = false,
+  scopePath = path
 ) => {
   // Accumulate scripts from root -> current collection for inheritance
   // filterValidScripts strips empty, whitespace-only, and module-prefix-only scripts
@@ -334,6 +341,18 @@ const processCollection = async (
               requestReport.result && assertions.every((item) => item.passed);
             if (Date.now() - caseStarted >= timeoutMs)
               throw new CaseTimeoutError(timeoutMs, Date.now() - caseStarted);
+            if (
+              shareCaseVariables &&
+              definition.environmentID === undefined &&
+              requestReport.result
+            ) {
+              envs.global = global;
+              const localKeys = new Set(Object.keys(definition.variables));
+              envs.selected = [
+                ...selected.filter(({ key }) => !localKeys.has(key)),
+                ...envs.selected.filter(({ key }) => localKeys.has(key)),
+              ];
+            }
           }
         } catch (cause) {
           if (!testCase) throw cause;
@@ -371,7 +390,7 @@ const processCollection = async (
   if (!foldersFirst && !(await runRequests())) return false;
 
   // Process each folder in the collection
-  for (const folder of collection.folders) {
+  for (const [folderIndex, folder] of collection.folders.entries()) {
     const updatedFolder: HoppCollection = { ...folder };
 
     if (updatedFolder.auth.authType === "inherit") {
@@ -407,10 +426,16 @@ const processCollection = async (
       updatedFolder.variables.push(...filteredVariables);
     }
 
+    const folderStartsShare =
+      !shareCaseVariables && updatedFolder.shareCaseVariables === true;
+    const folderScopePath = `${scopePath}/${folderIndex}`;
+    const scopedFolderEnvs = folderStartsShare
+      ? ((caseOptions!.scopedEnvs![folderScopePath] ??= cloneDeep(envs)))
+      : envs;
     const completed = await processCollection(
       updatedFolder,
       `${path}/${updatedFolder.name}`,
-      envs,
+      scopedFolderEnvs,
       delay,
       requestsReport,
 
@@ -422,7 +447,9 @@ const processCollection = async (
       beforeRequest,
       iteration,
       skipRequest,
-      caseOptions
+      caseOptions,
+      shareCaseVariables || updatedFolder.shareCaseVariables === true,
+      folderScopePath
     );
     if (!completed) return false;
   }

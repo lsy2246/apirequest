@@ -61,7 +61,12 @@ export const createHoppFetchHook = (
             ? typeof error.humanMessage.heading === "function"
               ? error.humanMessage.heading(() => "Unknown error")
               : "Unknown error"
-            : "Unknown error"
+            : typeof error === "object" &&
+                error !== null &&
+                "message" in error &&
+                typeof error.message === "string"
+              ? error.message
+              : "Unknown error"
       throw new Error(`Fetch failed: ${errorMessage}`)
     }
 

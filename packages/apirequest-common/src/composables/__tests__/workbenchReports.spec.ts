@@ -42,6 +42,61 @@ beforeEach(() => {
   )
 })
 describe("durable automation reports", () => {
+  it("redacts environment values in existing and newly saved reports", async () => {
+    const disk = new Map<string, WorkbenchReport>()
+    const sensitive = report("1")
+    sensitive.steps![0].testResults = {
+      description: "",
+      expectResults: [],
+      tests: [],
+      scriptError: false,
+      consoleEntries: [],
+      envDiff: {
+        global: { additions: [], updations: [], deletions: [] },
+        selected: {
+          additions: [
+            {
+              key: "admin_token",
+              currentValue: "private-current-value",
+              initialValue: "private-initial-value",
+              secret: true,
+            },
+          ],
+          updations: [],
+          deletions: [],
+        },
+      },
+    }
+    disk.set("1", structuredClone(sensitive))
+    mocks.invoke.mockImplementation(async (_command, { action }) => {
+      if (action.type === "page")
+        return [...disk.values()].slice(action.skip, action.skip + action.take)
+      disk.set(action.key, structuredClone(action.value))
+    })
+    const storage = (await import("../workbenchReports")).useWorkbenchReports()
+    await storage.ready
+    expect(
+      storage.reports.value[0].steps![0].testResults?.envDiff.selected
+        .additions[0]
+    ).toMatchObject({
+      key: "admin_token",
+      currentValue: "••••••",
+      initialValue: "••••••",
+    })
+    expect(
+      disk.get("1")?.steps![0].testResults?.envDiff.selected.additions[0]
+        .currentValue
+    ).toBe("••••••")
+    await storage.add({ ...sensitive, id: "2" })
+    expect(
+      disk.get("2")?.steps![0].testResults?.envDiff.selected.additions[0]
+        .currentValue
+    ).toBe("••••••")
+    expect(
+      sensitive.steps![0].testResults?.envDiff.selected.additions[0]
+        .currentValue
+    ).toBe("private-current-value")
+  })
   it("migrates every legacy report and retains more than 20 full failed reports across restart", async () => {
     const disk = new Map<string, WorkbenchReport>()
     mocks.legacy.mockResolvedValue(

@@ -41,6 +41,7 @@ import { RESTResponse } from "~/helpers/kernel/rest/response"
 import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse"
 import { KernelInterceptorService } from "~/services/kernel-interceptor.service"
 import { getService } from "~/modules/dioc"
+import type { Ref } from "vue"
 
 const kernelInterceptorService = getService(KernelInterceptorService)
 
@@ -114,7 +115,8 @@ export async function runTestRunnerGQLRequest(
   inheritedHeaders: GQLHeader[] = [],
   inheritedPreRequestScripts: string[] = [],
   inheritedTestScripts: string[] = [],
-  iterationVars: Environment["variables"] = []
+  iterationVars: Environment["variables"] = [],
+  temporaryVariables?: Ref<ReturnType<typeof getTemporaryVariables>>
 ): Promise<
   E.Either<
     GQLTestRunnerFailure,
@@ -138,6 +140,7 @@ export async function runTestRunnerGQLRequest(
   const initialEnvsWithIterationData = {
     ...initialEnvs,
     selected: [...iterationVars, ...initialEnvs.selected],
+    temp: temporaryVariables?.value ?? initialEnvs.temp,
   }
   const stripIterationVars = (envs: TestResult["envs"]): TestResult["envs"] =>
     stripIterationVarsFromEnvs(envs, iterationVarKeys, initialEnvs.selected)
@@ -183,7 +186,9 @@ export async function runTestRunnerGQLRequest(
     ...combineEnvVariables({
       environments: {
         ...preResult.right.updatedEnvs,
-        temp: !persistEnv ? getTemporaryVariables() : [],
+        temp: !persistEnv
+          ? (temporaryVariables?.value ?? getTemporaryVariables())
+          : [],
       },
       // GraphQL requests have no request-level variables (REST-style
       // requestVariables) — collection variables are the innermost scope.
@@ -394,9 +399,11 @@ export async function runTestRunnerGQLRequest(
     } else {
       // `selected` before `global` — the temp store dedupes
       // first-occurrence-wins, and the selected scope must shadow global
-      setTemporaryVariables(
-        scriptEnvsToTemporaryVariables(filteredPostResult.envs)
+      const nextTemporaryVariables = scriptEnvsToTemporaryVariables(
+        filteredPostResult.envs
       )
+      if (temporaryVariables) temporaryVariables.value = nextTemporaryVariables
+      else setTemporaryVariables(nextTemporaryVariables)
     }
 
     return E.right({ response: parsedResponse, testResult })

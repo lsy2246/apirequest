@@ -19,6 +19,7 @@ export type CollectionRunnerParam = {
   keepVariableValues?: boolean;
   resumeResults?: RequestReport[];
   initialEnvs?: HoppEnvs;
+  scopedEnvs?: Record<string, HoppEnvs>;
   beforeRequest?: (entry?: {
     name: string;
     iteration: number;

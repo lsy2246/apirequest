@@ -20,7 +20,7 @@ vi.mock("../service-capacity", () => ({ readServiceCapacity: vi.fn().mockResolve
 const snapshot = (): RemoteCollectionIndex => ({
   schemaVersion: 1, revision: "index-1",
   collections: [
-    { id: "root", parentID: null, title: "Root", type: "REST", data: { _ref_id: "root-ref", preRequestScript: "before()", auth: { authType: "bearer", authActive: true, token: "inherited" } }, orderIndex: 0, updatedOn: "v1" },
+    { id: "root", parentID: null, title: "Root", type: "REST", data: { _ref_id: "root-ref", preRequestScript: "before()", shareCaseVariables: true, auth: { authType: "bearer", authActive: true, token: "inherited" } }, orderIndex: 0, updatedOn: "v1" },
     { id: "folder", parentID: "root", title: "Child", type: "REST", data: {}, orderIndex: 0, updatedOn: "v1" },
   ],
   requests: [
@@ -54,6 +54,7 @@ describe("remote collection detail loading", () => {
     const tree = install()
     expect(tree[0]._ref_id).toBe("root-ref")
     expect(tree[0].preRequestScript).toBe("before()")
+    expect(tree[0].shareCaseVariables).toBe(true)
     expect(tree[0].auth).toEqual({ authType: "bearer", authActive: true, token: "inherited" })
     const request = tree[0].folders[0].requests[0]
     expect(request).toMatchObject({ name: "One", method: "POST", endpoint: "https://example.test" })
@@ -326,6 +327,18 @@ describe("remote collection detail loading", () => {
       expect.stringMatching(/collections\/index$/),
     ])
     expect(mocks.post).toHaveBeenCalledTimes(1)
+  })
+
+  it("loads the index when a run starts before the sidebar is ready", async () => {
+    mocks.get.mockResolvedValueOnce({ status: 200, data: {
+      ...snapshot(), lazyRequests: true, requests: [],
+    } }).mockResolvedValueOnce({ data: snapshot() })
+    mocks.post.mockResolvedValueOnce({ data: [detail(), detail("two")] })
+
+    const collections = await remote.ensureAllRemoteCollections()
+
+    expect(collections[0].folders[0].requests[0].id).toBe("one")
+    expect(mocks.get).toHaveBeenCalledTimes(2)
   })
 
   it("splits a large export into bounded detail requests", async () => {

@@ -800,7 +800,8 @@ export async function runTestRunnerRequest(
   initialEnvironmentState: InitialEnvironmentState,
   inheritedPreRequestScripts: string[] = [],
   inheritedTestScripts: string[] = [],
-  iterationVars: Environment["variables"] = []
+  iterationVars: Environment["variables"] = [],
+  temporaryVariables?: Ref<ReturnType<typeof getTemporaryVariables>>
 ): Promise<
   | E.Left<{ type: "script_fail" | "request_fail"; error: unknown }>
   | E.Right<{
@@ -826,6 +827,7 @@ export async function runTestRunnerRequest(
   const initialEnvsWithIterationData = {
     ...initialEnvs,
     selected: [...iterationVars, ...initialEnvs.selected],
+    temp: temporaryVariables?.value ?? initialEnvs.temp,
   }
   const stripIterationVars = (envs: TestResult["envs"]): TestResult["envs"] =>
     stripIterationVarsFromEnvs(envs, iterationVarKeys, initialEnvs.selected)
@@ -876,7 +878,9 @@ export async function runTestRunnerRequest(
         ...combineEnvVariables({
           environments: {
             ...preRequestScriptResult.right.updatedEnvs,
-            temp: !persistEnv ? getTemporaryVariables() : [],
+            temp: !persistEnv
+              ? (temporaryVariables?.value ?? getTemporaryVariables())
+              : [],
           },
           requestVariables: finalRequestVariables,
           collectionVariables: inheritedVariables,
@@ -952,11 +956,12 @@ export async function runTestRunnerRequest(
                 )
               }
             } else {
-              setTemporaryVariables(
-                scriptEnvsToTemporaryVariables(
-                  filteredPostRequestScriptResult.envs
-                )
+              const nextTemporaryVariables = scriptEnvsToTemporaryVariables(
+                filteredPostRequestScriptResult.envs
               )
+              if (temporaryVariables)
+                temporaryVariables.value = nextTemporaryVariables
+              else setTemporaryVariables(nextTemporaryVariables)
             }
             return E.right({
               response: res,

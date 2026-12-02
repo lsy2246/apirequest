@@ -95,19 +95,31 @@
           }}
         </p>
         <p
-          v-if="runStates[plan.id]"
+          v-if="statusForPlan(plan.id)"
           role="status"
           class="mt-1 break-words text-xs"
           :class="
-            runStates[plan.id].status === 'failed'
+            statusForPlan(plan.id)?.status === 'failed'
               ? 'text-red-500'
-              : 'text-green-600'
+              : statusForPlan(plan.id)?.status === 'preparing'
+                ? 'text-secondaryLight'
+                : 'text-green-600'
           "
         >
-          {{ t(`workbench.manual_run_${runStates[plan.id].status}`) }}
-          <span v-if="runStates[plan.id].message">
-            · {{ runStates[plan.id].message }}
+          <span v-if="!runStates[plan.id]"
+            >{{ t("workbench.manual_run_latest") }} ·
           </span>
+          {{ t(`workbench.manual_run_${statusForPlan(plan.id)?.status}`) }}
+          <span v-if="statusForPlan(plan.id)?.message">
+            · {{ statusForPlan(plan.id)?.message }}
+          </span>
+        </p>
+        <p
+          v-if="deletingPlanID === plan.id"
+          role="status"
+          class="mt-1 text-xs text-secondaryLight"
+        >
+          {{ t("workbench_schedule.deleting") }}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -120,20 +132,25 @@
                 : t('workbench.open_websocket')
           "
           :disabled="loading"
+          :loading="openingPlan?.id === plan.id && !openingError"
           outline
           @click="load(plan)"
         />
         <HoppButtonPrimary
           v-if="kind === 'automation'"
           :label="t('test.run')"
-          :disabled="loading || runStates[plan.id]?.status === 'running'"
-          :loading="loading && runImmediately"
+          :disabled="
+            runStates[plan.id]?.status === 'preparing' ||
+            pendingRunners.some((pending) => pending.plan.id === plan.id)
+          "
+          :loading="runStates[plan.id]?.status === 'preparing'"
           @click="load(plan, true)"
         />
         <HoppButtonSecondary
           v-if="scheduling"
           :label="t('action.delete')"
           :disabled="loading"
+          :loading="deletingPlanID === plan.id"
           @click="deleteTarget = plan"
         />
       </div>
@@ -146,6 +163,28 @@
       @hide-modal="deleteTarget = undefined"
       @resolve="deletePlan"
     />
+    <HoppSmartModal
+      v-if="openingPlan && !scheduleEditor"
+      dialog
+      :title="`${t('workbench_schedule.settings')} · ${openingPlan.name}`"
+      @close="openingPlan = undefined"
+    >
+      <template #body>
+        <WorkbenchState
+          :kind="openingError ? 'error' : 'loading'"
+          :title="
+            openingError ? t('workbench.load_failed') : t('state.loading')
+          "
+          :detail="openingError"
+        >
+          <HoppButtonSecondary
+            v-if="openingError"
+            :label="t('action.retry')"
+            @click="load(openingPlan)"
+          />
+        </WorkbenchState>
+      </template>
+    </HoppSmartModal>
     <AutomationScheduleEditor
       v-if="scheduleEditor"
       :plan="scheduleEditor.plan"
@@ -156,16 +195,17 @@
       @saved="scheduleSaved"
     />
     <HttpTestRunnerModal
-      v-if="runner && selected"
-      :collection-runner-data="runner"
-      :run-name="selected?.name"
-      :prev-config="selected.config"
-      :initial-selection="runnerSelection"
-      :auto-run="runImmediately"
-      :background-run="runImmediately"
-      @hide-modal="closeRunner"
-      @run-created="startBackgroundRun"
-      @run-failed="failBackgroundRun"
+      v-for="pending in pendingRunners"
+      :key="pending.key"
+      :collection-runner-data="pending.runner"
+      :run-name="pending.plan.name"
+      :prev-config="pending.plan.config"
+      :initial-selection="pending.selection"
+      auto-run
+      background-run
+      @hide-modal="closeRunner(pending.key)"
+      @run-created="startBackgroundRun(pending, $event)"
+      @run-failed="failBackgroundRun(pending, $event)"
     />
     <HoppSmartModal
       v-if="request && selected"
@@ -202,6 +242,7 @@ import {
   type SavedWorkbenchPlan,
 } from "~/helpers/workbench-mcp"
 import { getRequestSelectionID } from "~/helpers/runner/selection"
+import { reportFailureCount } from "~/helpers/runner/outcome"
 import { cascadeParentCollectionForProperties } from "~/newstore/collections"
 import {
   environmentsStore,
@@ -210,9 +251,15 @@ import {
 import type { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
 import AutomationScheduleEditor from "./AutomationSchedule.vue"
 import WorkbenchLoadTestPanel from "./LoadTestPanel.vue"
-import HttpTestRunnerModal from "~/components/http/test/RunnerModal.vue"
+import HttpTestRunnerModal, {
+  type CollectionRunnerData,
+} from "~/components/http/test/RunnerModal.vue"
 import { useWorkbenchReports } from "~/composables/workbenchReports"
 import { startRunnerTab } from "~/helpers/test-runner/recorded-run"
+import {
+  captureInitialEnvironmentState,
+  type InitialEnvironmentState,
+} from "~/helpers/RequestRunner"
 import type { HoppTab } from "~/services/tab"
 import type { HoppTestRunnerDocument } from "~/helpers/tab/document"
 const props = defineProps<{
@@ -226,38 +273,84 @@ const t = useI18n(),
 const { entries } = useWorkbenchCollections()
 const tabs = useService(WorkspaceTabsService)
 const { reports } = useWorkbenchReports()
-type RunStatus = "running" | "succeeded" | "failed" | "paused"
+type RunStatus = "preparing" | "running" | "succeeded" | "failed" | "paused"
 const runStates = ref<Record<string, { status: RunStatus; message?: string }>>(
   {}
 )
+const startingRunTabs = ref<Record<string, string>>({})
 const setRunState = (id: string, status: RunStatus, message?: string) => {
   runStates.value = { ...runStates.value, [id]: { status, message } }
 }
-const failBackgroundRun = (message: string) => {
-  if (selected.value) setRunState(selected.value.id, "failed", message)
-  runner.value = undefined
+const statusForPlan = (planID: string) => {
+  if (runStates.value[planID]) return runStates.value[planID]
+  if (startingRunTabs.value[planID]) return { status: "running" as const }
+  const latest = reports.value
+    .filter(
+      (report) =>
+        report.kind === "automation" && report.source?.planID === planID
+    )
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  if (!latest) return undefined
+  const status = latest.automation?.status
+  if (["running", "pausing"].includes(status ?? ""))
+    return { status: "running" as const }
+  if (
+    ["paused", "stopped", "interrupted"].includes(status ?? "") &&
+    (latest.canResume || latest.recovery)
+  )
+    return { status: "paused" as const }
+  if (status === "completed")
+    return {
+      status: (reportFailureCount(latest) || latest.errorDetails?.length
+        ? "failed"
+        : "succeeded") as RunStatus,
+    }
+  return { status: "failed" as const }
 }
-const startBackgroundRun = (tab: HoppTab<HoppTestRunnerDocument>) => {
-  const planID = selected.value?.id
-  if (!planID) return
-  setRunState(planID, "running")
-  void startRunnerTab(tab)
-    .then(() => {
-      if (!alive) return
-      const report = reports.value.find((item) => item.runTabID === tab.id)
-      if (tab.document.status === "paused" || tab.document.status === "stopped")
-        setRunState(planID, "paused")
-      else if (report?.summary.failed || tab.document.status !== "completed")
-        setRunState(planID, "failed")
-      else setRunState(planID, "succeeded")
-    })
-    .catch((cause) => {
-      if (alive) setRunState(planID, "failed", (cause as Error).message)
-    })
+watch(reports, () => {
+  const pending = { ...startingRunTabs.value }
+  for (const [planID, tabID] of Object.entries(pending))
+    if (reports.value.some((report) => report.runTabID === tabID))
+      delete pending[planID]
+  startingRunTabs.value = pending
+})
+type PendingRunner = {
+  key: string
+  plan: SavedWorkbenchPlan
+  runner: CollectionRunnerData
+  selection?: string[]
+  environment: InitialEnvironmentState
 }
-const closeRunner = async () => {
-  runner.value = undefined
-  runnerSelection.value = undefined
+const pendingRunners = ref<PendingRunner[]>([])
+const closeRunner = (key: string) => {
+  pendingRunners.value = pendingRunners.value.filter((item) => item.key !== key)
+}
+const failBackgroundRun = (pending: PendingRunner, message: string) => {
+  setRunState(pending.plan.id, "failed", message)
+  closeRunner(pending.key)
+}
+const startBackgroundRun = (
+  pending: PendingRunner,
+  tab: HoppTab<HoppTestRunnerDocument>
+) => {
+  closeRunner(pending.key)
+  startingRunTabs.value = {
+    ...startingRunTabs.value,
+    [pending.plan.id]: tab.id,
+  }
+  const states = { ...runStates.value }
+  delete states[pending.plan.id]
+  runStates.value = states
+  void startRunnerTab(tab, pending.plan.id, pending.environment).catch(
+    (cause) => {
+      if (alive) {
+        const active = { ...startingRunTabs.value }
+        if (active[pending.plan.id] === tab.id) delete active[pending.plan.id]
+        startingRunTabs.value = active
+        setRunState(pending.plan.id, "failed", (cause as Error).message)
+      }
+    }
+  )
 }
 const plans = ref<SavedWorkbenchPlan[]>([]),
   selected = ref<SavedWorkbenchPlan>()
@@ -276,19 +369,15 @@ const scheduling = automationScheduling && props.allowScheduling
 const managePlans = props.kind === "automation" && props.allowScheduling
 const schedules = ref<Record<string, AutomationSchedule>>({})
 const scheduleEditor = ref<{ plan?: SavedWorkbenchPlan }>()
+const openingPlan = ref<SavedWorkbenchPlan>()
+const openingError = ref("")
 const deleteTarget = ref<SavedWorkbenchPlan>()
-const runnerSelection = ref<string[]>()
-const runImmediately = ref(false)
+const deletingPlanID = ref("")
 const loading = ref(false),
   error = ref("")
 const errorSource = ref<"refresh" | "action">("refresh")
 const request = shallowRef<HoppRESTRequest>(),
   inherited = shallowRef<HoppInheritedProperty>()
-const runner = ref<{
-  type: "my-collections"
-  collectionID: string
-  collectionIndex: string
-}>()
 const controller = new AbortController()
 let alive = true
 const scheduleEnvironment = (id: string | null) =>
@@ -332,6 +421,7 @@ const deletePlan = async () => {
   const plan = deleteTarget.value
   if (!plan || loading.value) return
   deleteTarget.value = undefined
+  deletingPlanID.value = plan.id
   loading.value = true
   try {
     await workbenchMcpAPI(
@@ -346,14 +436,24 @@ const deletePlan = async () => {
       error.value = (e as Error).message
     }
   } finally {
+    deletingPlanID.value = ""
     loading.value = false
   }
 }
 const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
-  if (loading.value) return
-  if (immediately) delete runStates.value[plan.id]
-  runImmediately.value = immediately
-  loading.value = true
+  if (immediately) {
+    if (
+      runStates.value[plan.id]?.status === "preparing" ||
+      pendingRunners.value.some((pending) => pending.plan.id === plan.id)
+    )
+      return
+    setRunState(plan.id, "preparing")
+  } else if (loading.value) return
+  else if (props.kind === "automation") {
+    openingPlan.value = plan
+    openingError.value = ""
+  }
+  if (!immediately) loading.value = true
   error.value = ""
   try {
     // 按稳定的服务器 ID 重新读取配置，避免加载列表查询后已被删除或修改的旧计划。
@@ -365,7 +465,10 @@ const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
     if (!alive) return
     if (props.kind === "automation" && !immediately) {
       if (automationScheduling) await refreshSchedules()
-      if (alive) scheduleEditor.value = { plan: current }
+      if (alive && openingPlan.value?.id === plan.id) {
+        scheduleEditor.value = { plan: current }
+        openingPlan.value = undefined
+      }
       return
     }
     if (current.environmentID) {
@@ -377,7 +480,7 @@ const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
     } else if (props.kind === "automation") {
       setSelectedEnvironmentIndex({ type: "NO_ENV_SELECTED" })
     }
-    selected.value =
+    const currentPlan =
       props.kind === "automation"
         ? {
             ...current,
@@ -391,51 +494,57 @@ const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
         : current
     if (props.kind === "automation") {
       // Saved plans select case IDs; each manual run loads current case bodies.
-      if (selected.value?.config?.selectedCaseIDs)
-        selected.value.config.requestCases = undefined
+      if (currentPlan.config?.selectedCaseIDs)
+        currentPlan.config.requestCases = undefined
+      let selection: string[] | undefined
+      let runnerData: CollectionRunnerData
       // The runner resolves selected requests from the server. They may not
       // have been loaded into the navigation tree yet.
-      if (selected.value?.config?.selectedRequestIDs?.length) {
-        runnerSelection.value = undefined
-        runner.value = {
+      if (currentPlan.config?.selectedRequestIDs?.length) {
+        runnerData = {
           type: "my-collections",
           collectionID: current.collectionID ?? "",
           collectionIndex: "",
         }
-        return
-      }
-      const entry = entries.value.find(({ collection }) =>
-        current.config?.selectedRequestIDs
-          ? collection.requests.some(({ id, _ref_id }) =>
-              current.config!.selectedRequestIDs!.includes(id ?? _ref_id ?? "")
-            )
-          : current.requestID
+      } else {
+        const entry = entries.value.find(({ collection }) =>
+          current.requestID
             ? collection.requests.some(
                 ({ id, _ref_id }) => (id ?? _ref_id) === current.requestID
               )
             : (collection.id ?? collection._ref_id) === current.collectionID
-      )
-      if (current.requestID && !current.config?.selectedRequestIDs) {
-        const index =
-          entry?.collection.requests.findIndex(
-            ({ id, _ref_id }) => (id ?? _ref_id) === current.requestID
-          ) ?? -1
-        if (!entry || index < 0)
-          throw new Error(t("workbench_schedule.request_missing"))
-        runnerSelection.value = [
-          getRequestSelectionID(entry.collection.requests[index], [index]),
-        ]
-      } else {
-        runnerSelection.value = undefined
+        )
+        if (current.requestID) {
+          const index =
+            entry?.collection.requests.findIndex(
+              ({ id, _ref_id }) => (id ?? _ref_id) === current.requestID
+            ) ?? -1
+          if (!entry || index < 0)
+            throw new Error(t("workbench_schedule.request_missing"))
+          selection = [
+            getRequestSelectionID(entry.collection.requests[index], [index]),
+          ]
+        }
+        if (!entry?.collection._ref_id)
+          throw new Error(t("workbench_mcp.collection_missing"))
+        runnerData = {
+          type: "my-collections",
+          collectionID: entry.collection._ref_id,
+          collectionIndex: entry.path,
+        }
       }
-      if (!entry?.collection._ref_id)
-        throw new Error(t("workbench_mcp.collection_missing"))
-      runner.value = {
-        type: "my-collections",
-        collectionID: entry.collection._ref_id,
-        collectionIndex: entry.path,
-      }
+      pendingRunners.value = [
+        ...pendingRunners.value,
+        {
+          key: crypto.randomUUID(),
+          plan: currentPlan,
+          runner: runnerData,
+          selection,
+          environment: captureInitialEnvironmentState(),
+        },
+      ]
     } else if (props.kind === "load_test") {
+      selected.value = currentPlan
       const saved = await workbenchMcpAPI<{
         request: HoppRESTRequest
         collectionID: string
@@ -469,12 +578,17 @@ const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
     }
   } catch (e) {
     if (alive) {
-      errorSource.value = "action"
-      error.value = (e as Error).message
-      if (immediately) setRunState(plan.id, "failed", error.value)
+      const message = (e as Error).message
+      if (!immediately && openingPlan.value?.id === plan.id)
+        openingError.value = message
+      else {
+        errorSource.value = "action"
+        error.value = message
+      }
+      if (immediately) setRunState(plan.id, "failed", message)
     }
   } finally {
-    loading.value = false
+    if (!immediately) loading.value = false
   }
 }
 watch(() => props.revision, refresh)
@@ -483,7 +597,7 @@ const scheduleSaved = () => {
   void refresh()
 }
 useWorkbenchLiveQuery(["plans"], refresh, {
-  blocked: computed(() => !!runner.value || !!scheduleEditor.value),
+  blocked: computed(() => !!scheduleEditor.value),
 })
 onBeforeUnmount(() => {
   alive = false

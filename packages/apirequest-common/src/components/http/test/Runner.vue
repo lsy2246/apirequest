@@ -203,7 +203,9 @@
 
       <HoppSmartPlaceholder
         v-else-if="
-          !testRunnerConfig.persistResponses && !selectedRequest?.response
+          (!testRunnerConfig.persistResponses ||
+            selectedRequest?.reportResponse?.responseOmitted) &&
+          !selectedRequest?.response
         "
         :src="`/images/states/${colorMode.value}/add_files.svg`"
         :alt="`${t('collection_runner.no_response_persist')}`"
@@ -309,6 +311,7 @@ import {
 } from "~/helpers/runner/outcome"
 import { runnerEnvironmentLabel } from "~/helpers/runner/environment"
 import { reportError } from "~/helpers/test-runner/report"
+import { savedReportTab } from "~/helpers/test-runner/saved-report"
 import {
   downloadWorkbenchReport,
   useWorkbenchReports,

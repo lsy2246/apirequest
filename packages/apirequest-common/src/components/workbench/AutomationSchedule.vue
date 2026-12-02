@@ -51,6 +51,9 @@
               :label="t('workbench_schedule.dimension')"
               :options="dimensionOptions"
             />
+            <span class="block text-xs text-secondaryLight">{{
+              t("workbench_schedule.dimension_help")
+            }}</span>
           </label>
           <label class="block space-y-1">
             <span>{{ t("workbench_schedule.environment") }}</span>
@@ -204,6 +207,9 @@
       </form>
     </template>
     <template #footer>
+      <span v-if="saving" role="status" class="text-xs text-secondaryLight">
+        {{ t("workbench_schedule.saving") }}
+      </span>
       <HoppButtonPrimary
         :label="plan ? t('action.save') : t('action.create')"
         type="submit"
@@ -522,42 +528,42 @@ const save = async () => {
     error.value = t("automation_cases.empty")
     return false
   }
-  if (
-    config.value.webhook?.enabled &&
-    !(await notificationPicker.value?.validate())
-  ) {
-    error.value = t("automation_webhook.choose_channels")
-    return false
-  }
-  const submitConfig = { ...config.value }
-  if (!nativeCases) delete submitConfig.requestCases
-  const parsed = AutomationConfigSchema.safeParse({
-    ...submitConfig,
-    ...(nativeCases
-      ? {
-          requestCases: snapshotCases(
-            allChoices.value.filter((choice) =>
-              selectedChoices.value.some(
-                (selected) => selected.requestID === choice.requestID
-              )
-            )
-          ),
-        }
-      : {}),
-    selectedCaseIDs: selectedCaseIDs.value,
-    selectedRequestIDs: [
-      ...new Set(selectedChoices.value.map((choice) => choice.requestID)),
-    ],
-    casesOnly: true,
-    keepVariableValues: false,
-  })
-  if (!parsed.success) {
-    error.value = t("workbench_schedule.invalid_config")
-    return false
-  }
   saving.value = true
   error.value = ""
   try {
+    if (
+      config.value.webhook?.enabled &&
+      !(await notificationPicker.value?.validate())
+    ) {
+      error.value = t("automation_webhook.choose_channels")
+      return false
+    }
+    const submitConfig = { ...config.value }
+    if (!nativeCases) delete submitConfig.requestCases
+    const parsed = AutomationConfigSchema.safeParse({
+      ...submitConfig,
+      ...(nativeCases
+        ? {
+            requestCases: snapshotCases(
+              allChoices.value.filter((choice) =>
+                selectedChoices.value.some(
+                  (selected) => selected.requestID === choice.requestID
+                )
+              )
+            ),
+          }
+        : {}),
+      selectedCaseIDs: selectedCaseIDs.value,
+      selectedRequestIDs: [
+        ...new Set(selectedChoices.value.map((choice) => choice.requestID)),
+      ],
+      casesOnly: true,
+      keepVariableValues: false,
+    })
+    if (!parsed.success) {
+      error.value = t("workbench_schedule.invalid_config")
+      return false
+    }
     const rule: AutomationScheduleRule | null =
       !schedulingAvailable || type.value === "off" ? null : draftRule.value
     const environment = environments.value.find(

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   effective: vi.fn(),
   toRequest: vi.fn(),
+  translate: vi.fn(),
 }))
 vi.mock("~/helpers/RequestRunner", () => ({
   captureInitialEnvironmentState: () => ({
@@ -38,6 +39,7 @@ vi.mock("~/helpers/RequestRunner", () => ({
   ],
   delegatePreRequestScriptRunner: mocks.pre,
   runPostRequestScript: mocks.post,
+  translateToSandboxTestResults: mocks.translate,
 }))
 vi.mock("../environments", () => ({
   caseEnvironmentState: () => ({
@@ -89,6 +91,12 @@ beforeEach(() => {
     url: request.endpoint,
     method: request.method,
   }))
+  mocks.translate.mockReturnValue({
+    envDiff: {
+      global: { additions: [], deletions: [], updations: [] },
+      selected: { additions: [], deletions: [], updations: [] },
+    },
+  })
 })
 describe("case execution", () => {
   it("uses the case limit and cancels an active request", async () => {

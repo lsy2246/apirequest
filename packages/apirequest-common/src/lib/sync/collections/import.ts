@@ -160,6 +160,7 @@ export function translateToPersonalCollectionFormat(x: HoppCollection) {
     description: x.description ?? null,
     preRequestScript: x.preRequestScript ?? "",
     testScript: x.testScript ?? "",
+    shareCaseVariables: x.shareCaseVariables,
   }
 
   return {

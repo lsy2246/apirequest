@@ -8,6 +8,7 @@ export const v12_baseCollectionSchema = v11_baseCollectionSchema.extend({
   v: z.literal(12),
   preRequestScript: z.string().catch(""),
   testScript: z.string().catch(""),
+  shareCaseVariables: z.boolean().optional(),
 })
 
 type Input = z.input<typeof v12_baseCollectionSchema> & {

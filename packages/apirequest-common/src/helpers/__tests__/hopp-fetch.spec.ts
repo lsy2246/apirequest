@@ -797,7 +797,7 @@ describe("Common hopp-fetch", () => {
       )
     })
 
-    it("should throw error when kernel interceptor returns Left with object without humanMessage", async () => {
+    it("should show an interceptor error message when humanMessage is unavailable", async () => {
       const hoppFetch = createHoppFetchHook(mockKernelInterceptor)
 
       ;(mockKernelInterceptor.execute as any).mockReturnValue({
@@ -805,7 +805,7 @@ describe("Common hopp-fetch", () => {
       })
 
       await expect(hoppFetch("https://api.example.com/data")).rejects.toThrow(
-        "Fetch failed: Unknown error"
+        "Fetch failed: Failed"
       )
     })
 

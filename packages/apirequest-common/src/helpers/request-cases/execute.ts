@@ -11,7 +11,9 @@ import {
   combineEnvVariables,
   delegatePreRequestScriptRunner,
   runPostRequestScript,
+  translateToSandboxTestResults,
 } from "~/helpers/RequestRunner"
+import type { HoppTestResult } from "~/helpers/types/HoppTestResult"
 import { applyScriptRequestUpdates } from "~/helpers/experimental-sandbox-integration"
 import { transformInheritedCollectionVariablesToAggregateEnv } from "~/helpers/utils/inheritedCollectionVarTransformer"
 import { getEffectiveRESTRequest } from "~/helpers/utils/EffectiveURL"
@@ -33,6 +35,7 @@ export type CaseRunResult = {
   assertions: AssertionResult[]
   scripts: { name: string; passed: boolean; message: string }[]
   scriptError?: string
+  envDiff?: HoppTestResult["envDiff"]
   response?: import("~/helpers/types/HoppRESTResponse").HoppRESTResponse
 }
 type ScriptTest = {
@@ -244,6 +247,11 @@ export async function executeRequestCase(
         signal.throwIfAborted()
         if (E.isLeft(post)) result.scriptError = post.left
         else {
+          result.envDiff = translateToSandboxTestResults(
+            post.right,
+            initial.global,
+            initial.selected
+          ).envDiff
           const collect = (test: ScriptTest, path = "") => {
             const name = [
               path,

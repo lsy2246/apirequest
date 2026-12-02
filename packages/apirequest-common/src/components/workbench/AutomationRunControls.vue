@@ -6,14 +6,17 @@
     :outline="prominent"
     :icon="prominent ? (isRunning ? IconPause : IconPlay) : undefined"
     :label="
-      t(
-        report.automation?.status === 'running'
-          ? 'workbench_live.pause'
-          : report.automation?.status === 'pausing'
-            ? 'workbench_live.pausing'
-            : 'workbench_live.resume'
-      )
+      busy
+        ? t(isRunning ? 'workbench_live.pausing' : 'workbench_live.resuming')
+        : t(
+            report.automation?.status === 'running'
+              ? 'workbench_live.pause'
+              : report.automation?.status === 'pausing'
+                ? 'workbench_live.pausing'
+                : 'workbench_live.resume'
+          )
     "
+    :loading="busy"
     :disabled="
       busy ||
       report.automation?.status === 'pausing' ||

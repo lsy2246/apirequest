@@ -417,7 +417,7 @@ onMounted(async () => {
       editingProperties.value = unsavedCollectionProperties
     }
     await persistenceService.remove("oauth_temp_config")
-    collectionPropertiesModalActiveTab.value = "authorization"
+    collectionPropertiesModalActiveTab.value = "headers"
     showModalEditProperties.value = true
   }
 })
@@ -2190,6 +2190,15 @@ const editProperties = async (payload: {
 }) => {
   const { collection, collectionIndex } = payload
   const collectionId = collection.id ?? collectionIndex.split("/").pop()
+  const pathIndexes = collectionIndex.split("/").map(Number)
+  const inheritedShareCaseVariables = pathIndexes
+    .slice(0, -1)
+    .some((_, index) =>
+      navigateToFolderWithIndexPath(
+        restCollectionStore.value.state,
+        pathIndexes.slice(0, index + 1)
+      )?.shareCaseVariables === true
+    )
   {
     const isValidToken = await handleTokenValidation()
     if (!isValidToken) return
@@ -2234,6 +2243,7 @@ const editProperties = async (payload: {
         variables: collectionVariables,
       } as Partial<HoppCollection>,
       isRootCollection: isAlreadyInRoot(collectionIndex),
+      inheritedShareCaseVariables,
       path: collectionIndex,
       inheritedProperties,
       // Persist the exact key secrets/current values were read under, so the

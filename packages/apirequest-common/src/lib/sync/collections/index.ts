@@ -115,6 +115,7 @@ export function exportedCollectionToHoppCollection(
       variables: data.variables ?? [],
       preRequestScript: data.preRequestScript ?? "",
       testScript: data.testScript ?? "",
+      shareCaseVariables: data.shareCaseVariables,
     })
   }
   const gqlCollection = collection as ExportedUserCollectionGQL
@@ -135,6 +136,7 @@ export function exportedCollectionToHoppCollection(
     description: data.description ?? null,
     preRequestScript: data.preRequestScript ?? "",
     testScript: data.testScript ?? "",
+    shareCaseVariables: data.shareCaseVariables,
   })
 }
 function mergeTwoCollections(
@@ -528,6 +530,7 @@ function setupUserCollectionCreatedSubscription() {
                   description: data.description ?? null,
                   preRequestScript: data.preRequestScript ?? "",
                   testScript: data.testScript ?? "",
+                  shareCaseVariables: data.shareCaseVariables,
                 })
               )
             : addRESTCollection(
@@ -542,6 +545,7 @@ function setupUserCollectionCreatedSubscription() {
                   description: data.description ?? null,
                   preRequestScript: data.preRequestScript ?? "",
                   testScript: data.testScript ?? "",
+                  shareCaseVariables: data.shareCaseVariables,
                 })
               )
           const localIndex = collectionStore.value.state.length - 1
@@ -579,6 +583,7 @@ function setupUserCollectionUpdatedSubscription() {
         description,
         preRequestScript,
         testScript,
+        shareCaseVariables,
       } =
         data && data != "null"
           ? JSON.parse(data)
@@ -598,6 +603,7 @@ function setupUserCollectionUpdatedSubscription() {
         description: description ?? null,
         preRequestScript: preRequestScript ?? "",
         testScript: testScript ?? "",
+        shareCaseVariables,
       }
       runDispatchWithOutSyncing(() => {
         if (isFolder) {
@@ -753,6 +759,7 @@ function setupUserCollectionDuplicatedSubscription() {
         description,
         preRequestScript,
         testScript,
+        shareCaseVariables,
       } =
         data && data != "null"
           ? JSON.parse(data)
@@ -787,6 +794,7 @@ function setupUserCollectionDuplicatedSubscription() {
         description: description ?? null,
         preRequestScript: preRequestScript ?? "",
         testScript: testScript ?? "",
+        shareCaseVariables,
       })
       // only folders will have parent collection id
       if (parentCollectionID && parentCollectionPath) {
@@ -1231,6 +1239,7 @@ function transformDuplicatedCollections(
         description,
         preRequestScript,
         testScript,
+        shareCaseVariables,
       } =
         data && data !== "null"
           ? JSON.parse(data)
@@ -1263,6 +1272,7 @@ function transformDuplicatedCollections(
         description: description ?? null,
         preRequestScript: preRequestScript ?? "",
         testScript: testScript ?? "",
+        shareCaseVariables,
       })
     }
   )

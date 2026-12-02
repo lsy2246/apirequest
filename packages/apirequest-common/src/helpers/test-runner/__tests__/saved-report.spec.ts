@@ -88,6 +88,49 @@ describe("saved report in the collection runner", () => {
     })
     expect(requestFailed(tab.document.request!)).toBe(false)
   })
+  it("shows an intentionally unsaved response as not persisted", () => {
+    const tab = savedReportTab({
+      ...report,
+      source: {
+        collectionID: "collection-1",
+        config: {
+          iterations: 1,
+          delay: 0,
+          stopOnError: false,
+          persistResponses: false,
+          keepVariableValues: false,
+          executeScripts: true,
+        },
+      },
+      steps: [
+        {
+          name: "No saved body",
+          passed: true,
+          errors: [],
+          statusCode: 200,
+          responseOmitted: true,
+        },
+      ],
+    })
+    expect(tab.document.config.persistResponses).toBe(false)
+    expect(tab.document.request?.response).toBeNull()
+  })
+  it("restores the model path so requests with the same case name remain identifiable", () => {
+    const tab = savedReportTab({
+      ...report,
+      steps: [
+        {
+          name: "Suite/Models/OpenAI/gpt-5.4/Responses/Mock normal",
+          requestName: "Mock normal",
+          passed: true,
+          errors: [],
+        },
+      ],
+    })
+    expect(tab.document.request?.folderPath).toEqual([
+      "Models/OpenAI/gpt-5.4/Responses",
+    ])
+  })
   it("restores iterations, selected response, request metadata, assertions and request timing from the same snapshot", () => {
     const before = JSON.stringify(report)
     const tab = savedReportTab(report),
