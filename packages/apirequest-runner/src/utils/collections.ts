@@ -168,7 +168,8 @@ const processCollection = async (
   skipRequest?: () => boolean,
   caseOptions?: CollectionRunnerParam,
   shareCaseVariables = false,
-  scopePath = path
+  scopePath = path,
+  folderPath: string[] = collection.id === "automation-selection" ? [] : [collection.name]
 ) => {
   // Accumulate scripts from root -> current collection for inheritance
   // filterValidScripts strips empty, whitespace-only, and module-prefix-only scripts
@@ -212,6 +213,7 @@ const processCollection = async (
           await new Promise((resolve) => setTimeout(resolve, delay));
         const caseStarted = Date.now();
         const timeoutMs = testCase?.timeoutMs ?? DEFAULT_CASE_TIMEOUT_MS;
+        let prepared: RequestReport["requestSnapshot"];
         let requestReport: RequestReport;
         try {
           const definition =
@@ -263,6 +265,7 @@ const processCollection = async (
             ];
           }
           const processRequestParams: ProcessRequestParams = {
+            onPrepared: (snapshot) => { prepared = snapshot; },
             path: requestPath,
             request: _request,
             envs: caseEnv,
@@ -358,10 +361,11 @@ const processCollection = async (
         } catch (cause) {
           if (!testCase) throw cause;
           requestReport = {
+            requestSnapshot: prepared,
             path: `${path}/${name}`,
             requestName: name,
-            method: "method" in base ? base.method : "POST",
-            endpoint: "endpoint" in base ? base.endpoint : base.url,
+            method: prepared?.method ?? ("method" in base ? base.method : "POST"),
+            endpoint: prepared?.address ?? ("endpoint" in base ? base.endpoint : base.url),
             iteration,
             result: false,
             tests: [],
@@ -379,6 +383,12 @@ const processCollection = async (
               cause instanceof CaseTimeoutError ? cause.elapsedMs : undefined,
           };
         }
+        requestReport.folderPath = folderPath;
+        requestReport.sourceRequest = {
+          id: base.id ?? base._ref_id,
+          name: base.name,
+          ...(testCase && { caseID: testCase.id, caseName: testCase.name }),
+        };
         requestReport.iteration = iteration;
         requestsReport.push(requestReport);
         await onRequestComplete?.(requestReport);
@@ -450,7 +460,8 @@ const processCollection = async (
       skipRequest,
       caseOptions,
       shareCaseVariables || updatedFolder.shareCaseVariables === true,
-      folderScopePath
+      folderScopePath,
+      [...folderPath, updatedFolder.name]
     );
     if (!completed) return false;
   }

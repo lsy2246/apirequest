@@ -111,7 +111,7 @@ export function summarizeRunnerFailure(
   }
 }
 
-function collectAssertions(
+export function collectAssertions(
   test: HoppTestData,
   parent = ""
 ): NonNullable<WorkbenchReportStep["assertions"]> {
@@ -178,8 +178,11 @@ export function collectReportSteps(
           " / "
         ),
         requestName: request.name,
-        method: "method" in request ? request.method : "POST",
-        endpoint: "endpoint" in request ? request.endpoint : request.url,
+        folderPath: [...path.slice(1), ...(request.folderPath ?? [])],
+        sourceRequest: request.sourceRequest,
+        requestSnapshot: request.requestSnapshot,
+        method: request.requestSnapshot?.method ?? ("method" in request ? request.method : "POST"),
+        endpoint: request.requestSnapshot?.address ?? ("endpoint" in request ? request.endpoint : request.url),
         iteration,
         passed: !requestFailed(request),
         elapsedMs: response?.elapsedMs,

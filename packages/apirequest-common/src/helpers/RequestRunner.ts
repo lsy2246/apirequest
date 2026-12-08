@@ -1,3 +1,4 @@
+import { snapshotRESTRequest } from "./test-runner/request-snapshot"
 import { decodeExecutionBody, executeBackendRequest, executionTests } from "~/helpers/backend-request"
 import { isHistoryStoreEnabled } from "~/lib/sync/history/status"
 import { settingsStore } from "~/newstore/settings"
@@ -863,7 +864,8 @@ export async function runTestRunnerRequest(
   inheritedPreRequestScripts: string[] = [],
   inheritedTestScripts: string[] = [],
   iterationVars: Environment["variables"] = [],
-  temporaryVariables?: Ref<ReturnType<typeof getTemporaryVariables>>
+  temporaryVariables?: Ref<ReturnType<typeof getTemporaryVariables>>,
+  onPrepared?: (snapshot: import("@apirequest/data").RequestSnapshot) => void
 ): Promise<
   | E.Left<{ type: "script_fail" | "request_fail"; error: unknown }>
   | E.Right<{
@@ -924,31 +926,33 @@ export async function runTestRunnerRequest(
       request,
       preRequestScriptResult.right.updatedRequest
     )
+    const variables = filterNonEmptyEnvironmentVariables([
+      // Data-file iteration values take precedence over every other scope
+      // (request, collection, environment) for that iteration, matching
+      // Postman's data-variable semantics: the Data scope outranks the
+      // Environment scope that a pre-request script writes to, so a
+      // `pm.environment.set` on a data-column key does not shadow it.
+      // Prepend the iteration values once, then drop those keys from the
+      // combined scopes so each appears exactly once and stays authoritative.
+      ...iterationVars,
+      ...combineEnvVariables({
+        environments: {
+          ...preRequestScriptResult.right.updatedEnvs,
+          temp: !persistEnv
+            ? (temporaryVariables?.value ?? getTemporaryVariables())
+            : [],
+        },
+        requestVariables: finalRequestVariables,
+        collectionVariables: inheritedVariables,
+      }).filter(({ key }) => !iterationVarKeys.has(key)),
+    ])
     const effectiveRequest = await getEffectiveRESTRequest(finalRequest, {
       id: "env-id",
       v: 2,
       name: "Env",
-      variables: filterNonEmptyEnvironmentVariables([
-        // Data-file iteration values take precedence over every other scope
-        // (request, collection, environment) for that iteration, matching
-        // Postman's data-variable semantics: the Data scope outranks the
-        // Environment scope that a pre-request script writes to, so a
-        // `pm.environment.set` on a data-column key does not shadow it.
-        // Prepend the iteration values once, then drop those keys from the
-        // combined scopes so each appears exactly once and stays authoritative.
-        ...iterationVars,
-        ...combineEnvVariables({
-          environments: {
-            ...preRequestScriptResult.right.updatedEnvs,
-            temp: !persistEnv
-              ? (temporaryVariables?.value ?? getTemporaryVariables())
-              : [],
-          },
-          requestVariables: finalRequestVariables,
-          collectionVariables: inheritedVariables,
-        }).filter(({ key }) => !iterationVarKeys.has(key)),
-      ]),
+      variables,
     })
+    onPrepared?.(snapshotRESTRequest(effectiveRequest, variables))
     const [stream] = createRESTNetworkRequestStream(effectiveRequest)
     const requestResult = stream
       .pipe(filter((res) => res.type !== "loading"))

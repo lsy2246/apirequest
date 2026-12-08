@@ -106,6 +106,7 @@ export type ManualRunRecovery = {
  */
 type TestRunnerResultFields = {
   type: "test-response"
+  requestSnapshot?: import("@apirequest/data").RequestSnapshot
   reportResponse?: ReturnType<typeof summarizeRunnerResponse>
   response?: HoppRESTResponse | null
   testResults?: HoppTestResult | null
@@ -114,6 +115,7 @@ type TestRunnerResultFields = {
   renderResults?: boolean
   passedTests: number
   failedTests: number
+  sourceRequest?: import("~/composables/workbenchReports").WorkbenchReportStep["sourceRequest"]
   runnerRequestID?: string
   /** Folder names from the run root down to this request's parent. */
   folderPath?: string[]
@@ -410,6 +412,7 @@ export class TestRunnerService extends Service {
                 id: `${entry.id}::case:${testCase.id}`,
                 request: {
                   ...entry.request,
+                  sourceRequest: { id: entry.id, name: entry.request.name, caseID: testCase.id, caseName: testCase.name },
                   name: `${entry.request.name} · ${testCase.name}`,
                 },
                 testCase,
@@ -536,6 +539,7 @@ export class TestRunnerService extends Service {
         if (liveResultCollection.requests[index]) return
         this.addRequestToPath(liveResultCollection, [], {
           ...cloneDeep(entry.request),
+          sourceRequest: entry.request.sourceRequest ?? (entry.testCase ? undefined : { id: entry.id, name: entry.request.name }),
           runnerRequestID: entry.id,
           folderPath: entry.folderPath,
           passedTests: 0,
@@ -914,6 +918,8 @@ export class TestRunnerService extends Service {
             iterationVars.map((value) => [value.key, value.currentValue])
           ),
           environment: environmentState?.initialEnvs,
+          onPrepared: (requestSnapshot) =>
+            this.updateRequestAtPath(tab.value.document.resultCollection!, path, { requestSnapshot }),
         }
       )
       const testResults = caseTestResult(result)
@@ -1062,7 +1068,9 @@ export class TestRunnerService extends Service {
         options.executeScripts === false ? [] : inheritedPreRequestScripts,
         options.executeScripts === false ? [] : inheritedTestScripts,
         iterationVars,
-        options.runTemporaryVariables
+        options.runTemporaryVariables,
+        (requestSnapshot) =>
+          this.updateRequestAtPath(tab.value.document.resultCollection!, path, { requestSnapshot })
       )
 
       if (results && E.isRight(results)) {
@@ -1213,7 +1221,9 @@ export class TestRunnerService extends Service {
         options.executeScripts === false ? [] : inheritedPreRequestScripts,
         options.executeScripts === false ? [] : inheritedTestScripts,
         iterationVars,
-        options.runTemporaryVariables
+        options.runTemporaryVariables,
+        (requestSnapshot) =>
+          this.updateRequestAtPath(tab.value.document.resultCollection!, path, { requestSnapshot })
       )
 
       if (E.isRight(results)) {

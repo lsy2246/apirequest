@@ -184,6 +184,7 @@ describe("saved cases through the background HTTP runner", () => {
       code: "CASE_TIMEOUT",
       data: { timeoutMs: 500, elapsedMs: expect.any(Number) },
     });
+    expect(result.steps[0].requestSnapshot?.address).toBe(slow.overrides.endpoint);
     await vi.waitFor(() => expect(cancelled).toContain("/slow-main"));
     expect(result.steps[1].statusCode).toBe(200);
   });
@@ -253,6 +254,29 @@ describe("saved cases through the background HTTP runner", () => {
     expect(result.summary).toMatchObject({ completed: 2, failed: 0 });
   });
 
+  it("retains the prepared query and JSON body per case with credentials masked", async () => {
+    const entry = newRequestCase();
+    entry.variables = { model: "model-a" };
+    entry.overrides.method = "POST";
+    entry.overrides.endpoint = endpoint + "?api_key=example-key";
+    entry.overrides.params = [{ key: "model", value: "<<model>>", remove: false }];
+    entry.overrides.body = {
+      mode: "json", fields: [],
+      text: '{"model":"<<model>>","max_tokens":512,"password":"example-pass"}',
+    };
+    const result = await runWorkbenchAutomation(input([entry], { persistResponses: false }));
+    const captured = result.steps[0].requestSnapshot;
+    expect(JSON.parse(String(received.at(-1)?.body))).toMatchObject({ model: "model-a", password: "example-pass" });
+    expect(captured).toMatchObject({
+      method: "POST", address: endpoint,
+      query: [{ key: "api_key", value: "••••••" }, { key: "model", value: "model-a" }],
+      body: { kind: "json" },
+    });
+    expect(captured?.body?.kind === "json" && JSON.parse(captured.body.text)).toEqual({
+      model: "model-a", max_tokens: 512, password: "••••••",
+    });
+  });
+
   it("sends each case's headers, honors header removals and records expected HTTP errors as passing cases", async () => {
     received.length = 0;
     const valid = {
@@ -307,6 +331,13 @@ describe("saved cases through the background HTTP runner", () => {
     expect(result.steps[1].assertions[0].expectResults[0].message).toContain(
       "actual: 401"
     );
+    expect(result.steps[0].requestSnapshot?.headers).toEqual(expect.arrayContaining([
+      { key: "X-Case", value: "first" },
+      { key: "Authorization", value: "••••••" },
+    ]));
+    expect(result.steps[1].requestSnapshot?.headers.some((header) =>
+      ["authorization", "x-case", "x-inherited"].includes(header.key.toLowerCase())
+    )).toBe(false);
     expect(progress.length).toBeGreaterThan(2);
   });
 

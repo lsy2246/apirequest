@@ -280,6 +280,8 @@ declare module 'vue' {
     TabSecondary: typeof import('./components/tab/Secondary.vue')['default']
     Tippy: typeof import('vue-tippy')['Tippy']
     WorkbenchAutomationCaseSelector: typeof import('./components/workbench/AutomationCaseSelector.vue')['default']
+    WorkbenchAutomationReportDialog: typeof import('./components/workbench/AutomationReportDialog.vue')['default']
+    WorkbenchAutomationReportStep: typeof import('./components/workbench/AutomationReportStep.vue')['default']
     WorkbenchAutomationRunControls: typeof import('./components/workbench/AutomationRunControls.vue')['default']
     WorkbenchAutomationSchedule: typeof import('./components/workbench/AutomationSchedule.vue')['default']
     WorkbenchCaseFields: typeof import('./components/workbench/CaseFields.vue')['default']

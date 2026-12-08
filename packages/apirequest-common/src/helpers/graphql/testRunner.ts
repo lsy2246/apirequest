@@ -1,3 +1,4 @@
+import { snapshotRequest } from "@apirequest/data"
 import {
   Environment,
   GQLHeader,
@@ -116,7 +117,8 @@ export async function runTestRunnerGQLRequest(
   inheritedPreRequestScripts: string[] = [],
   inheritedTestScripts: string[] = [],
   iterationVars: Environment["variables"] = [],
-  temporaryVariables?: Ref<ReturnType<typeof getTemporaryVariables>>
+  temporaryVariables?: Ref<ReturnType<typeof getTemporaryVariables>>,
+  onPrepared?: (snapshot: import("@apirequest/data").RequestSnapshot) => void
 ): Promise<
   E.Either<
     GQLTestRunnerFailure,
@@ -290,6 +292,13 @@ export async function runTestRunnerGQLRequest(
       jsonContent.operationName = operation.name.value
     }
 
+    onPrepared?.(snapshotRequest({
+      method: "POST",
+      url: finalUrl,
+      headers: Object.entries(kernelRequest.headers ?? finalHeaders).map(([key, value]) => ({ key, value })),
+      body: kernelRequest.content?.kind === "json" ? kernelRequest.content.content : undefined,
+      auth: effective.effectiveFinalAuth,
+    }, envVars))
     const { response } = kernelInterceptorService.execute(kernelRequest)
     const result = await response
 

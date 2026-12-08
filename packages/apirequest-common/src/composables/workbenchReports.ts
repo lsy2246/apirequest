@@ -11,11 +11,14 @@ import { redactReportEnvironmentValues } from "~/helpers/test-runner/redact-repo
 export type WorkbenchReportStep = {
   name: string
   requestName?: string
+  folderPath?: string[]
+  sourceRequest?: { id?: string; name: string; caseID?: string; caseName?: string }
   method?: string
   endpoint?: string
   iteration?: number
   passed: boolean
   elapsedMs?: number
+  requestSnapshot?: import("@apirequest/data").RequestSnapshot
   statusCode?: number
   passedTests?: number
   failedTests?: number

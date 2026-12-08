@@ -32,6 +32,8 @@ export type CollectionQueue = {
 export type RequestReport = {
   path: string;
   requestName?: string;
+  folderPath?: string[];
+  sourceRequest?: { id?: string; name: string; caseID?: string; caseName?: string };
   method?: string;
   endpoint?: string;
   iteration?: number;
@@ -39,6 +41,7 @@ export type RequestReport = {
   errors: HoppCLIError[];
   result: boolean;
   duration: { test: number; request: number; preRequest: number };
+  requestSnapshot?: import("@apirequest/data").RequestSnapshot;
   requestElapsedMs?: number;
   statusCode?: number;
   responseOmitted?: boolean;
@@ -50,6 +53,7 @@ export type ProcessRequestParams = {
   envs: HoppEnvs;
   path: string;
   delay: number;
+  onPrepared?: (snapshot: import("@apirequest/data").RequestSnapshot) => void;
   haltOnPreRequestError?: boolean;
   resolveSecretsFromProcess?: boolean;
   signal?: AbortSignal;

@@ -1,3 +1,4 @@
+import { snapshotRESTRequest } from "../test-runner/request-snapshot"
 import { cloneDeep } from "lodash-es"
 import * as E from "fp-ts/Either"
 import {
@@ -51,6 +52,7 @@ export async function executeRequestCase(
   interceptor: KernelInterceptorService,
   parentSignal: AbortSignal,
   options: {
+    onPrepared?: (snapshot: import("@apirequest/data").RequestSnapshot) => void
     executeScripts?: boolean
     variables?: Record<string, string>
     environment?: ReturnType<typeof caseEnvironmentState>
@@ -154,6 +156,7 @@ export async function executeRequestCase(
           v: 2,
           variables: effectiveVariables,
         })
+        options.onPrepared?.(snapshotRESTRequest(effective, effectiveVariables))
         if (
           !["http:", "https:"].includes(
             new URL(effective.effectiveFinalURL).protocol

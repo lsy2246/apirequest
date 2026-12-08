@@ -1,3 +1,4 @@
+import { snapshotRequest } from "@apirequest/data";
 import {
   Environment,
   HoppCollection,
@@ -310,7 +311,19 @@ export const processRequest =
     const requestConfig = createRequest(effectiveRequest);
     if (params.signal) requestConfig.signal = params.signal;
     report.method = String(requestConfig.method ?? request.method);
-    report.endpoint = requestConfig.url ?? request.endpoint;
+    const pairs = (values: Record<string, unknown>) =>
+      Object.entries(values).map(([key, value]) => ({ key, value: String(value) }));
+    report.requestSnapshot = snapshotRequest({
+      method: report.method,
+      url: requestConfig.url ?? request.endpoint,
+      headers: pairs(requestConfig.headers ?? {}),
+      query: pairs(requestConfig.params ?? {}),
+      body: requestConfig.data,
+      mediaType: effectiveRequest.body.contentType,
+      auth: effectiveRequest.auth,
+    }, [...updatedEnvs.global, ...updatedEnvs.selected, ...(collectionVariables ?? []), ...request.requestVariables]);
+    report.endpoint = report.requestSnapshot.address;
+    params.onPrepared?.(report.requestSnapshot);
 
     printRequestRunner.start(requestConfig);
 

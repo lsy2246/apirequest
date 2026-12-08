@@ -244,6 +244,8 @@ function automationResult(
     steps: results.map((result) => ({
       name: result.path,
       requestName: result.requestName,
+      sourceRequest: result.sourceRequest,
+      folderPath: result.folderPath,
       method: result.method,
       endpoint: result.endpoint,
       iteration: result.iteration,
@@ -253,6 +255,7 @@ function automationResult(
           result.tests.some((test) => test.passed + test.failed > 0)),
       detailsRecorded: true,
       elapsedMs: result.requestElapsedMs,
+      requestSnapshot: result.requestSnapshot,
       statusCode: result.statusCode ?? result.response?.statusCode,
       response: result.response,
       responseOmitted: result.responseOmitted === true,

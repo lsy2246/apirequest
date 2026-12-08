@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { createApp, defineComponent, h, nextTick, ref, type App } from "vue"
-import type { HoppTab } from "~/services/tab"
-import type { HoppTestRunnerDocument } from "~/helpers/tab/document"
+import type { WorkbenchReport } from "~/composables/workbenchReports"
 import Automation from "../automation.vue"
 
 const mocks = vi.hoisted(() => ({
@@ -10,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   mounts: 0,
 }))
 vi.mock("vue-router", () => ({
-  useRoute: () => ({ query: { report: "run" } }),
+  useRoute: () => ({ path: "/automation", query: { report: "run" } }),
   useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock("dioc/vue", () => ({
@@ -43,19 +42,15 @@ vi.mock("~/components/workbench/Reports.vue", () => ({
 vi.mock("~/components/workbench/AutomationRunControls.vue", () => ({
   default: { render: () => null },
 }))
-vi.mock("~/components/http/test/Runner.vue", () => ({
+vi.mock("~/components/workbench/AutomationReportDialog.vue", () => ({
   default: defineComponent({
-    props: ["modelValue"],
+    props: ["report"],
     setup(props) {
       mocks.mounts++
       return () => {
-        const { document } = props.modelValue as HoppTab<HoppTestRunnerDocument>
+        const report = props.report as WorkbenchReport | undefined
         return h("div", { id: "results" }, [
-          ...document.iterationResults!.flatMap(
-            (item) =>
-              item.resultCollection?.requests.map(({ name }) => name) ?? []
-          ),
-          document.status,
+          ...(report?.steps ?? []).map(step => step.name), report?.automation?.status,
         ])
       }
     },
@@ -107,7 +102,7 @@ it("renders completed steps during execution and keeps the result view mounted",
   app.component("HoppButtonSecondary", { render: () => null })
   app.mount(container)
   await vi.advanceTimersByTimeAsync(0)
-  expect(container.textContent).toContain("workbench.manual_run_running")
+  expect(container.textContent).toContain("running")
   expect(mocks.request.mock.calls.map(([path]) => path)).toEqual([
     "automation/reports/run?summary=1",
   ])
@@ -140,7 +135,7 @@ it("renders completed steps during execution and keeps the result view mounted",
   await mocks.refresh!()
   await nextTick()
   expect(container.querySelector("#results")?.textContent).toContain(
-    "completed"
+    "passed"
   )
   expect(mocks.mounts).toBe(1)
 })

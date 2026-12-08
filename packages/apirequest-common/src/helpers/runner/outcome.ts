@@ -1,6 +1,9 @@
 import type { HoppCollection } from "@apirequest/data"
 import type { TestRunnerRequest } from "~/services/test-runner/test-runner.service"
-import type { WorkbenchReport } from "~/composables/workbenchReports"
+import type {
+  WorkbenchReport,
+  WorkbenchReportStep,
+} from "~/composables/workbenchReports"
 
 export const requestHasResult = (request: TestRunnerRequest) =>
   !request.isLoading &&
@@ -40,25 +43,25 @@ export function resultRequests(
     ...collection.folders.flatMap((folder) => resultRequests(folder)),
   ]
 }
+export function reportStepFailed(step: WorkbenchReportStep) {
+  const failed =
+    step.failedTests ??
+    step.assertions?.reduce((sum, test) => sum + test.failed, 0) ??
+    0
+  const passed =
+    step.passedTests ??
+    step.assertions?.reduce((sum, test) => sum + test.passed, 0) ??
+    0
+  return (
+    !step.passed ||
+    failed > 0 ||
+    (!passed && (step.response?.statusCode ?? step.statusCode ?? 0) >= 400)
+  )
+}
+
 export function reportFailureCount(report: WorkbenchReport) {
-  return report.steps
-    ? Math.max(
-        report.summary.failed,
-        report.steps.filter((step) => {
-          const assertions =
-            (step.passedTests ??
-              step.assertions?.reduce((sum, test) => sum + test.passed, 0) ??
-              0) +
-            (step.failedTests ??
-              step.assertions?.reduce((sum, test) => sum + test.failed, 0) ??
-              0)
-          return (
-            !step.passed ||
-            (!assertions &&
-              (step.response?.statusCode ?? step.statusCode ?? 0) >= 400) ||
-            (step.failedTests ?? 0) > 0
-          )
-        }).length
-      )
-    : report.summary.failed
+  return Math.max(
+    report.summary.failed,
+    report.steps?.filter(reportStepFailed).length ?? 0
+  )
 }

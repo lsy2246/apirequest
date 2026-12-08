@@ -1,3 +1,4 @@
+import { RequestSnapshotSchema } from "@apirequest/data"
 import {
   Environment,
   GQLHeader,
@@ -499,6 +500,7 @@ const validRestOperations = [
 // result collection (`TestRunnerRequest`). All optional and lax — its only job
 // is to re-capture the fields `entityReference` strips during migration.
 const TestRunnerRequestResultFieldsSchema = z.object({
+  requestSnapshot: RequestSnapshotSchema.optional(),
   type: z.optional(z.literal("test-response")),
   response: z.optional(z.nullable(HoppRESTResponseSchema)),
   testResults: z.optional(z.nullable(HoppTestResultSchema)),
