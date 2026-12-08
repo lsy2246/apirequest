@@ -31,7 +31,7 @@ const unWrapEnvironments = (
       index
     )
 
-    if (secretVar) {
+    if (globalVar.secret && secretVar?.key === globalVar.key) {
       return {
         ...globalVar,
         currentValue: secretVar.value,
@@ -40,7 +40,10 @@ const unWrapEnvironments = (
     }
     return {
       ...globalVar,
-      currentValue: currentVar?.currentValue || globalVar.currentValue || "",
+      currentValue:
+        (currentVar?.key === globalVar.key ? currentVar.currentValue : "") ||
+        globalVar.currentValue ||
+        "",
     }
   })
 
@@ -54,7 +57,7 @@ const unWrapEnvironments = (
         selected.id,
         index
       )
-      if (secretVar) {
+      if (selectedVar.secret && secretVar?.key === selectedVar.key) {
         return {
           ...selectedVar,
           currentValue: secretVar.value,
@@ -64,7 +67,9 @@ const unWrapEnvironments = (
       return {
         ...selectedVar,
         currentValue:
-          currentVar?.currentValue || selectedVar.currentValue || "",
+          (currentVar?.key === selectedVar.key ? currentVar.currentValue : "") ||
+          selectedVar.currentValue ||
+          "",
       }
     }
   )

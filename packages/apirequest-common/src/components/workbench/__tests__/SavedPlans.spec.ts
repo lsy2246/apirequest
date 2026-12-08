@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { createApp, defineComponent, h, nextTick, ref, type App } from "vue"
+import type { AutomationOverview } from "~/helpers/workbench-page-data"
 import SavedPlans from "../SavedPlans.vue"
 
 const mocks = vi.hoisted(() => ({
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   start: vi.fn(),
   refresh: undefined as undefined | (() => Promise<void>),
+  verifyPlan: undefined as undefined | ((id: string, signal: AbortSignal) => Promise<unknown>),
   reports: undefined as any,
 }))
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: mocks.navigate }) }))
@@ -50,7 +52,13 @@ vi.mock("~/newstore/collections", () => ({
   cascadeParentCollectionForProperties: vi.fn(),
 }))
 vi.mock("../AutomationSchedule.vue", () => ({
-  default: defineComponent({ setup: () => () => null }),
+  default: defineComponent({
+    props: ["verifyPlan"],
+    setup(props) {
+      mocks.verifyPlan = props.verifyPlan
+      return () => h("div", { role: "dialog" })
+    },
+  }),
 }))
 vi.mock("../LoadTestPanel.vue", () => ({
   default: defineComponent({ setup: () => () => null }),
@@ -63,12 +71,11 @@ const plan = {
   id: "plan-1",
   name: "Gateway checks",
   config: {
-    dimension: "gateway",
+    dimension: "gateway" as const,
     selectedCaseIDs: [],
     selectedRequestIDs: ["request-1"],
     iterations: 1,
   },
-  environmentID: null,
 }
 const pausedReport = {
   id: "report-1",
@@ -89,9 +96,12 @@ const pausedReport = {
 }
 
 let app: App | undefined
-function mountPlans() {
+function mountPlans(props: {
+  initialData?: AutomationOverview
+  loadInitialData?: () => Promise<AutomationOverview>
+} = {}) {
   const target = document.createElement("div")
-  app = createApp(SavedPlans, { kind: "automation", allowScheduling: true })
+  app = createApp(SavedPlans, { kind: "automation", allowScheduling: true, ...props })
   for (const name of ["HoppButtonPrimary", "HoppButtonSecondary"])
     app.component(
       name,
@@ -150,6 +160,7 @@ afterEach(() => {
   app?.unmount()
   app = undefined
   mocks.refresh = undefined
+  mocks.verifyPlan = undefined
   vi.clearAllMocks()
 })
 
@@ -163,15 +174,18 @@ it("shows the latest paused status but starts a new run from the plan", async ()
     (item) => item.textContent === "test.run"
   )!
   expect(run.disabled).toBe(false)
-  mocks.api.mockResolvedValueOnce(plan)
+  mocks.api.mockResolvedValueOnce({ id: "run-1", status: "queued" })
   run.click()
   await nextTick()
   expect(mocks.api).toHaveBeenCalledWith(
-    "configs/automation/plan-1",
-    undefined,
+    "automation/runs",
+    { planID: "plan-1", requestID: expect.any(String) },
     expect.anything()
   )
   expect(mocks.start).not.toHaveBeenCalled()
+  await vi.waitFor(() =>
+    expect(target.textContent).toContain("workbench.manual_run_queued")
+  )
 })
 
 it("keeps the start button available while the latest run is active", async () => {
@@ -198,10 +212,15 @@ it("prepares different plans independently", async () => {
   const target = mountPlans()
   await mocks.refresh?.()
   await nextTick()
-  const resolutions = new Map<string, (value: typeof plan) => void>()
-  mocks.api.mockImplementation((path: string) =>
-    path.startsWith("configs/automation/")
-      ? new Promise<typeof plan>((resolve) => resolutions.set(path, resolve))
+  const resolutions = new Map<
+    string,
+    (value: { id: string; status: string }) => void
+  >()
+  mocks.api.mockImplementation((path: string, body: { planID: string }) =>
+    path === "automation/runs"
+      ? new Promise<{ id: string; status: string }>((resolve) =>
+          resolutions.set(body.planID, resolve)
+        )
       : Promise.resolve([])
   )
   const buttons = [...target.querySelectorAll("button")].filter(
@@ -216,8 +235,8 @@ it("prepares different plans independently", async () => {
   await nextTick()
   expect(buttons[1].disabled).toBe(true)
   expect(resolutions.size).toBe(2)
-  resolutions.get("configs/automation/plan-1")!(plan)
-  resolutions.get("configs/automation/plan-2")!(second)
+  resolutions.get("plan-1")!({ id: "run-1", status: "queued" })
+  resolutions.get("plan-2")!({ id: "run-2", status: "queued" })
   await Promise.resolve()
   await nextTick()
 })
@@ -241,37 +260,84 @@ it("shows only the newest report status for a plan", async () => {
   expect(target.textContent).not.toContain("workbench.manual_run_paused")
 })
 
-it("shows a loading dialog as soon as settings is clicked", async () => {
+it("opens the editor immediately and reuses the overview schedules", async () => {
   const target = mountPlans()
   await mocks.refresh?.()
   await nextTick()
-  let resolveConfig!: (value: typeof plan) => void
-  mocks.api.mockImplementation((path: string) =>
-    path === "configs/automation/plan-1"
-      ? new Promise<typeof plan>((resolve) => (resolveConfig = resolve))
-      : Promise.resolve([])
-  )
+  mocks.api.mockClear()
+  mocks.api.mockResolvedValue(plan)
   const settings = [...target.querySelectorAll("button")].find(
     (item) => item.textContent === "workbench_schedule.settings"
   )!
   settings.click()
   await nextTick()
   expect(target.querySelector('[role="dialog"]')).toBeTruthy()
-  expect(target.textContent).toContain("state.loading")
-  resolveConfig(plan)
-  await Promise.resolve()
-  await nextTick()
+  const signal = new AbortController().signal
+  await expect(mocks.verifyPlan?.(plan.id, signal)).resolves.toMatchObject({ plan })
+  expect(mocks.api.mock.calls).toEqual([["configs/automation/plan-1", undefined, signal]])
 })
 
-it("shows preparation immediately while the run configuration loads", async () => {
+it("replaces the static placeholder as soon as plans arrive and keeps the pending schedules", async () => {
+  const schedule = { planID: plan.id, environmentID: null, rule: null, nextRunAt: Date.now() + 60_000 }
+  let finishSchedules!: (rows: typeof schedule[]) => void
+  const schedules = new Promise<typeof schedule[]>((resolve) => { finishSchedules = resolve })
+  const target = mountPlans({ loadInitialData: async () => ({ plans: [plan], schedules }) })
+  const placeholder = () => target.querySelector('[data-testid="automation-plans-loading"]')
+  expect(placeholder()).toBeTruthy()
+  expect(target.querySelector(".workbench-state-loading")).toBeNull()
+  const refresh = mocks.refresh?.()
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_schedule.settings"))
+  expect(placeholder()).toBeNull()
+  expect(target.textContent).not.toContain("workbench_schedule.next_run")
+
+  const settings = Array.from(target.querySelectorAll("button")).find(
+    (button) => button.textContent === "workbench_schedule.settings"
+  )!
+  settings.click()
+  await nextTick()
+  const signal = new AbortController().signal
+  mocks.api.mockResolvedValueOnce(plan)
+  const verification = mocks.verifyPlan?.(plan.id, signal)
+  expect(mocks.api.mock.calls).toEqual([["configs/automation/plan-1", undefined, signal]])
+  finishSchedules([schedule])
+  await expect(verification).resolves.toEqual({ plan, schedule })
+  await refresh
+  await nextTick()
+  expect(target.textContent).toContain("workbench_schedule.next_run")
+  expect(mocks.list).not.toHaveBeenCalled()
+})
+
+it("keeps a prepared list usable when its pending schedules fail and retries just the schedules", async () => {
+  let failSchedules!: (cause: Error) => void
+  const schedules = new Promise<never>((_, reject) => { failSchedules = reject })
+  const target = mountPlans({ initialData: { plans: [plan], schedules } })
+  expect(target.textContent).toContain("workbench_schedule.settings")
+  failSchedules(new Error("offline"))
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_schedule.load_failed"))
+  expect(target.textContent).toContain("workbench_schedule.settings")
+  expect(target.textContent).not.toContain("workbench_mcp.no_plans")
+  mocks.api.mockResolvedValueOnce([{ planID: plan.id, nextRunAt: Date.now() + 60_000 }])
+  const retry = Array.from(target.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "action.retry"
+  )!
+  retry.click()
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_schedule.next_run"))
+  expect(target.textContent).not.toContain("workbench_schedule.load_failed")
+  expect(mocks.api).toHaveBeenCalledExactlyOnceWith("automation/schedules", undefined, expect.any(AbortSignal))
+  expect(mocks.list).not.toHaveBeenCalled()
+})
+
+it("shows preparation immediately until the server accepts the run", async () => {
   mocks.reports = ref([])
   const target = mountPlans()
   await mocks.refresh?.()
   await nextTick()
-  let resolveConfig!: (value: typeof plan) => void
+  let resolveRun!: (value: { id: string; status: string }) => void
   mocks.api.mockImplementation((path: string) =>
-    path === "configs/automation/plan-1"
-      ? new Promise<typeof plan>((resolve) => (resolveConfig = resolve))
+    path === "automation/runs"
+      ? new Promise<{ id: string; status: string }>(
+          (resolve) => (resolveRun = resolve)
+        )
       : Promise.resolve([])
   )
   const run = [...target.querySelectorAll("button")].find(
@@ -281,9 +347,10 @@ it("shows preparation immediately while the run configuration loads", async () =
   await nextTick()
   expect(target.textContent).toContain("workbench.manual_run_preparing")
   expect(run.disabled).toBe(true)
-  resolveConfig(plan)
+  resolveRun({ id: "run-1", status: "queued" })
   await Promise.resolve()
   await nextTick()
+  expect(target.textContent).toContain("workbench.manual_run_queued")
 })
 
 it("shows deletion progress immediately and preserves the plan on failure", async () => {

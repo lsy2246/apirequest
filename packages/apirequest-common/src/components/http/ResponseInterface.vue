@@ -135,7 +135,6 @@ import { toggleNestedSetting } from "~/newstore/settings";
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
 import IconCheck from "~icons/lucide/check";
 import IconWrapText from "~icons/lucide/wrap-text";
-import jsonToLanguage from "~/helpers/utils/json-to-language";
 import { watch } from "vue";
 import { useColorMode } from "~/composables/theming";
 
@@ -181,7 +180,7 @@ const errorState = ref(false)
 const interfaceCode = ref("")
 
 const setInterfaceCode = async () => {
-  const res = await jsonToLanguage(
+  const res = await (await import("~/helpers/utils/json-to-language")).default(
     selectedInterface.value,
     response.value || "{}"
   ) // to avoid possible errors empty object is passed

@@ -34,6 +34,20 @@ const tick = async () => {
   await vi.advanceTimersByTimeAsync(160)
 }
 describe("live query lifecycle", () => {
+  it("uses prepared initial data and still refreshes on the next invalidation", async () => {
+    vi.useFakeTimers()
+    const load = vi.fn().mockResolvedValue(undefined)
+    app = createApp(defineComponent({ setup() {
+      useWorkbenchLiveQuery(["mock"], load, { skipInitial: true })
+      return () => h("div", "prepared rows")
+    } }))
+    app.mount(document.createElement("div"))
+    await tick()
+    expect(load).not.toHaveBeenCalled()
+    for (const notify of subscriptions) notify()
+    await tick()
+    expect(load).toHaveBeenCalledOnce()
+  })
   it("coalesces bursts and retains invalidations arriving during an in-flight snapshot", async () => {
     vi.useFakeTimers()
     let release!: () => void
@@ -108,4 +122,30 @@ describe("live query lifecycle", () => {
     app = undefined
     expect(subscriptions.size).toBe(0)
   })
+})
+
+it("retains displayed data while a cached page is inactive and refreshes on return", async () => {
+  vi.useFakeTimers()
+  const { KeepAlive } = await import("vue")
+  const shown = ref(true)
+  const load = vi.fn().mockResolvedValue(undefined)
+  const child = defineComponent({ setup() {
+    useWorkbenchLiveQuery(["plans"], load)
+    return () => h("div", "saved rows")
+  } })
+  const root = document.createElement("div")
+  app = createApp({ setup: () => () => h(KeepAlive, null, { default: () => shown.value ? h(child) : null }) })
+  app.mount(root)
+  await tick()
+  expect(load).toHaveBeenCalledTimes(1)
+  const original = root.firstElementChild
+  shown.value = false
+  await tick()
+  for (const notify of subscriptions) notify()
+  await tick()
+  expect(load).toHaveBeenCalledTimes(1)
+  shown.value = true
+  await tick()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(root.firstElementChild).toBe(original)
 })

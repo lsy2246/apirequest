@@ -56,6 +56,8 @@ vi.mock("~/lib/sync/history/status", () => ({
   isHistoryStoreEnabled: { value: true },
 }))
 
+vi.mock("~/platform", () => ({ platform: { auth: {} } }))
+
 describe("HistorySpotlightSearcherService", () => {
   beforeEach(() => {
     let x = actionsMock.value.pop()

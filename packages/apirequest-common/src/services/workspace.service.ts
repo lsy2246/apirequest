@@ -28,7 +28,10 @@ export class WorkspaceService extends Service {
         if (!user) return
         try {
           await platform.auth.waitProbableLoginToConfirm()
-          await this.documentation.fetchUserPublishedDocs()
+          const fetchDocs = () => this.documentation.fetchUserPublishedDocs()
+          if (import.meta.env.VITE_WORKBENCH_WEB && typeof requestIdleCallback === "function") {
+            requestIdleCallback(() => void fetchDocs(), { timeout: 1500 })
+          } else await fetchDocs()
         } catch (error) {
           console.error("Failed to load personal documentation", error)
         }

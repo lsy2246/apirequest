@@ -29,7 +29,7 @@ export function workbenchCapture(
       server.middlewares.use(async (req, res, next) => {
         const path = req.url?.split("?", 1)[0]
         if (path !== prefix && !path?.startsWith(`${prefix}/`)) return next()
-        // 开发入口继续限制回环；公网服务使用独立的服务端身份验证，不能删除此检查放行。
+        // 开发入口只接受同源回环请求。
         if (
           req.headers.host !== editor.host ||
           req.headers["x-workbench-capture"] !== "1" ||
@@ -41,8 +41,6 @@ export function workbenchCapture(
           )
         )
           return reply(res, 403, { error: "forbidden" })
-        if (path === `${prefix}/auth`)
-          return reply(res, 200, { authenticated: true, local: true })
         await service.handle(req, res)
       })
     },

@@ -31,13 +31,17 @@ function applySyncedSettings(properties: unknown) {
 function initSettingsSync() {
   const authEvents$ = platform.auth.getAuthEventsStream()
   const currentUser$ = platform.auth.getCurrentUserStream()
+  const isLocal = platform.auth.localSessionState?.value === "ready"
+  let initialLoad: Promise<void> | undefined
   settingsSyncer.startStoreSync()
   settingsSyncer.setupSubscriptions(setupSubscriptions)
 
-  currentUser$.subscribe(async (user) => {
+  currentUser$.subscribe((user) => {
     if (user) {
-      // load the settings
-      loadUserSettings()
+      const load = loadUserSettings().catch((error) => {
+        console.error("Failed to load workspace settings", error)
+      })
+      if (isLocal) initialLoad ??= load
     }
   })
 
@@ -50,6 +54,8 @@ function initSettingsSync() {
       settingsSyncer.stopListeningToSubscriptions()
     }
   })
+
+  return initialLoad
 }
 
 async function loadUserSettings() {

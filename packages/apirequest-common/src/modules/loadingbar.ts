@@ -1,5 +1,5 @@
-import { HoppModule } from ".";
-import NProgress from "nprogress";
+import { HoppModule } from "."
+import NProgress from "nprogress"
 
 let deferedProgressHandle: ReturnType<typeof setTimeout> | null = null
 
@@ -43,14 +43,5 @@ export const removePageProgress = () => {
 export default <HoppModule>{
   onVueAppInit() {
     NProgress.configure({ showSpinner: false })
-  },
-  onBeforeRouteChange(to, from) {
-    // Show progressbar on page change
-    if (to.path !== from.path) {
-      startPageProgress(500)
-    }
-  },
-  onAfterRouteChange() {
-    completePageProgress()
   },
 }

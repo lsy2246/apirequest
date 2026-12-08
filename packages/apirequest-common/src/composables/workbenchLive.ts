@@ -1,5 +1,19 @@
-import { computed, inject, onBeforeUnmount, onMounted, provide, watch, type InjectionKey, type Ref } from "vue";
-import { subscribeWorkbench, type LiveSource } from "~/services/workbench-realtime.service";
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  onActivated,
+  onDeactivated,
+  provide,
+  watch,
+  type InjectionKey,
+  type Ref,
+} from "vue"
+import {
+  subscribeWorkbench,
+  type LiveSource,
+} from "~/services/workbench-realtime.service"
 
 type LiveContext = {
   source: LiveSource
@@ -26,21 +40,24 @@ export function useWorkbenchLiveQuery(
     source?: LiveSource
     available?: boolean
     context?: LiveContext
+    immediate?: boolean
+    skipInitial?: boolean
   } = {}
 ) {
   const context = options.context ?? useWorkbenchLive()
   let stop: (() => void) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false,
+    active = true,
     dirty = false,
     running = false
   const allowed = computed(() => !options.blocked?.value)
-  const invalidate = () => {
+  const invalidate = (immediate = false) => {
     dirty = true
-    if (running || timer || disposed || !allowed.value) return
-    timer = setTimeout(async () => {
+    if (running || timer || disposed || !active || !allowed.value) return
+    const run = async () => {
       timer = undefined
-      if (disposed || !allowed.value) return
+      if (disposed || !active || !allowed.value) return
       dirty = false
       running = true
       try {
@@ -51,10 +68,13 @@ export function useWorkbenchLiveQuery(
         running = false
         if (dirty) invalidate()
       }
-    }, 150)
+    }
+    if (immediate) void run()
+    else timer = setTimeout(run, 150)
   }
   onMounted(() => {
     if (options.available === false) return
+    let started = !allowed.value
     // Temporarily blocked pages still get an initial read.
     if (!allowed.value) void load().catch(() => {})
     watch(
@@ -68,16 +88,34 @@ export function useWorkbenchLiveQuery(
           stop = subscribeWorkbench(
             options.source ?? context?.source ?? "backend",
             topics,
-            invalidate
+            () => {
+              if (!started && options.skipInitial) {
+                started = true
+                return
+              }
+              const immediate = options.immediate !== false && !started
+              started = true
+              invalidate(immediate)
+            }
           )
       },
       { immediate: true }
     )
+  })
+  onDeactivated(() => {
+    active = false
+    clearTimeout(timer)
+    timer = undefined
+  })
+  onActivated(() => {
+    if (active) return
+    active = true
+    if (options.available !== false) invalidate(true)
   })
   onBeforeUnmount(() => {
     disposed = true
     clearTimeout(timer)
     stop?.()
   })
-  return { invalidate }
+  return { invalidate: () => invalidate() }
 }

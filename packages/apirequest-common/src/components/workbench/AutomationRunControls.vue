@@ -27,6 +27,13 @@
     "
     @click="requestControl"
   />
+  <HoppButtonSecondary
+    v-if="stoppable"
+    class="shrink-0"
+    :label="t('action.stop')"
+    :disabled="busy"
+    @click="stop"
+  />
   <span v-if="error" role="alert" class="text-red-500">{{ error }}</span>
   <HoppSmartModal
     v-if="chooseUnknown"
@@ -87,6 +94,21 @@ const visible = computed(() =>
     "runner_error",
   ].includes(props.report.automation?.status ?? "")
 )
+const stoppable = computed(() =>
+  (props.report.trigger === "manual" || props.report.trigger === "schedule") &&
+  ["queued", "preparing", "running", "pausing", "paused"].includes(props.report.automation?.status ?? "")
+)
+async function stop() {
+  busy.value = true
+  error.value = ""
+  try {
+    await workbenchMcpAPI(`automation/runs/${encodeURIComponent(props.report.id)}/control`, { action: "stop" })
+  } catch (failure) {
+    error.value = (failure as Error).message
+  } finally {
+    busy.value = false
+  }
+}
 const recoverable = computed(
   () => !!props.report.recovery || props.report.canResume === true
 )
@@ -102,7 +124,10 @@ async function control(choice?: "retry" | "skip") {
   error.value = ""
   const action = isRunning.value ? "pause" : "resume"
   try {
-    if (props.report.trigger === "schedule") {
+    if (
+      props.report.trigger === "schedule" ||
+      props.report.trigger === "manual"
+    ) {
       await workbenchMcpAPI(
         `automation/runs/${encodeURIComponent(props.report.id)}/control`,
         { action, ...(choice ? { choice } : {}) }

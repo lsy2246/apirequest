@@ -38,6 +38,12 @@ import { WorkspaceIndexService } from './workspace-index.service';
 import { AutomationWebhookService } from './automation-webhook.service';
 import { SiteSettingsService } from 'src/site-settings/site-settings.service';
 import { WorkbenchRequestCasesService } from './request-cases.service';
+import type { WorkbenchScriptInput } from '@apirequest/runner';
+import { executeScriptInWorker } from './script-execution';
+
+import { WorkbenchCloudSync } from './workbench-cloud-sync';
+import { WorkbenchLoadTests } from './workbench-load-tests';
+import { WorkbenchSockets } from './workbench-sockets';
 
 type OwnerRequest = Request & { user: AuthUser; workbenchImportBytes?: number };
 @Controller({ path: 'workbench-mcp', version: '1' })
@@ -54,6 +60,9 @@ export class WorkbenchMcpController {
     private readonly site: SiteSettingsService,
     private readonly capacity: CapacityService,
     private readonly requestCases: WorkbenchRequestCasesService,
+    private readonly sockets: WorkbenchSockets,
+    private readonly loadTests: WorkbenchLoadTests,
+    private readonly cloudSync: WorkbenchCloudSync,
   ) {}
   private local(req: Request) {
     const policy = getLocalWorkspaceConfig(this.config);
@@ -77,13 +86,56 @@ export class WorkbenchMcpController {
   @Get('state')
   @CapacityRate('workspaceReads')
   @UseGuards(JwtAuthGuard)
-  async state(
+  async state(@Req() req: OwnerRequest, @Res() res: Response) {
+    this.owner(req);
+    return this.sendProposalJSON(res, () => this.service.state(req.user.uid));
+  }
+  @Get('proposals')
+  @CapacityRate('workspaceReads')
+  @UseGuards(JwtAuthGuard)
+  async proposals(
     @Req() req: OwnerRequest,
-    @Res({ passthrough: true }) res: Response,
+    @Res() res: Response,
+    @Query('view') view: unknown,
+    @Query('cursor') cursor?: unknown,
   ) {
     this.owner(req);
-    res.setHeader('Cache-Control', 'no-store');
-    return this.service.state(req.user.uid);
+    if (
+      (view !== 'pending' && view !== 'changes') ||
+      (cursor !== undefined && typeof cursor !== 'string')
+    )
+      throw new BadRequestException('Invalid proposal list query');
+    return this.sendProposalJSON(res, () =>
+      this.service.listProposals(
+        req.user.uid,
+        view,
+        typeof cursor === 'string' ? cursor : undefined,
+      ),
+    );
+  }
+  @Get('proposals/:id')
+  @CapacityRate('workspaceReads')
+  @UseGuards(JwtAuthGuard)
+  async proposal(
+    @Req() req: OwnerRequest,
+    @Res() res: Response,
+    @Param('id') id: string,
+  ) {
+    this.owner(req);
+    return this.sendProposalJSON(res, () =>
+      this.service.proposal(req.user.uid, id),
+    );
+  }
+  private async sendProposalJSON(res: Response, read: () => Promise<unknown>) {
+    const start = performance.now();
+    const result = await read();
+    const ready = performance.now();
+    const json = JSON.stringify(result);
+    res.setHeader(
+      'Server-Timing',
+      `read;dur=${(ready - start).toFixed(2)}, json;dur=${(performance.now() - ready).toFixed(2)}`,
+    );
+    return res.type('json').send(json);
   }
   @Get('request-cases/all')
   @CapacityRate('batchReads')
@@ -97,12 +149,13 @@ export class WorkbenchMcpController {
   @UseGuards(JwtAuthGuard)
   requestCaseCatalog(
     @Req() req: OwnerRequest,
-    @Body() body: { selectedRequestIDs?: unknown },
+    @Body() body: { selectedRequestIDs?: unknown; scope?: unknown },
   ) {
     this.owner(req);
     return this.requestCases.catalog(
       req.user.uid,
       body?.selectedRequestIDs ?? [],
+      body?.scope,
     );
   }
   @Post('request-cases/batch')
@@ -202,6 +255,34 @@ export class WorkbenchMcpController {
     this.owner(req);
     return this.workspaceIndex.requests(req.user.uid, body?.ids);
   }
+  @Get('data/sync/status')
+  @UseGuards(JwtAuthGuard)
+  cloudSyncStatus(@Req() req: OwnerRequest) {
+    this.owner(req);
+    return this.cloudSync.status(req.user.uid);
+  }
+
+  @Post('data/sync/settings')
+  @UseGuards(JwtAuthGuard)
+  saveCloudSyncSettings(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    return this.cloudSync.configure(req.user.uid, body);
+  }
+
+  @Post('data/sync/preview')
+  @UseGuards(JwtAuthGuard)
+  previewCloudSync(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    return this.cloudSync.preview(req.user.uid, body);
+  }
+
+  @Post('data/sync/commit')
+  @UseGuards(JwtAuthGuard)
+  commitCloudSync(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    return this.cloudSync.commit(req.user.uid, body);
+  }
+
   @Post('data/http')
   @UseGuards(JwtAuthGuard)
   syncHttp(@Req() req: OwnerRequest, @Body() body: unknown) {
@@ -430,12 +511,111 @@ export class WorkbenchMcpController {
     return this.automation.schedules(req.user.uid);
   }
 
+  @Get('execution/load')
+  @UseGuards(JwtAuthGuard)
+  listLoadTests(@Req() req: OwnerRequest) {
+    this.owner(req);
+    return this.loadTests.list(req.user.uid);
+  }
+
+  @Post('execution/load')
+  @HttpCode(202)
+  @CapacityRate('relayRequests')
+  @UseGuards(JwtAuthGuard)
+  startLoadTest(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    return this.loadTests.start(req.user.uid, body);
+  }
+
+  @Get('execution/load/:id')
+  @UseGuards(JwtAuthGuard)
+  loadTest(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.loadTests.detail(req.user.uid, id);
+  }
+
+  @Post('execution/load/:id/stop')
+  @UseGuards(JwtAuthGuard)
+  stopLoadTest(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.loadTests.stop(req.user.uid, id);
+  }
+
+  @Post('execution/load/:id/delete')
+  @UseGuards(JwtAuthGuard)
+  deleteLoadTest(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.loadTests.remove(req.user.uid, id);
+  }
+
+  @Post('execution/socket')
+  @CapacityRate('relayRequests')
+  @UseGuards(JwtAuthGuard)
+  openSocket(@Req() req: OwnerRequest, @Body() body: unknown, @Res() res: Response) {
+    this.owner(req);
+    this.sockets.open(req.user.uid, body, res);
+  }
+
+  @Post('execution/socket/:id/send')
+  @CapacityRate('relayRequests')
+  @UseGuards(JwtAuthGuard)
+  sendSocket(@Req() req: OwnerRequest, @Param('id') id: string, @Body() body: unknown) {
+    this.owner(req);
+    return this.sockets.send(req.user.uid, id, body);
+  }
+
+  @Post('execution/scripts')
+  @HttpCode(200)
+  @CapacityRate('relayRequests')
+  @UseGuards(JwtAuthGuard)
+  async executeScript(
+    @Req() req: OwnerRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Body() body: unknown,
+  ) {
+    this.owner(req);
+    object(body);
+    if (
+      (body.stage !== 'before' && body.stage !== 'after') ||
+      typeof body.script !== 'string' ||
+      body.script.length > 256 * 1024 ||
+      !body.request ||
+      typeof body.request !== 'object' ||
+      !body.envs ||
+      typeof body.envs !== 'object' ||
+      !Array.isArray((body.envs as Record<string, unknown>).global) ||
+      !Array.isArray((body.envs as Record<string, unknown>).selected) ||
+      (body.stage === 'after' && (!body.response || typeof body.response !== 'object'))
+    ) throw new BadRequestException('Invalid request script payload');
+
+    const cancel = new AbortController();
+    const disconnect = () => cancel.abort();
+    res.once('close', disconnect);
+    try {
+      return await executeScriptInWorker(
+        body as WorkbenchScriptInput,
+        AbortSignal.any([cancel.signal, AbortSignal.timeout(this.capacity.current.relayTimeoutSeconds * 1000)]),
+        this.capacity.current.relayConcurrency,
+      );
+    } finally {
+      res.off('close', disconnect);
+    }
+  }
+
   @Get('automation/runs')
   @CapacityRate('workspaceReads')
   @UseGuards(JwtAuthGuard)
   runs(@Req() req: OwnerRequest) {
     this.owner(req);
     return this.automation.runs(req.user.uid);
+  }
+
+  @Post('automation/runs')
+  @HttpCode(202)
+  @UseGuards(JwtAuthGuard)
+  enqueueRun(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    return this.automation.enqueue(req.user.uid, body);
   }
 
   @Post('automation/runs/:id/control')
@@ -456,6 +636,24 @@ export class WorkbenchMcpController {
   reports(@Req() req: OwnerRequest) {
     this.owner(req);
     return this.automation.reports(req.user.uid);
+  }
+
+  @Get('automation/reports/:id')
+  @CapacityRate('workspaceReads')
+  @UseGuards(JwtAuthGuard)
+  automationReport(
+    @Req() req: OwnerRequest,
+    @Param('id') id: string,
+    @Query('summary') summary: unknown,
+    @Query('after') after?: string,
+  ) {
+    this.owner(req);
+    const offset = after === undefined ? undefined : Number(after);
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0))
+      throw new BadRequestException('Invalid report step offset');
+    return offset === undefined
+      ? this.automation.report(req.user.uid, id, summary === '1')
+      : this.automation.report(req.user.uid, id, summary === '1', offset);
   }
 
   @Post('automation/reports/:id/delete')

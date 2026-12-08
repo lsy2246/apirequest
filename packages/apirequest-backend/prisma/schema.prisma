@@ -479,5 +479,13 @@ model WorkbenchConfig {
   updatedOn DateTime @updatedAt @db.Timestamptz(3)
   owner     User     @relation(fields: [ownerUid], references: [uid], onDelete: Cascade)
 
+  proposalStatus    String?
+  proposalEpoch     String?
+  proposalExpiresAt DateTime? @db.Timestamptz(3)
+  proposalSummary   String?
+  runSummary        String?
+
   @@index([ownerUid, kind])
+  @@index([ownerUid, kind, proposalStatus, proposalEpoch, proposalExpiresAt], map: "WorkbenchConfig_proposal_pending_idx")
+  @@index([ownerUid, kind, createdOn, id], map: "WorkbenchConfig_proposal_order_idx")
 }

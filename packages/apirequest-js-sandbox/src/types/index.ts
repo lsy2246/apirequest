@@ -153,6 +153,7 @@ export type EnvironmentVariable = {
  */
 export type TestResult = {
   tests: TestDescriptor[]
+  consoleEntries?: ConsoleEntry[]
   envs: {
     global: EnvironmentVariable[]
     selected: EnvironmentVariable[]

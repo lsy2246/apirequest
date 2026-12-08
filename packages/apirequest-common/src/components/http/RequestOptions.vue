@@ -1,8 +1,9 @@
 <template>
   <HoppSmartTabs
     v-model="selectedOptionTab"
-    styles="sticky overflow-x-auto flex-shrink-0 bg-primary top-upperMobilePrimaryStickyFold sm:top-upperPrimaryStickyFold z-10"
     render-inactive-tabs
+    :aria-busy="requestedOptionTab !== displayedOptionTab"
+    styles="sticky overflow-x-auto flex-shrink-0 bg-primary top-upperMobilePrimaryStickyFold sm:top-upperPrimaryStickyFold z-10"
   >
     <HoppSmartTab
       v-if="showTab('params')"
@@ -11,6 +12,8 @@
       :info="`${newActiveParamsCount}`"
     >
       <HttpParameters
+        v-if="renderedOptions.has('params')"
+        @vue:mounted="optionReady('params')"
         v-model="queryParams"
         :envs="envs"
         :scoped-envs="scopedEnvs"
@@ -23,6 +26,8 @@
       :indicator="isBodyFilled"
     >
       <HttpBody
+        v-if="renderedOptions.has('bodyParams')"
+        @vue:mounted="optionReady('bodyParams')"
         v-model:headers="request.headers"
         v-model:body="request.body"
         :envs="envs"
@@ -37,6 +42,8 @@
       :info="`${newActiveHeadersCount}`"
     >
       <HttpHeaders
+        v-if="renderedOptions.has('headers')"
+        @vue:mounted="optionReady('headers')"
         v-model="request"
         :inherited-properties="inheritedProperties"
         :envs="envs"
@@ -55,7 +62,8 @@
       "
     >
       <HttpPreRequestScript
-        v-if="'preRequestScript' in request"
+        v-if="renderedOptions.has('preRequestScript') && 'preRequestScript' in request"
+        @ready="optionReady('preRequestScript')"
         v-model="request.preRequestScript"
         :is-active="selectedOptionTab === 'preRequestScript'"
         :inherited-properties="inheritedProperties"
@@ -71,7 +79,8 @@
       "
     >
       <HttpTests
-        v-if="'testScript' in request"
+        v-if="renderedOptions.has('tests') && 'testScript' in request"
+        @ready="optionReady('tests')"
         v-model="request.testScript"
         :is-active="selectedOptionTab === 'tests'"
         :inherited-properties="inheritedProperties"
@@ -83,7 +92,11 @@
       :label="`${t('tab.variables')}`"
       :info="`${newActiveRequestVariablesCount}`"
     >
-      <HttpRequestVariables v-model="request.requestVariables" />
+      <HttpRequestVariables
+        v-if="renderedOptions.has('requestVariables')"
+        v-model="request.requestVariables"
+        @vue:mounted="optionReady('requestVariables')"
+      />
     </HoppSmartTab>
   </HoppSmartTabs>
 </template>
@@ -93,12 +106,19 @@ import { useI18n } from "@composables/i18n";
 import { HoppRESTRequest, HoppRESTResponseOriginalRequest } from "@apirequest/data";
 import { useVModel } from "@vueuse/core";
 import { splitRequestQuery } from "~/helpers/rest/request-query";
-import { computed } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 
 import { defineActionHandler } from "~/helpers/actions";
 import { hasActualScript } from "@apirequest/js-sandbox/scripting";
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties";
 import { AggregateEnvironment } from "~/newstore/environments";
+import { getRequestOptionComponent } from "~/helpers/request-option-components"
+
+const HttpBody = getRequestOptionComponent("bodyParams")
+const HttpHeaders = getRequestOptionComponent("headers")
+const HttpPreRequestScript = getRequestOptionComponent("preRequestScript")
+const HttpTests = getRequestOptionComponent("tests")
+const HttpRequestVariables = getRequestOptionComponent("requestVariables")
 
 const _VALID_OPTION_TABS = [
   "params",
@@ -155,7 +175,26 @@ const queryParams = computed({
     request.value.params = params
   },
 })
-const selectedOptionTab = useVModel(props, "optionTab", emit)
+const displayedOptionTab = ref(props.optionTab)
+const requestedOptionTab = ref(props.optionTab)
+const renderedOptions = reactive(new Set<RESTOptionTabs>([props.optionTab]))
+const readyOptions = new Set<RESTOptionTabs>()
+function optionReady(tab: RESTOptionTabs) {
+  readyOptions.add(tab)
+  if (requestedOptionTab.value !== tab) return
+  displayedOptionTab.value = tab
+  if (props.optionTab !== tab) emit("update:optionTab", tab)
+}
+function selectOption(tab: RESTOptionTabs) {
+  requestedOptionTab.value = tab
+  renderedOptions.add(tab)
+  if (readyOptions.has(tab)) optionReady(tab)
+}
+const selectedOptionTab = computed({
+  get: () => displayedOptionTab.value,
+  set: selectOption,
+})
+watch(() => props.optionTab, selectOption)
 
 // Treat both `undefined` and `[]` as "no filter — show everything". The
 // embed customize flow can persist an empty options array when the share-er

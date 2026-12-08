@@ -266,6 +266,7 @@ const processCollection = async (
             path: requestPath,
             request: _request,
             envs: caseEnv,
+            resolveSecretsFromProcess: caseOptions?.resolveSecretsFromProcess,
             delay: definition ? 0 : delay,
 
             collectionVariables: definition

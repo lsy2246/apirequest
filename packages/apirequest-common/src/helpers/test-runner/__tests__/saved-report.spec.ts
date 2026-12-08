@@ -66,6 +66,32 @@ const report: WorkbenchReport = {
   ],
 }
 describe("saved report in the collection runner", () => {
+  it("appends live results without replacing the selected request or its iteration", () => {
+    const partial: WorkbenchReport = {
+      ...report,
+      automation: { ...report.automation!, status: "running" },
+      steps: report.steps!.slice(0, 1),
+    }
+    const tab = savedReportTab(partial)
+    const iteration = tab.document.iterationResults![0]
+    const selected = tab.document.request
+    const updated = savedReportTab(
+      {
+        ...partial,
+        steps: [...partial.steps!, { ...report.steps![1], iteration: 1 }],
+      },
+      { tab, report: partial }
+    )
+    expect(updated.document.iterationResults![0]).toBe(iteration)
+    expect(
+      updated.document.iterationResults![0].resultCollection!.requests
+    ).toHaveLength(2)
+    expect(updated.document.request).toBe(selected)
+    expect(updated.document.selectedRequestPath).toBe(
+      tab.document.selectedRequestPath
+    )
+  })
+
   it("keeps omitted responses distinct from transport failures", () => {
     const tab = savedReportTab({
       ...report,

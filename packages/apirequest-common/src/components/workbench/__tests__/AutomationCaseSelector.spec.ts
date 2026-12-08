@@ -60,7 +60,7 @@ it("selects only matching cases from the filtered select-all control", async () 
   const { target, selected } = mountSelector()
   search(target, "gpt")
   await nextTick()
-  expect(target.textContent).toContain(
+  expect(target.querySelector('[data-testid="automation-case-selection-count"]')?.textContent?.replace(/\s+/g, " ").trim()).toBe(
     "automation_cases.select_filtered · 0 / 2"
   )
   target.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1].click()

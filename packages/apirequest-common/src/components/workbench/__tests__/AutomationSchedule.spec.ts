@@ -257,7 +257,7 @@ describe("hierarchical automation plan editor", () => {
     }))
     const entry = { ...newRequestCase(), id: "saved-case", name: "Saved case" }
     mocks.catalog.mockResolvedValueOnce({
-      index: {},
+      index: { requests: [] },
       cases: { request: [entry] },
       revisions: {},
     })
@@ -272,10 +272,15 @@ describe("hierarchical automation plan editor", () => {
       },
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(mocks.catalog).toHaveBeenCalledWith("request-cases/catalog", {
-      selectedRequestIDs: ["request"],
-    })
-    expect(target.textContent).toContain("collection_runner.select_all · 1 / 1")
+    expect(mocks.catalog).toHaveBeenCalledWith(
+      "request-cases/catalog",
+      {
+        selectedRequestIDs: ["request"],
+        scope: { type: "selection", caseIDs: ["saved-case"] },
+      },
+      expect.any(AbortSignal)
+    )
+    expect(target.querySelector('[data-testid="automation-case-selection-count"]')?.textContent?.trim()).toBe("1 / 1")
     await submit(target)
     expect(mocks.api.mock.calls[0][1].config).toMatchObject({
       selectedCaseIDs: ["saved-case"],
@@ -287,15 +292,287 @@ describe("hierarchical automation plan editor", () => {
   it("shows a retry when the case catalog fails", async () => {
     mocks.native = false
     mocks.catalog.mockRejectedValueOnce(new Error("offline"))
+    mocks.catalog.mockResolvedValueOnce({
+      index: { requests: [] },
+      cases: {},
+      revisions: {},
+    })
     const target = mount({ plan })
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(target.textContent).toContain("offline")
-    expect(target.textContent).not.toContain("collection_runner.select_all")
+    expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeNull()
     Array.from(target.querySelectorAll("button"))
       .find((button) => button.textContent === "action.retry")!
       .click()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(target.textContent).toContain("collection_runner.select_all")
+    expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeTruthy()
+  })
+
+  it("loads selected cases while verifying the plan and fetches again if selection changed", async () => {
+    mocks.native = false
+    const saved = {
+      ...plan,
+      config: { ...plan.config, selectedRequestIDs: ["request"], selectedCaseIDs: ["case-first"] },
+    }
+    const updated = {
+      ...saved,
+      config: { ...saved.config, selectedCaseIDs: ["case-second"] },
+    }
+    let confirm!: (value: { plan: typeof updated }) => void
+    const verifyPlan = vi.fn(() => new Promise<{ plan: typeof updated }>((resolve) => {
+      confirm = resolve
+    }))
+    let finishCases!: () => void
+    mocks.catalog.mockImplementation(async (_, { scope }) => {
+      if (scope.caseIDs.includes("case-second"))
+        await new Promise<void>((resolve) => { finishCases = resolve })
+      return {
+        index: { requests: [] },
+        cases: {
+          request: (mocks.caseData.request as { id: string }[]).filter(({ id }) =>
+            scope.caseIDs.includes(id)
+          ),
+        },
+        revisions: { request: 1 },
+      }
+    })
+    const target = mount({ plan: saved, verifyPlan })
+    const dialog = target.querySelector('[role="dialog"]')
+    expect(verifyPlan).toHaveBeenCalledOnce()
+    expect(mocks.catalog).toHaveBeenCalledOnce()
+    expect(dialog?.textContent).toContain("state.loading")
+    const iterations = target.querySelector<HTMLInputElement>('input[name="iterations"]')!
+    expect(iterations).toBeTruthy()
+    expect(iterations.matches(":disabled")).toBe(true)
+
+    confirm({ plan: updated })
+    await vi.waitFor(() => expect(iterations.matches(":disabled")).toBe(false))
+    expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeNull()
+    expect(target.querySelector('[role="dialog"]')).toBe(dialog)
+    expect(mocks.catalog.mock.calls.map(([, { scope }]) => scope.caseIDs)).toEqual([
+      ["case-first"],
+      ["case-second"],
+    ])
+    iterations.value = "6"
+    iterations.dispatchEvent(new Event("input"))
+    await submit(target)
+    expect(mocks.api).not.toHaveBeenCalled()
+    finishCases()
+    await vi.waitFor(() => expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeTruthy())
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1].config).toMatchObject({
+      selectedCaseIDs: ["case-second"], iterations: 6,
+    })
+  })
+
+  it("keeps unopened folders out of the empty state until their cases are loaded", async () => {
+    mocks.native = false
+    mocks.catalogTree = [{ id: "empty", name: "Empty Folder", requests: [], folders: [] }]
+    const empty = { index: { requests: [] }, cases: {}, revisions: {} }
+    mocks.catalog.mockResolvedValueOnce(empty).mockResolvedValueOnce({
+      ...empty, coverage: { folderIDs: ["empty"], requestIDs: [] },
+    })
+    const target = mount()
+    const arrow = () => target.querySelector<HTMLButtonElement>('button[aria-label="Empty Folder"]')
+    await vi.waitFor(() => expect(arrow()?.getAttribute("aria-expanded")).toBe("false"))
+    expect(mocks.catalog).toHaveBeenCalledOnce()
+    expect(target.textContent).not.toContain("automation_cases.no_cases")
+    expect(target.textContent).not.toContain("automation_cases.load_folder")
+    arrow()!.click()
+    await vi.waitFor(() => expect(target.textContent).toContain("automation_cases.no_cases"))
+    expect(mocks.catalog).toHaveBeenLastCalledWith(
+      "request-cases/catalog", { selectedRequestIDs: [], scope: { type: "folder", collectionID: "empty" } },
+      expect.any(AbortSignal)
+    )
+  })
+
+  it("keeps the arrow and shows partial selection before a folder finishes loading", async () => {
+    mocks.native = false
+    mocks.catalogTree = [mocks.tree[0].folders[0]]
+    const [selected] = mocks.caseData.request
+    mocks.catalog.mockResolvedValueOnce({
+      index: { requests: [] }, cases: { request: [selected] }, revisions: { request: 1 },
+    })
+    let finish!: () => void
+    mocks.catalog.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => { finish = resolve })
+      return {
+        index: { requests: [] }, cases: mocks.caseData, revisions: { request: 1 },
+        coverage: { folderIDs: ["nested"], requestIDs: ["request"] },
+      }
+    })
+    const target = mount({
+      plan: { ...plan, config: { ...plan.config, selectedRequestIDs: ["request"], selectedCaseIDs: ["case-first"] } },
+    })
+    const arrow = () => target.querySelector<HTMLButtonElement>('button[aria-label="Nested"]')!
+    const checkbox = () => target.querySelector<HTMLInputElement>('input[aria-label="Nested"]')!
+    await vi.waitFor(() => expect(checkbox()?.indeterminate).toBe(true))
+    expect(checkbox().checked).toBe(false)
+    expect(target.textContent).not.toContain("automation_cases.expand_loaded")
+
+    const icon = arrow().firstElementChild
+    arrow().click()
+    await nextTick()
+    expect(arrow().getAttribute("aria-busy")).toBe("true")
+    expect(icon).toBe(arrow().firstElementChild)
+    expect(icon?.classList.contains("rotate-90")).toBe(true)
+    finish()
+    await vi.waitFor(() => expect(arrow().getAttribute("aria-busy")).toBe("false"))
+    expect(checkbox().indeterminate).toBe(true)
+    expect(checkbox().checked).toBe(false)
+  })
+
+  it("selects every case in a collapsed folder and saves them as one selection", async () => {
+    mocks.native = false
+    mocks.catalog.mockResolvedValueOnce({ index: { requests: [] }, cases: {}, revisions: {} })
+    let finish!: (result: unknown) => void
+    mocks.catalog.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const target = mount()
+    const group = () => target.querySelector<HTMLInputElement>('input[data-node-key="folder:group"]')!
+    const saveButton = () => target.querySelector<HTMLButtonElement>('button[form="workbench-automation-schedule"]')!
+    await vi.waitFor(() => expect(group()).toBeTruthy())
+    const status = target.querySelector('[data-testid="automation-case-selector"] [role="status"]')!
+    expect(group().disabled).toBe(false)
+    expect(group().checked).toBe(false)
+    group().click()
+    await nextTick()
+    expect(group().checked).toBe(false)
+    expect(group().matches(":disabled")).toBe(false)
+    expect(group().getAttribute("aria-disabled")).toBe("true")
+    expect(status.textContent).toContain("automation_cases.selecting_group")
+    group().click()
+    expect(mocks.catalog).toHaveBeenCalledTimes(2)
+    expect(saveButton().disabled).toBe(true)
+    expect(mocks.catalog).toHaveBeenLastCalledWith(
+      "request-cases/catalog",
+      { selectedRequestIDs: [], scope: { type: "folder", collectionID: "group", recursive: true } },
+      expect.any(AbortSignal)
+    )
+    finish({
+      index: { requests: [] },
+      cases: { request: mocks.caseData.request },
+      revisions: { request: 4 },
+      coverage: { folderIDs: ["group", "nested"], requestIDs: ["request"] },
+    })
+    await vi.waitFor(() => expect(group().checked).toBe(true))
+    expect(group().indeterminate).toBe(false)
+    expect(group().hasAttribute("aria-disabled")).toBe(false)
+    expect(target.querySelector('[data-testid="automation-case-selector"] [role="status"]')).toBe(status)
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1]).toMatchObject({
+      caseRevisions: { request: 4 },
+      config: { selectedRequestIDs: ["request"], selectedCaseIDs: ["case-first", "case-second"] },
+    })
+    group().click()
+    await nextTick()
+    expect(group().checked).toBe(false)
+    expect(mocks.catalog).toHaveBeenCalledTimes(2)
+  })
+
+  it("selects a matching second-level folder with cases only in an unopened descendant", async () => {
+    mocks.native = false
+    const nested = mocks.catalogTree[0].folders[0]
+    nested.folders = [{ id: "deep", name: "Deep", requests: nested.requests, folders: [] }]
+    nested.requests = []
+    const empty = { index: { requests: [] }, cases: {}, revisions: {} }
+    mocks.catalog.mockImplementation(async (_path, { scope }) =>
+      scope.recursive
+        ? {
+            ...empty,
+            cases: { request: mocks.caseData.request },
+            revisions: { request: 4 },
+            coverage: { folderIDs: ["nested", "deep"], requestIDs: ["request"] },
+          }
+        : empty
+    )
+    const target = mount()
+    const search = () => target.querySelector<HTMLInputElement>('input[type="search"]')!
+    await vi.waitFor(() => expect(search()).toBeTruthy())
+    search().value = "Nested"
+    search().dispatchEvent(new Event("input"))
+    await vi.waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2))
+    const row = () => target.querySelector<HTMLInputElement>('[data-node-key="folder:nested"]')!
+    const arrow = row().closest("li")!.querySelector("button")!
+    arrow.click()
+    await nextTick()
+    expect(arrow.getAttribute("aria-expanded")).toBe("false")
+    expect(row().disabled).toBe(false)
+    row().click()
+    await vi.waitFor(() => expect(row().checked).toBe(true))
+    expect(row().indeterminate).toBe(false)
+    expect(arrow.getAttribute("aria-expanded")).toBe("false")
+    expect(mocks.catalog).toHaveBeenLastCalledWith(
+      "request-cases/catalog",
+      { selectedRequestIDs: [], scope: { type: "folder", collectionID: "nested", recursive: true } },
+      expect.any(AbortSignal)
+    )
+    expect(mocks.catalog).toHaveBeenCalledTimes(3)
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1].config.selectedCaseIDs).toEqual(["case-first", "case-second"])
+  })
+
+  it("keeps a previous selection while a failed folder load is retried", async () => {
+    mocks.native = false
+    mocks.catalog.mockResolvedValueOnce({
+      index: { requests: [] }, cases: { other: mocks.caseData.other }, revisions: { other: 3 },
+    }).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+      index: { requests: [] }, cases: { request: mocks.caseData.request }, revisions: { request: 4 },
+      coverage: { folderIDs: ["group", "nested"], requestIDs: ["request"] },
+    })
+    const target = mount({
+      plan: { ...plan, config: { ...plan.config, selectedRequestIDs: ["other"], selectedCaseIDs: ["case-other"] } },
+    })
+    const group = () => target.querySelector<HTMLInputElement>('input[data-node-key="folder:group"]')!
+    await vi.waitFor(() => expect(group()).toBeTruthy())
+    group().click()
+    await vi.waitFor(() => expect(target.textContent).toContain("offline"))
+    expect(group().checked).toBe(false)
+    expect(target.querySelector('[data-testid="automation-case-selection-count"]')?.textContent?.trim()).toBe("1 / 1")
+    Array.from(target.querySelectorAll("button"))
+      .find((button) => button.textContent?.trim() === "action.retry")!
+      .click()
+    await vi.waitFor(() => expect(group().checked).toBe(true))
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1].config.selectedCaseIDs).toEqual([
+      "case-other", "case-first", "case-second",
+    ])
+  })
+
+  it("selects the full request even when its parent folder is still loading", async () => {
+    mocks.native = false
+    mocks.catalogTree = [mocks.tree[0].folders[0]]
+    const row = { id: "request", collectionID: "nested" }
+    const initial = {
+      index: { requests: [row] }, cases: { request: [mocks.caseData.request[0]] }, revisions: { request: 4 },
+    }
+    const complete = {
+      index: initial.index, cases: { request: mocks.caseData.request }, revisions: { request: 4 },
+      coverage: { folderIDs: [], requestIDs: ["request"] },
+    }
+    let finishFolder!: (result: unknown) => void
+    mocks.catalog.mockResolvedValueOnce(initial)
+      .mockImplementationOnce(() => new Promise((resolve) => { finishFolder = resolve }))
+      .mockResolvedValueOnce(complete)
+    const target = mount({
+      plan: { ...plan, config: { ...plan.config, selectedRequestIDs: ["request"], selectedCaseIDs: ["case-first"] } },
+    })
+    const folderArrow = () => target.querySelector<HTMLButtonElement>('button[aria-label="Nested"]')!
+    const request = () => target.querySelector<HTMLInputElement>('input[data-node-key="request:request"]')!
+    await vi.waitFor(() => expect(folderArrow()).toBeTruthy())
+    folderArrow().click()
+    await nextTick()
+    expect(request().indeterminate).toBe(true)
+    request().click()
+    await vi.waitFor(() => expect(request().checked).toBe(true))
+    expect(request().indeterminate).toBe(false)
+    expect(mocks.catalog).toHaveBeenLastCalledWith(
+      "request-cases/catalog", { selectedRequestIDs: ["request"], scope: { type: "selection" } },
+      expect.any(AbortSignal)
+    )
+    finishFolder({ ...complete, coverage: { folderIDs: ["nested"], requestIDs: ["request"] } })
+    await vi.waitFor(() => expect(folderArrow().getAttribute("aria-busy")).toBe("false"))
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1].config.selectedCaseIDs).toEqual(["case-first", "case-second"])
   })
 
   it("keeps Webhook summary and error-detail preferences independently when saving", async () => {

@@ -206,6 +206,7 @@
 </template>
 
 <script setup lang="ts">
+import { defineAsyncComponent } from "vue"
 import { computed, reactive, ref, watch } from "vue"
 import { refAutoReset, useVModel } from "@vueuse/core"
 import { clone } from "lodash-es"
@@ -482,4 +483,5 @@ const copyCollectionID = async () => {
   if (!(await copyToClipboard(props.editingProperties.path))) return
   copyIcon.value = IconCheck
 }
+const MonacoScriptEditor = defineAsyncComponent(() => import("~/components/MonacoScriptEditor.vue"))
 </script>

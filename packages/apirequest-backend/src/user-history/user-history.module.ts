@@ -16,6 +16,6 @@ import { InfraConfigModule } from 'src/infra-config/infra-config.module';
     UserHistoryUserResolver,
     WorkbenchHistoryResultsService,
   ],
-  exports: [UserHistoryService],
+  exports: [UserHistoryService, WorkbenchHistoryResultsService],
 })
 export class UserHistoryModule {}

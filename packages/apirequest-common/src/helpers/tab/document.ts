@@ -387,7 +387,20 @@ export type HoppWebSocketDocument = {
   saveContext?: never
 }
 
+/** Directory entry whose saved contents have not been read yet. */
+export type HoppDeferredDocument = {
+  type: "deferred"
+  originalType: Exclude<HoppTabDocument["type"], "deferred">
+  name: string
+  method?: string
+  isDirty: boolean
+  saveContext?: HoppTabSaveContext
+  requestRefID?: string
+  inheritedProperties?: HoppInheritedProperty
+}
+
 export type HoppTabDocument =
+  | HoppDeferredDocument
   | HoppSavedExampleDocument
   | HoppSavedGQLExampleDocument
   | HoppRequestDocument

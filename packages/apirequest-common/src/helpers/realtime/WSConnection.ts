@@ -1,3 +1,4 @@
+import { createExecutionSocket } from "./backend-socket"
 import { BehaviorSubject, Subject } from "rxjs";
 import { platform } from "~/platform";
 
@@ -17,7 +18,7 @@ export type ConnectionState = "CONNECTING" | "CONNECTED" | "DISCONNECTED"
 export class WSConnection {
   connectionState$: BehaviorSubject<ConnectionState>
   event$: Subject<WSEvent> = new Subject()
-  socket: WebSocket | undefined
+  socket: ReturnType<typeof createExecutionSocket> | undefined
 
   constructor() {
     this.connectionState$ = new BehaviorSubject<ConnectionState>("DISCONNECTED")
@@ -31,7 +32,7 @@ export class WSConnection {
     try {
       this.connectionState$.next("CONNECTING")
       this.socket = undefined
-      this.socket = new WebSocket(url, protocols)
+      this.socket = createExecutionSocket(url, protocols)
 
       this.addEvent({
         time: Date.now(),

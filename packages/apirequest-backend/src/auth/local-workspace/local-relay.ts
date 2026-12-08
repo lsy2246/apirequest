@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { MIB, type RelayCapacity } from 'src/capacity/capacity.service';
 import type { Response } from 'express';
+import { PassThrough, Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
 import { fetch, type Dispatcher } from 'undici';
@@ -38,7 +39,58 @@ export async function relayLocalRequest(
   capacity: RelayCapacity,
   ownOrigin?: string,
   ownCertificatePath?: string,
+  archive?: (metadata: { status: number; statusText: string; headers: Record<string, string> }, body: AsyncIterable<Uint8Array>) => Promise<void>,
 ) {
+  const cancel = new AbortController();
+  const disconnect = () => cancel.abort();
+  response.once('close', disconnect);
+  if (response.destroyed) disconnect();
+  try {
+    return await withLocalRelayResponse(input, capacity, cancel.signal, async (upstream) => {
+      const metadata = {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: Object.fromEntries(upstream.headers),
+      };
+      response.type(RELAY_CONTENT_TYPE);
+      response.write(JSON.stringify(metadata) + '\n');
+      if (!archive) {
+        if (upstream.body) await pipeline(upstream.body, response);
+        else response.end();
+        return;
+      }
+      const copy = new PassThrough();
+      copy.on('error', () => {});
+      void archive(metadata, copy).catch(() => {}).finally(() => copy.destroy());
+      async function* relayBody() {
+        try {
+          for await (const bytes of upstream.body ?? []) {
+            if (!copy.destroyed) await new Promise<void>((resolve) => copy.write(bytes, () => resolve()));
+            yield bytes;
+          }
+          copy.end();
+        } finally {
+          if (!copy.writableEnded) copy.destroy(new Error("Incomplete relay response"));
+        }
+      }
+      await pipeline(Readable.from(relayBody()), response);
+    }, ownOrigin, ownCertificatePath);
+  } catch (error) {
+    if (!response.headersSent && !response.destroyed) throw error;
+    response.destroy();
+  } finally {
+    response.off('close', disconnect);
+  }
+}
+
+export async function withLocalRelayResponse<T>(
+  input: unknown,
+  capacity: RelayCapacity,
+  callerSignal: AbortSignal,
+  handle: (upstream: Awaited<ReturnType<typeof fetch>>) => Promise<T>,
+  ownOrigin?: string,
+  ownCertificatePath?: string,
+): Promise<T> {
   const maxBytes = capacity.relayBodyMiB * MIB;
   const tooLarge = () => new PayloadTooLargeException({
     code: 'RELAY_BODY_TOO_LARGE',
@@ -113,13 +165,9 @@ export async function relayLocalRequest(
       ? Math.min(timeout, capacity.relayTimeoutSeconds * 1000)
       : capacity.relayTimeoutSeconds * 1000;
   const deadline = AbortSignal.timeout(limit);
-  const disconnect = () => cancel.abort();
-  response.once('close', disconnect);
-  if (response.destroyed) disconnect();
-
   let dispatcher: Dispatcher | undefined;
   try {
-    const signal = AbortSignal.any([cancel.signal, deadline]);
+    const signal = AbortSignal.any([cancel.signal, deadline, callerSignal]);
     const ownCertificate =
       ownCertificatePath && target.origin === ownOrigin && target.protocol === 'https:'
         ? readFileSync(ownCertificatePath)
@@ -140,21 +188,9 @@ export async function relayLocalRequest(
       dispatcher,
       redirect: followRedirects === false ? 'manual' : 'follow',
     });
-    const metadata = {
-      status: upstream.status,
-      statusText: upstream.statusText,
-      headers: Object.fromEntries(upstream.headers),
-    };
-    // Enclose the upstream metadata so it cannot set headers on the workbench origin.
-    response.type(RELAY_CONTENT_TYPE);
-    response.write(JSON.stringify(metadata) + '\n');
-    if (upstream.body) await pipeline(upstream.body, response);
-    else response.end();
+    return await handle(upstream);
   } catch (error) {
-    if (response.headersSent || response.destroyed) {
-      response.destroy();
-      return;
-    }
+    if (callerSignal.aborted) throw callerSignal.reason;
     if (
       error instanceof PayloadTooLargeException ||
       error instanceof BadRequestException
@@ -181,7 +217,6 @@ export async function relayLocalRequest(
     });
   } finally {
     cancel.abort();
-    response.off('close', disconnect);
     activeRequests--;
     await dispatcher?.destroy();
   }

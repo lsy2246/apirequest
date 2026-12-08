@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { basename, dirname, resolve } from 'node:path';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { LOCAL_WORKSPACE_UID } from '../auth/local-workspace/policy';
 import { ThrottlerBehindProxyGuard } from '../guards/throttler-behind-proxy.guard';
@@ -78,6 +79,29 @@ export class WorkbenchHistoryResultsController {
     @Body() body: Parameters<WorkbenchHistoryResultsService['cleanup']>[1],
   ) {
     return this.results.cleanup(this.owner(request), body, false);
+  }
+
+  @Get('entries')
+  @Header('Cache-Control', 'private, no-store')
+  entries(
+    @Req() request: AuthRequest,
+    @Query('beforeID') beforeID?: string,
+    @Query('beforeTime') beforeTime?: string,
+    @Query('search') search?: string,
+    @Query('starred') starred?: string,
+  ) {
+    return this.results.historyPage(this.owner(request), {
+      beforeID,
+      beforeTime,
+      search,
+      starred: starred === '1',
+    });
+  }
+
+  @Get('entries/:historyId')
+  @Header('Cache-Control', 'private, no-store')
+  entry(@Req() request: AuthRequest, @Param('historyId') historyId: string) {
+    return this.results.historyEntry(this.owner(request), historyId);
   }
 
   @Get(':historyId')
@@ -146,7 +170,10 @@ export class WorkbenchHistoryResultsController {
             ? file.contentType
             : 'text/plain; charset=utf-8',
     });
-    if (file.path) return response.sendFile(file.path);
+    if (file.path)
+      return response.sendFile(basename(file.path), {
+        root: resolve(dirname(file.path)),
+      });
     return response.send(file.text);
   }
 }

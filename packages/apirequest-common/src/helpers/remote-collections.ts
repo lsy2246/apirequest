@@ -2,11 +2,11 @@ import axios from "axios"
 import { serviceLimitMessage } from "./service-limit-error"
 import { readServiceCapacity } from "./service-capacity"
 import { HoppCollection, HoppGQLRequest, HoppRESTRequest, makeCollection } from "@apirequest/data"
-import { reactive, ref } from "vue"
+import { reactive, ref, shallowRef } from "vue"
 import { platform } from "~/platform"
 import { restCollectionStore, setRESTCollections } from "~/newstore/collections"
 import { runDispatchWithOutSyncing } from "~/lib/sync"
-import { readCollectionCache, writeCollectionCache } from "./remote-collection-cache"
+import { readCollectionCache, warmCollectionCache, writeCollectionCache } from "./remote-collection-cache"
 import { collectPendingCollections, mergePendingCollections, isCollectionRequestSummary, summaryAsNavigationRequest } from "./collection-summary"
 
 type Request = HoppRESTRequest | HoppGQLRequest
@@ -23,6 +23,9 @@ export type RemoteCollectionIndex = {
 type Detail = { id: string; title: string; collectionID: string; request: unknown; updatedOn: string }
 type CachedDetail = { revision: string; request: Request }
 
+const NAVIGATION_KEY = "workbench-navigation-titles"
+const MAX_NAVIGATION_BYTES = 128 * 1024
+const MAX_CACHED_TITLES = 100
 const loaded = new Map<string, CachedDetail>()
 const pending = new Map<string, Promise<Request>>()
 const pendingFolders = new Map<string, Promise<void>>()
@@ -56,7 +59,13 @@ export const remoteFolderLoading = reactive(new Set<string>())
 export const remoteFolderErrors = reactive(new Map<string, string>())
 export const remoteRequestLoading = reactive(new Set<string>())
 export const remoteCollectionIndexError = ref<string | null>(null)
+export const remoteCollectionIndexLoaded = ref(false)
+export const remoteNavigationPreview = shallowRef<RemoteCollectionIndex>()
 let index: RemoteCollectionIndex | undefined
+let signalFirstIndex!: () => void
+const firstIndexReady = new Promise<void>((resolve) => { signalFirstIndex = resolve })
+let visibleFolderID: string | undefined
+let openingIndex: ReturnType<typeof fetchCollectionIndex> | undefined
 let requestIndex = new Map<string, RemoteCollectionIndex["requests"][number]>()
 let loadedFolderIDs = new Set<string>()
 let requestPaths = new Map<string, { folderPath: number[]; requestIndex: number }>()
@@ -84,6 +93,138 @@ const headers = { "X-Workbench-Local": "1" }
 export const usesRemoteCollectionIndex = () =>
   !import.meta.env.VITE_WORKBENCH_NATIVE && !window.__APIREQUEST_NATIVE__ &&
   platform.auth.localSessionState?.value === "ready"
+
+function fetchCollectionIndex(revision?: string) {
+  return axios.get<RemoteCollectionIndex>(`${base()}/index`, {
+    adapter: "fetch",
+    withCredentials: false,
+    headers: { ...headers, ...(revision ? { "If-None-Match": `W/"${revision}"` } : {}) },
+    validateStatus: (status) => status === 200 || status === 304,
+  })
+}
+
+type FolderPage = {
+  revision: string
+  requests: RemoteCollectionIndex["requests"]
+  nextCursor: { orderIndex: number; id: string } | null
+}
+
+async function fetchFolderPage(
+  id: string,
+  current: RemoteCollectionIndex,
+  signal?: AbortSignal
+) {
+  const cursor = current.pageCursors?.[id]
+  const { data } = await axios.get<FolderPage>(`${base()}/folders/${encodeURIComponent(id)}/requests`, {
+    headers,
+    adapter: "fetch",
+    withCredentials: false,
+    signal,
+    params: {
+      revision: current.revision,
+      ...(cursor ? { cursorOrder: cursor.orderIndex, cursorID: cursor.id } : {}),
+    },
+  })
+  if (data.revision !== current.revision) throw new Error("目录版本已变化")
+  return data
+}
+
+function withFolderPage(snapshot: RemoteCollectionIndex, id: string, page: FolderPage) {
+  const pageCursors = { ...snapshot.pageCursors }
+  const requests = snapshot.pageCursors?.[id]
+    ? snapshot.requests
+    : snapshot.requests.filter((row) => row.collectionID !== id)
+  if (page.nextCursor) pageCursors[id] = page.nextCursor
+  else delete pageCursors[id]
+  return {
+    ...snapshot,
+    requests: [...requests, ...page.requests],
+    pageCursors,
+    loadedFolders: page.nextCursor ? snapshot.loadedFolders : [...(snapshot.loadedFolders ?? []), id],
+  }
+}
+
+function restoreNavigationPreview() {
+  try {
+    const raw = localStorage.getItem(NAVIGATION_KEY)
+    if (!raw || raw.length > MAX_NAVIGATION_BYTES) return
+    const { folderID, snapshot } = JSON.parse(raw) as {
+      folderID?: string
+      snapshot?: RemoteCollectionIndex
+    }
+    if (snapshot?.schemaVersion !== 1 || snapshot.lazyRequests !== true ||
+        typeof snapshot.revision !== "string" || !Array.isArray(snapshot.collections) ||
+        !Array.isArray(snapshot.requests) || snapshot.requests.length > MAX_CACHED_TITLES ||
+        !snapshot.collections.every((row) => row && typeof row.id === "string" && typeof row.title === "string") ||
+        !snapshot.requests.every((row) => row && typeof row.id === "string" && typeof row.title === "string" &&
+          typeof row.collectionID === "string" && row.collectionID === folderID)) return
+    const folder = typeof folderID === "string" ? folderID : undefined
+    visibleFolderID = folder
+    remoteNavigationPreview.value = {
+      ...snapshot,
+      collections: snapshot.collections.map((row) => ({ ...row, data: {} })),
+      requests: snapshot.requests.map((row) => ({ ...row, endpoint: null })),
+      loadedFolders: folder && snapshot.loadedFolders?.includes(folder) ? [folder] : [],
+      pageCursors: folder && snapshot.pageCursors?.[folder]
+        ? { [folder]: snapshot.pageCursors[folder] } : {},
+    }
+  } catch {
+    // Browser storage is optional for collection navigation.
+  }
+}
+
+export function prepareRemoteCollectionNavigation() {
+  if (!usesRemoteCollectionIndex() || index || openingIndex) return
+  restoreNavigationPreview()
+  // Responses are only installed after workspace persistence has finished.
+  openingIndex = fetchCollectionIndex()
+  void openingIndex.catch(() => {})
+  if (!persistenceStarted) {
+    warmCollectionCache()
+  }
+}
+
+function saveNavigationPreview(snapshot: RemoteCollectionIndex) {
+  const rows = snapshot.requests.filter((row) => row.collectionID === visibleFolderID)
+  const requests = rows.slice(0, MAX_CACHED_TITLES)
+  const last = requests.at(-1)
+  const cursor = visibleFolderID && snapshot.pageCursors?.[visibleFolderID]
+  try {
+    const serialized = JSON.stringify({
+      folderID: visibleFolderID,
+      snapshot: {
+        schemaVersion: 1,
+        revision: snapshot.revision,
+        lazyRequests: true,
+        collections: snapshot.collections.map(({ id, parentID, title, type, orderIndex, updatedOn }) =>
+          ({ id, parentID, title, type, orderIndex, updatedOn, data: {} })),
+        requests: requests.map(({ id, collectionID, title, refID, method, gql, hasResponses, orderIndex, updatedOn }) =>
+          ({ id, collectionID, title, refID, method, gql, hasResponses, orderIndex, updatedOn, endpoint: null })),
+        loadedFolders: visibleFolderID && !cursor && rows.length === requests.length &&
+          (!snapshot.lazyRequests || snapshot.loadedFolders?.includes(visibleFolderID))
+          ? [visibleFolderID] : [],
+        pageCursors: visibleFolderID && last && (rows.length > requests.length || cursor)
+          ? { [visibleFolderID]: { orderIndex: last.orderIndex, id: last.id } } : {},
+      },
+    })
+    if (serialized.length <= MAX_NAVIGATION_BYTES) localStorage.setItem(NAVIGATION_KEY, serialized)
+    else localStorage.removeItem(NAVIGATION_KEY)
+  } catch {
+    // A missing cache does not affect the authoritative collection index.
+  }
+}
+
+export function rememberRemoteNavigationFolder(id: string) {
+  if (!usesRemoteCollectionIndex() || visibleFolderID === id) return
+  visibleFolderID = id
+  // Keep the previous saved page until the newly selected folder has loaded.
+  if (index && (isRemoteFolderLoaded(id) || remoteFolderHasMore(id))) saveNavigationPreview(index)
+}
+
+export function rememberRemoteRequestFolder(id: string) {
+  const folderID = requestIndex.get(id)?.collectionID
+  if (folderID) rememberRemoteNavigationFolder(folderID)
+}
 
 export function buildRemoteCollectionTree(snapshot: RemoteCollectionIndex, preserved = new Map<string, Request>()): HoppCollection[] {
   const folders = new Map<string, HoppCollection>()
@@ -157,6 +298,11 @@ function install(snapshot: RemoteCollectionIndex) {
   requestPaths = paths
   if (installTree) installTree(tree)
   else runDispatchWithOutSyncing(() => setRESTCollections(tree))
+  if (!remoteCollectionIndexLoaded.value) performance.mark("workbench-directory-ready")
+  remoteCollectionIndexLoaded.value = true
+  signalFirstIndex()
+  remoteNavigationPreview.value = undefined
+  saveNavigationPreview(snapshot)
 }
 
 export async function refreshRemoteCollectionIndex(): Promise<void> {
@@ -164,17 +310,36 @@ export async function refreshRemoteCollectionIndex(): Promise<void> {
   refresh ??= (async () => {
     try {
       const ticket = ++generation
-      const response = await axios.get<RemoteCollectionIndex>(`${base()}/index`, {
-        params: { lazy: 1 },
-        adapter: "fetch", withCredentials: false,
-        headers: { ...headers, ...(index ? { "If-None-Match": `W/"${index.revision}"` } : {}) },
-        validateStatus: (status) => status === 200 || status === 304,
-      })
+      const initial = openingIndex
+      openingIndex = undefined
+      const response = await (initial ?? fetchCollectionIndex(index?.revision))
       setDetailBatchSize(response.headers?.["x-workbench-detail-batch-size"])
       if (response.status === 304 && !index)
         throw new Error("集合索引尚未加载")
-      if (response.status !== 304 && ticket === generation && response.data.revision !== index?.revision)
-        install(response.data)
+      if (response.status !== 304 && ticket === generation && response.data.revision !== index?.revision) {
+        const preview = remoteNavigationPreview.value
+        let snapshot = response.data
+        // The server revision covers both directory structure and request titles.
+        if (snapshot.lazyRequests && preview && preview.revision === snapshot.revision) {
+          snapshot = {
+            ...snapshot,
+            requests: preview.requests,
+            loadedFolders: preview.loadedFolders,
+            pageCursors: preview.pageCursors,
+          }
+        } else {
+          const folder = visibleFolderID
+          if (snapshot.lazyRequests && folder && snapshot.collections.some((row) => row.id === folder)) {
+            try {
+              await reserveFolderRequest()
+              snapshot = withFolderPage(snapshot, folder, await fetchFolderPage(folder, snapshot))
+            } catch {
+              // Install the index so the current directory can retry against its new revision.
+            }
+          }
+        }
+        if (ticket === generation) install(snapshot)
+      }
       remoteCollectionIndexError.value = null
     } catch (error) {
       remoteCollectionIndexError.value = error instanceof Error ? error.message : "集合读取失败"
@@ -186,6 +351,7 @@ export async function refreshRemoteCollectionIndex(): Promise<void> {
 
 export async function initRemoteCollectionIndex() {
   if (index) { await refreshRemoteCollectionIndex(); return }
+  if (!openingIndex) prepareRemoteCollectionNavigation()
   if (!persistenceStarted) {
     persistenceStarted = true
     const saved = await readCollectionCache<HoppCollection[]>("index", "pending")
@@ -238,16 +404,9 @@ export function ensureRemoteFolder(id: string, all = false, signal?: AbortSignal
         await reserveFolderRequest(signal)
         const current: RemoteCollectionIndex | undefined = index
         if (!current?.lazyRequests || loadedFolderIDs.has(id)) return
-        const cursor = current.pageCursors?.[id]
-        let result: { data: { revision: string; requests: RemoteCollectionIndex["requests"];
-          nextCursor: { orderIndex: number; id: string } | null } }
+        let page: FolderPage
         try {
-          result = await axios.get(`${base()}/folders/${encodeURIComponent(id)}/requests`, {
-            headers, adapter: "fetch", withCredentials: false, signal,
-            params: { revision: current.revision,
-              ...(cursor ? { cursorOrder: cursor.orderIndex, cursorID: cursor.id } : {}) },
-          })
-          if (result.data.revision !== current.revision) throw new Error("目录版本已变化")
+          page = await fetchFolderPage(id, current, signal)
         } catch (error) {
           if (axios.isAxiosError(error) && error.response?.status === 409) {
             await refreshRemoteCollectionIndex()
@@ -266,19 +425,7 @@ export function ensureRemoteFolder(id: string, all = false, signal?: AbortSignal
         if (latest.loadedFolders?.includes(id)) return
         // Other folders can complete while this page is in flight; merge into
         // the latest snapshot without discarding their data.
-        const nextCursors = { ...latest.pageCursors }
-        if (result.data.nextCursor) nextCursors[id] = result.data.nextCursor
-        else delete nextCursors[id]
-        const next = {
-          ...latest,
-          requests: [...latest.requests.filter((row) => row.collectionID !== id),
-            ...(cursor ? latest.requests.filter((row) => row.collectionID === id) : []),
-            ...result.data.requests],
-          pageCursors: nextCursors,
-          loadedFolders: result.data.nextCursor ? (latest.loadedFolders ?? [])
-            : [...(latest.loadedFolders ?? []), id],
-        }
-        install(next)
+        install(withFolderPage(latest, id, page))
         return
       }
       if (limited && folderCooldownUntil > Date.now()) {
@@ -312,6 +459,16 @@ function parseDetail(row: Detail): Request {
   const parsed = gql ? HoppGQLRequest.safeParse(data) : HoppRESTRequest.safeParse(data)
   if (parsed.type !== "ok") throw new Error("接口详情格式不正确")
   return parsed.value
+}
+
+async function readRequestDetail(id: string) {
+  const { data } = await axios.get<Detail>(`${base()}/requests/${encodeURIComponent(id)}`, {
+    headers, adapter: "fetch", withCredentials: false,
+  })
+  if (data.id !== id) throw new Error("接口详情与请求不匹配")
+  const detail = { revision: data.updatedOn, request: parseDetail(data), collectionID: data.collectionID }
+  loaded.set(id, detail)
+  return detail
 }
 
 function applySingleDetail(id: string, detail: Request): boolean {
@@ -368,10 +525,31 @@ export function remoteRequestLocation(request: Pick<Request, "id" | "_ref_id">):
   return visit(restCollectionStore.value.state)
 }
 
+export function remoteCollectionLocation(target: Pick<HoppCollection, "id" | "_ref_id">) {
+  const visit = (
+    folders: HoppCollection[],
+    parent = ""
+  ): { path: string; collection: HoppCollection } | undefined => {
+    for (const [index, collection] of folders.entries()) {
+      const path = parent ? `${parent}/${index}` : String(index)
+      if ((target.id && collection.id === target.id) ||
+          (target._ref_id && collection._ref_id === target._ref_id)) return { path, collection }
+      const nested = visit(collection.folders, path)
+      if (nested) return nested
+    }
+  }
+  return visit(restCollectionStore.value.state)
+}
+
 /** Restore navigation by stable identity, loading only pages needed to find it. */
 export async function ensureRemoteRequestLocation(
   request: Pick<Request, "id" | "_ref_id">,
-  options: { folderPath?: string; canLoad?: (folderPath: string) => boolean; recoverDetached?: boolean } = {},
+  options: {
+    folderPath?: string
+    knownFolderID?: string
+    canLoad?: (folderPath: string) => boolean
+    recoverDetached?: boolean
+  } = {},
 ) {
   if (refresh) await refresh
   let location = remoteRequestLocation(request)
@@ -382,8 +560,8 @@ export async function ensureRemoteRequestLocation(
     if (!entry || (request._ref_id || request.id) !== (entry.refID || entry.id)) return
   }
   if (location || !usesLazyRemoteCollections()) return location
-  let folderID: string | undefined
-  if (request.id) {
+  let folderID = options.knownFolderID
+  if (request.id && !folderID) {
     // The saved positional path may be stale after folders are reordered or
     // requests move. The detail endpoint supplies the authoritative folder.
     try {
@@ -397,7 +575,7 @@ export async function ensureRemoteRequestLocation(
       if (axios.isAxiosError(error) && error.response?.status === 404) return
       throw error
     }
-  } else if (request._ref_id && options.folderPath) {
+  } else if (!folderID && !request.id && request._ref_id && options.folderPath) {
     let folders = restCollectionStore.value.state
     for (const part of options.folderPath.split("/")) {
       const folder = folders[Number(part)]
@@ -424,7 +602,7 @@ export async function ensureRemoteRequestLocation(
   return location
 }
 
-export function ensureRemoteRequest(request: Request): Promise<Request> {
+export function ensureRemoteRequest(request: Request, waitForPreviewIndex?: () => Promise<void>): Promise<Request> {
   if (!isCollectionRequestSummary(request)) return Promise.resolve(request)
   const id = request.id
   const existing = pending.get(id)
@@ -432,6 +610,15 @@ export function ensureRemoteRequest(request: Request): Promise<Request> {
   const task = (async () => {
     remoteRequestLoading.add(id)
     try {
+      if (waitForPreviewIndex) {
+        // The cached title can initiate the read; the live tree sets permissions,
+        // inherited settings and the position required for an editable tab.
+        const detail = await readRequestDetail(id)
+        await Promise.race([firstIndexReady, waitForPreviewIndex()])
+        if (!index) throw new Error("集合目录尚未同步，请重试")
+        if (!await ensureRemoteRequestLocation(detail.request, { knownFolderID: detail.collectionID }))
+          throw new Error("接口已不在当前目录中")
+      }
       // Wait for an in-flight index refresh before using its revision.
       if (refresh) await refresh
       const entry = requestIndex.get(id)
@@ -443,15 +630,11 @@ export function ensureRemoteRequest(request: Request): Promise<Request> {
         // Validate the in-memory detail before using it.
         try {
           detail = parseDetail({ id, title: request.name, collectionID: "", request: cached.request, updatedOn: cached.revision })
-          loaded.set(id, { revision: cached.revision, request: detail })
+          loaded.set(id, { ...cached, request: detail })
         } catch { /* Ignore a corrupt cache and obtain the authoritative detail. */ }
       }
       if (!detail) {
-        const response = await axios.get<Detail>(`${base()}/requests/${encodeURIComponent(id)}`, { headers, adapter: "fetch", withCredentials: false })
-        if (response.data.id !== id) throw new Error("接口详情与请求不匹配")
-        detail = parseDetail(response.data)
-        const value = { revision: response.data.updatedOn, request: detail }
-        loaded.set(id, value)
+        detail = (await readRequestDetail(id)).request
       }
       if (!applySingleDetail(id, detail)) applyDetails(new Map([[id, detail]]))
       return detail

@@ -17,6 +17,7 @@ import {
 import { workbenchEvents } from '../workbench-events';
 import { object } from './contract';
 import { capacityLimit } from 'src/capacity/capacity.service';
+import { automationReportKind as reportKind, encodeAutomationSummary } from './automation-report';
 import {
   assertFeishuResponse,
   feishuWebhookBody,
@@ -26,7 +27,6 @@ import {
 const settingsKind = 'automation_webhook_settings';
 const channelKind = 'automation_notification_channel';
 const deliveryKind = 'automation_webhook_delivery';
-const reportKind = 'automation_report';
 const encode = (value: unknown) => encrypt(JSON.stringify(value));
 const decode = (value: string) => JSON.parse(decrypt(value));
 type Settings = {
@@ -537,6 +537,7 @@ export class AutomationWebhookService {
           ownerUid,
           kind: reportKind,
           value: encode(report),
+          runSummary: encodeAutomationSummary(report),
         },
       });
     }

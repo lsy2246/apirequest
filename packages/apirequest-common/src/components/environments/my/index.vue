@@ -81,6 +81,7 @@
       </template>
     </HoppSmartPlaceholder>
     <EnvironmentsMyDetails
+      v-if="showModalDetails"
       :show="showModalDetails"
       :action="action"
       :editing-environment-index="editingEnvironmentIndex"
@@ -97,7 +98,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, defineAsyncComponent } from "vue";
+const EnvironmentsMyDetails = defineAsyncComponent(() => import("./Details.vue"))
 import { environments$ } from "~/newstore/environments";
 import { useColorMode } from "~/composables/theming";
 import { useReadonlyStream } from "@composables/stream";

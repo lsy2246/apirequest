@@ -1,5 +1,9 @@
 <template>
-  <fieldset class="min-w-0 space-y-3" data-testid="automation-case-selector">
+  <fieldset
+    class="min-w-0 space-y-3"
+    data-testid="automation-case-selector"
+    :aria-busy="selectingGroup"
+  >
     <legend class="font-semibold">{{ t("automation_cases.title") }}</legend>
     <div class="flex flex-wrap items-center gap-2">
       <label class="min-w-0 flex-1">
@@ -30,21 +34,20 @@
             selectedVisibleCount < selectableIDs.length
           "
           :disabled="!selectableIDs.length"
+          :aria-label="remote && !filtering ? t('automation_cases.select_loaded') : undefined"
+          :aria-disabled="selectingGroup || undefined"
+          @click="preventSelectionWhilePending"
           @change="toggleIDs(selectableIDs)"
         />
-        <span
-          >{{
-            t(
-              filtering
-                ? "automation_cases.select_filtered"
-                : "collection_runner.select_all"
-            )
-          }}
-          · {{ selectedVisibleCount }} / {{ selectableIDs.length }}</span
-        >
+        <span data-testid="automation-case-selection-count">
+          <template v-if="filtering || !remote">
+            {{ t(filtering ? "automation_cases.select_filtered" : "collection_runner.select_all") }} ·
+          </template>
+          {{ selectedVisibleCount }} / {{ selectableIDs.length }}
+        </span>
       </label>
       <div class="flex gap-3 text-secondaryLight">
-        <button type="button" @click="expandAll">
+        <button v-if="!remote" type="button" @click="expandAll">
           {{ t("automation_cases.expand_all") }}
         </button>
         <button type="button" @click="collapseAll">
@@ -64,11 +67,14 @@
           :style="{ paddingInlineStart: `${8 + row.depth * 18}px` }"
         >
           <button
-            v-if="row.node.children.length"
+            v-if="
+              row.node.children.length || canLoadFolder(row.node.key)
+            "
             type="button"
             class="flex h-8 w-6 shrink-0 items-center justify-center text-secondaryLight"
             :aria-label="row.node.name"
             :aria-expanded="isExpanded(row.node.key)"
+            :aria-busy="row.node.kind === 'folder' && loadingFolders?.has(folderID(row.node.key))"
             @click="toggleExpanded(row.node.key)"
           >
             <IconChevronRight
@@ -80,17 +86,19 @@
           <label
             class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-2"
             :class="{
-              'cursor-default text-secondaryLight': !row.node.caseIDs.length,
+              'cursor-default text-secondaryLight': !row.node.caseIDs.length && !canSelectGroup(row),
             }"
           >
             <input
               type="checkbox"
               :aria-label="row.node.name"
               :data-node-key="row.node.key"
-              :checked="isChecked(row.node)"
-              :indeterminate="isMixed(row.node)"
-              :disabled="!caseIDsForNode(row.node).length"
-              @change="toggleIDs(caseIDsForNode(row.node))"
+              :checked="groupChecked(row)"
+              :indeterminate="selectedCount(row.node) > 0 && !groupChecked(row)"
+              :disabled="!canSelectGroup(row) && !caseIDsForNode(row.node).length"
+              :aria-disabled="selectingGroup || undefined"
+              @click="selectIncompleteGroup($event, row)"
+              @change="!canSelectGroup(row) && toggleIDs(caseIDsForNode(row.node))"
             />
             <IconFolder
               v-if="row.node.kind === 'folder'"
@@ -117,7 +125,7 @@
               >{{ row.node.timeoutMs }} ms</span
             >
             <span
-              v-if="row.node.kind !== 'case'"
+              v-if="row.node.kind !== 'case' && (row.node.caseIDs.length || row.complete)"
               class="shrink-0 text-tiny text-secondaryLight"
               >{{
                 row.node.caseIDs.length
@@ -128,15 +136,21 @@
           </label>
         </li>
       </ul>
-      <p v-else class="p-4 text-sm text-secondaryLight">
+      <p v-else-if="!searching" class="p-4 text-sm text-secondaryLight">
         {{ t("automation_cases.no_matches") }}
       </p>
     </div>
     <p class="text-xs leading-relaxed text-secondaryLight">
       {{ t("automation_cases.help") }}
     </p>
-    <p v-if="!selected.length" class="text-xs text-secondaryLight">
-      {{ t("automation_cases.empty") }}
+    <p role="status" class="min-h-5 text-xs leading-5 text-secondaryLight">
+      <template v-if="selectingGroup">
+        {{ t("automation_cases.selecting_group") }}
+      </template>
+      <template v-else-if="searching">{{ t("state.loading") }}</template>
+      <template v-else-if="!selected.length">
+        {{ t("automation_cases.empty") }}
+      </template>
     </p>
   </fieldset>
 </template>
@@ -147,6 +161,7 @@ import { computed, ref, watch } from "vue"
 import type { HoppCollection } from "@apirequest/data"
 import {
   automationCaseTree,
+  type AutomationCaseGroup,
   type RequestCaseSummary,
   type AutomationCaseNode,
 } from "~/helpers/request-cases/automation"
@@ -159,8 +174,21 @@ const props = defineProps<{
   collections: HoppCollection[]
   cases: Readonly<Record<string, readonly RequestCaseSummary[]>>
   modelValue?: string[]
+  remote?: boolean
+  complete?: boolean
+  loadedFolders?: ReadonlySet<string>
+  loadedRequests?: ReadonlySet<string>
+  loadingFolders?: ReadonlySet<string>
+  failedFolders?: ReadonlySet<string>
+  searching?: boolean
+  selectingGroup?: boolean
 }>()
-const emit = defineEmits<{ (e: "update:modelValue", ids: string[]): void }>()
+const emit = defineEmits<{
+  (e: "update:modelValue", ids: string[]): void
+  (e: "browse-folder", id: string): void
+  (e: "search", query: string): void
+  (e: "select-group", group: AutomationCaseGroup): void
+}>()
 const t = useI18n()
 const search = ref("")
 const onlySelected = ref(false)
@@ -181,15 +209,47 @@ const caseIDsForNode = (node: AutomationCaseNode) =>
     : node.caseIDs
 const selectedCount = (node: AutomationCaseNode) =>
   caseIDsForNode(node).filter((id) => selection.value.has(id)).length
-const isChecked = (node: AutomationCaseNode) =>
+const allSelected = (node: AutomationCaseNode) =>
   caseIDsForNode(node).length > 0 &&
   selectedCount(node) === caseIDsForNode(node).length
-const isMixed = (node: AutomationCaseNode) =>
-  selectedCount(node) > 0 && !isChecked(node)
-const filtering = computed(() => !!search.value.trim() || onlySelected.value)
+const query = computed(() => search.value.trim().toLocaleLowerCase())
+const matchesQuery = (node: AutomationCaseNode) =>
+  !!query.value && node.name.toLocaleLowerCase().includes(query.value)
+const filtering = computed(() => !!query.value || onlySelected.value)
+type CaseRow = {
+  node: AutomationCaseNode
+  depth: number
+  complete: boolean
+  groupMatch: boolean
+}
+const canSelectGroup = (row: CaseRow) =>
+  !!props.remote && !row.complete && !onlySelected.value &&
+  (!query.value || row.groupMatch)
+const groupChecked = (row: CaseRow) =>
+  !canSelectGroup(row) && allSelected(row.node)
+function preventSelectionWhilePending(event: MouseEvent) {
+  if (props.selectingGroup) event.preventDefault()
+}
+function selectIncompleteGroup(event: MouseEvent, row: CaseRow) {
+  preventSelectionWhilePending(event)
+  const { kind, key } = row.node
+  if (event.defaultPrevented || !canSelectGroup(row) || kind === "case") return
+  event.preventDefault()
+  emit("select-group", { kind, id: key.slice(kind.length + 1) })
+}
 const isExpanded = (key: string) =>
   filtering.value ? !filterCollapsed.value.has(key) : expanded.value.has(key)
+const folderID = (key: string) => key.slice("folder:".length)
+const canLoadFolder = (key: string) =>
+  props.remote && !props.complete && key.startsWith("folder:") &&
+  !props.loadedFolders?.has(folderID(key))
 function toggleExpanded(key: string) {
+  if (canLoadFolder(key) && props.failedFolders?.has(folderID(key)) && isExpanded(key)) {
+    emit("browse-folder", folderID(key))
+    return
+  }
+  if (canLoadFolder(key) && !isExpanded(key))
+    emit("browse-folder", folderID(key))
   if (filtering.value) {
     const next = new Set(filterCollapsed.value)
     if (!next.delete(key)) next.add(key)
@@ -226,42 +286,67 @@ function collapseAll() {
 watch([search, onlySelected], () => {
   filterCollapsed.value = new Set()
 })
+watch(search, (value) => {
+  if (props.remote && !props.complete) emit("search", value.trim())
+})
 watch(
   () => props.collections,
   () => {
-    if (!expanded.value.size)
+    if ((!props.remote || props.complete) && !expanded.value.size)
       expanded.value = new Set(tree.value.map((node) => node.key))
   },
   { immediate: true }
 )
-const query = computed(() => search.value.trim().toLocaleLowerCase())
 const matches = (node: AutomationCaseNode, ancestorMatch = false): boolean => {
   if (onlySelected.value && !node.caseIDs.some((id) => selection.value.has(id)))
     return false
   return (
     !query.value ||
     ancestorMatch ||
-    node.name.toLocaleLowerCase().includes(query.value) ||
+    matchesQuery(node) ||
     node.children.some((child) => matches(child))
   )
 }
+const completeFolders = computed(() => {
+  const complete = new Set<string>()
+  const visit = (node: AutomationCaseNode): boolean => {
+    const children = node.children.filter(({ kind }) => kind === "folder")
+    const childrenLoaded = children.map(visit).every(Boolean)
+    if (props.loadedFolders?.has(folderID(node.key)) && childrenLoaded) {
+      complete.add(node.key)
+      return true
+    }
+    return false
+  }
+  if (props.remote && !props.complete) tree.value.forEach(visit)
+  return complete
+})
 const rows = computed(() => {
-  const result: { node: AutomationCaseNode; depth: number }[] = []
+  const result: CaseRow[] = []
   const visit = (
     nodes: AutomationCaseNode[],
     depth: number,
-    ancestorMatch = false
+    ancestorMatch = false,
+    parentLoaded = false
   ) => {
     for (const node of nodes) {
       if (!matches(node, ancestorMatch)) continue
-      result.push({ node, depth })
+      const groupMatch = ancestorMatch || matchesQuery(node)
+      result.push({
+        node,
+        depth,
+        groupMatch,
+        complete: node.kind === "case" || !props.remote || !!props.complete ||
+          (node.kind === "folder"
+            ? completeFolders.value.has(node.key)
+            : parentLoaded || !!props.loadedRequests?.has(node.key.slice("request:".length))),
+      })
       if (isExpanded(node.key))
         visit(
           node.children,
           depth + 1,
-          ancestorMatch ||
-            (!!query.value &&
-              node.name.toLocaleLowerCase().includes(query.value))
+          groupMatch,
+          props.loadedFolders?.has(folderID(node.key))
         )
     }
   }
@@ -276,12 +361,7 @@ const selectableIDs = computed(() =>
           for (const node of nodes) {
             if (!matches(node, ancestorMatch)) continue
             if (node.kind === "case") result.push(...node.caseIDs)
-            visit(
-              node.children,
-              ancestorMatch ||
-                (!!query.value &&
-                  node.name.toLocaleLowerCase().includes(query.value))
-            )
+            visit(node.children, ancestorMatch || matchesQuery(node))
           }
         }
         visit(tree.value)
@@ -293,6 +373,7 @@ const selectedVisibleCount = computed(
   () => selectableIDs.value.filter((id) => selection.value.has(id)).length
 )
 function toggleIDs(ids: string[]) {
+  if (props.selectingGroup) return
   const next = new Set(selected.value)
   const remove = ids.length > 0 && ids.every((id) => next.has(id))
   ids.forEach((id) => (remove ? next.delete(id) : next.add(id)))

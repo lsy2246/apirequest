@@ -1,14 +1,36 @@
-import { HoppModule, HOPP_MODULES } from ".";
-import { createRouter, createWebHistory, RouteLocationNormalized } from "vue-router";
-import { setupLayouts } from "virtual:generated-layouts";
-import generatedRoutes from "virtual:generated-pages";
-import { readonly, ref } from "vue";
-import { platform } from "~/platform";
+import { HoppModule, HOPP_MODULES } from "."
+import {
+  createRouter,
+  createWebHistory,
+  loadRouteLocation,
+  RouteLocationNormalized,
+} from "vue-router"
+import { setupLayouts } from "virtual:generated-layouts"
+import generatedRoutes from "virtual:generated-pages"
+import { readonly, ref } from "vue"
+import { platform } from "~/platform"
+import { useToast } from "@composables/toast"
+import { getI18n } from "./i18n"
+import { completePageProgress, startPageProgress } from "./loadingbar"
+import { getService } from "./dioc"
+import { InitializationService } from "~/services/initialization.service"
+import { prepareRemoteCollectionNavigation } from "~/helpers/remote-collections"
+import { workbenchNavigationItems } from "~/helpers/workbench-navigation-items"
+import { prepareRequestOption } from "~/helpers/request-option-components"
+import { prepareAutomationReports, prepareWorkbenchPage } from "~/helpers/workbench-page-data"
+import type { WorkbenchReport } from "~/composables/workbenchReports"
+
+declare module "vue-router" {
+  interface RouteMeta {
+    automationReports?: Promise<WorkbenchReport[]>
+  }
+}
 
 const routes = [
   ...setupLayouts(generatedRoutes),
   { path: "/load-test", redirect: "/" },
 ]
+const ROUTE_LOAD_TIMEOUT_MS = 15_000
 
 /**
  * A reactive value signifying whether we are currently navigating
@@ -45,13 +67,111 @@ export default <HoppModule>{
       history: createWebHistory(),
       routes,
     })
+    const toast = useToast()
+    let pendingNavigation:
+      | {
+          to: RouteLocationNormalized
+          timeout: ReturnType<typeof setTimeout>
+          errorToast?: ReturnType<typeof toast.error>
+        }
+      | undefined
+
+    function finishLoading() {
+      clearTimeout(pendingNavigation?.timeout)
+      _isLoadingInitialRoute.value = false
+      completePageProgress()
+    }
+
+    function dismissNavigationError() {
+      if (pendingNavigation?.errorToast !== undefined) {
+        toast.dismiss(pendingNavigation.errorToast)
+      }
+    }
+
+    function showNavigationError(to: RouteLocationNormalized) {
+      if (pendingNavigation?.to !== to) return
+
+      finishLoading()
+      if (pendingNavigation.errorToast !== undefined) return
+
+      const t = getI18n()
+      pendingNavigation.errorToast = toast.error(t("app.route_load_failed"), {
+        duration: Infinity,
+        action: {
+          label: t("app.reload"),
+          onClick: () => window.location.reload(),
+        },
+      })
+    }
 
     router.beforeEach(async (to, from) => {
       if (platform.localDesktop && !to.matched.length) return "/"
 
+      clearTimeout(pendingNavigation?.timeout)
+      dismissNavigationError()
+      pendingNavigation = {
+        to,
+        timeout: setTimeout(
+          () => showNavigationError(to),
+          ROUTE_LOAD_TIMEOUT_MS
+        ),
+      }
       _isLoadingInitialRoute.value = isInitialRoute(from)
+      if (to.path !== from.path) startPageProgress(500)
 
       const onBeforeRouteChangePromises: Promise<any>[] = []
+      const automationOverview = to.path === "/automation" && !to.query.report && !to.query.run
+
+      if (import.meta.env.VITE_WORKBENCH_WEB &&
+          workbenchNavigationItems.some(({ to: path }) => path === to.path)) {
+        onBeforeRouteChangePromises.push(
+          getService(InitializationService).waitForRequestContext()
+        )
+      }
+
+      if (import.meta.env.VITE_WORKBENCH_WEB &&
+          ["/automation", "/mock", "/history", "/ai-access", "/capture"].includes(to.path) &&
+          (to.path !== "/automation" || automationOverview)) {
+        const preparation = prepareWorkbenchPage(to.path, to.query)
+          ?.catch((error) => console.error("Unable to prepare page data", error))
+        if (automationOverview) {
+          if (preparation) to.meta.automationReports = prepareAutomationReports()
+          onBeforeRouteChangePromises.push(loadRouteLocation(to))
+        } else if (preparation) {
+          onBeforeRouteChangePromises.push(preparation)
+        }
+      }
+
+      if (
+        import.meta.env.VITE_WORKBENCH_WEB &&
+        (automationOverview || ["/", "/documentation"].includes(to.path))
+      ) {
+        prepareRemoteCollectionNavigation()
+        const collections = getService(InitializationService).ensureWorkspaceCollections()
+        if (automationOverview) {
+          void collections.catch((error) => console.error("Unable to load workspace collections", error))
+        } else {
+          onBeforeRouteChangePromises.push(collections)
+        }
+      }
+
+      if (
+        import.meta.env.VITE_WORKBENCH_WEB &&
+        (to.path === "/" ||
+          to.path === "/oauth" ||
+          (to.path === "/automation" && typeof to.query.run === "string"))
+      ) {
+        onBeforeRouteChangePromises.push(
+          getService(InitializationService).ensureWorkspaceTabs().then(async () => {
+            if (to.path !== "/") return
+            const { WorkspaceTabsService } = await import("~/services/tab/workspace-tabs")
+            const document = getService(WorkspaceTabsService).currentActiveTab.value?.document
+            if (document?.type === "request" &&
+                (!document.requestModePreference || document.requestModePreference === "debug"))
+              await prepareRequestOption(document.optionTabPreference)
+          })
+        )
+      }
 
       HOPP_MODULES.forEach((mod) => {
         const res = mod.onBeforeRouteChange?.(to, from, router)
@@ -65,13 +185,22 @@ export default <HoppModule>{
       await Promise.all(onBeforeRouteChangePromises)
     })
 
+    router.onError((error, to) => {
+      console.error(error)
+      showNavigationError(to)
+    })
+
     // Instead of this a better architecture is for the router
     // module to expose a stream of router events that can be independently
     // subbed to
     router.afterEach((to) => {
-      platform.analytics?.logPageView(to.fullPath)
+      if (pendingNavigation?.to === to) {
+        finishLoading()
+        dismissNavigationError()
+        pendingNavigation = undefined
+      }
 
-      _isLoadingInitialRoute.value = false
+      platform.analytics?.logPageView(to.fullPath)
 
       HOPP_MODULES.forEach((mod) => {
         mod.onAfterRouteChange?.(to, router)

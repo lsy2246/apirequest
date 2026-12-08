@@ -14,9 +14,15 @@ import Layouts from "vite-plugin-vue-layouts"
 import IconResolver from "unplugin-icons/resolver"
 import { FileSystemIconLoader } from "unplugin-icons/loaders"
 import * as path from "path"
+import { readdir, readFile, writeFile } from "node:fs/promises"
+import { promisify } from "node:util"
+import { brotliCompress, constants, gzip } from "node:zlib"
 import Unfonts from "unplugin-fonts/vite"
 import ImportMetaEnv from "@import-meta-env/unplugin"
 import { workbenchCapture } from "./capture/plugin"
+import { workbenchNavigationItems } from "../apirequest-common/src/helpers/workbench-navigation-items"
+import { icons as navigationIcons } from "@iconify-json/lucide"
+import { workbench, workbench_capture, workbench_mcp, tab, navigation } from "../apirequest-common/locales/cn.json"
 
 const nativeBuild = process.env.WORKBENCH_NATIVE_BUILD === "true"
 const ENV = nativeBuild
@@ -33,6 +39,7 @@ const captureEnabled =
   !nativeBuild &&
   !!captureEnv.APIREQUEST_CAPTURE_EXECUTABLE &&
   !!captureEnv.APIREQUEST_CAPTURE_CA_DIR
+const webCaptureEnabled = captureEnabled || ENV.VITE_WORKBENCH_CAPTURE === "true"
 
 function canonicalLocalWorkspace(): Plugin {
   return {
@@ -84,10 +91,9 @@ export default defineConfig({
   define: {
     // For 'util' polyfill required by dep of '@apidevtools/swagger-parser'
     "process.env": {},
+    "import.meta.env.VITE_WORKBENCH_WEB": JSON.stringify(!nativeBuild),
     "import.meta.env.VITE_WORKBENCH_NATIVE": JSON.stringify(nativeBuild),
-    "import.meta.env.VITE_WORKBENCH_CAPTURE": JSON.stringify(
-      captureEnabled || ENV.VITE_WORKBENCH_CAPTURE === "true"
-    ),
+    "import.meta.env.VITE_WORKBENCH_CAPTURE": JSON.stringify(webCaptureEnabled),
     "process.platform": '"browser"',
   },
   server: {
@@ -344,8 +350,17 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         navigateFallback: undefined,
-        globIgnores: ["**/*.html"],
+        globIgnores: ["**/*.html", "**/assets/**"],
         runtimeCaching: [{
+          urlPattern: ({ url, sameOrigin, request }) => sameOrigin &&
+            url.pathname.startsWith("/assets/") &&
+            ["script", "style", "font", "worker"].includes(request.destination),
+          handler: "CacheFirst",
+          options: {
+            cacheName: "apirequest-immutable-assets",
+            expiration: { maxEntries: 96, maxAgeSeconds: 7 * 24 * 3600 },
+          },
+        }, {
           urlPattern: ({ request, url }) => request.mode === "navigate" &&
             !/^\/(?:v1|graphql|mock|health|assets)(?:\/|$)/.test(url.pathname),
           handler: "NetworkFirst",
@@ -369,8 +384,155 @@ export default defineConfig({
         ],
       },
     }),
+    {
+      name: "workbench-first-paint",
+      apply: "build",
+      transformIndexHtml: {
+        order: "post",
+        async handler(html, context) {
+          if (nativeBuild) return html
+
+          const [template, startupCSS, navCSS] = await Promise.all(
+            [
+              "workbench-startup.html",
+              "workbench-startup.css",
+              "../apirequest-common/assets/scss/workbench-navigation.css",
+            ].map((file) => readFile(path.resolve(__dirname, file), "utf8"))
+          )
+          const labels = { workbench, workbench_capture, workbench_mcp, tab, navigation }
+          const escapeHTML = (value: string) =>
+            value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;")
+          const links = workbenchNavigationItems
+            .filter((item) => !("capture" in item) || webCaptureEnabled)
+            .map(({ to, icon, label }) => {
+              const [group, key] = label.split(".")
+              const translations: Record<string, unknown> = labels[group as keyof typeof labels]
+              const name = translations[key]
+              if (typeof name !== "string") throw new Error(`Missing startup navigation label: ${label}`)
+              const { body, width, height } = navigationIcons.icons[icon]
+              return `<a href="${to}" class="workbench-nav-link"><svg viewBox="0 0 ${width ?? navigationIcons.width} ${height ?? navigationIcons.height}" width="19" height="19" aria-hidden="true">${body}</svg><span>${escapeHTML(name)}</span></a>`
+            })
+            .join("")
+          const startup = template
+            .replace("{{nav-label}}", () => escapeHTML(workbench.navigation))
+            .replace("{{nav-links}}", () => links)
+
+          const bundle = context.bundle ?? {}
+          const pageAssets: Record<string, string[]> = {}
+          for (const chunk of Object.values(bundle)) {
+            if (chunk.type !== "chunk") continue
+            const pages = chunk.moduleIds.flatMap((id) => {
+              const page = normalizePath(id).match(
+                /\/apirequest-common\/src\/pages\/([^?]+)\.vue(?:\?|$)/
+              )?.[1]
+              return page && !page.includes("__tests__") ? [page] : []
+            })
+            if (!pages.length) continue
+            const assets = new Set<string>()
+            const collect = (file: string) => {
+              if (assets.has(file)) return
+              const dependency = bundle[file]
+              if (dependency?.type !== "chunk") return
+              assets.add(file)
+              dependency.imports.forEach(collect)
+            }
+            collect(chunk.fileName)
+            for (const page of pages) {
+              pageAssets[page === "index" ? "/" : `/${page}`] = [...assets]
+            }
+          }
+          const preloadPage = `<script>(() => {
+            const pages = ${JSON.stringify(pageAssets)}
+            let path = location.pathname.replace(/\\/$/, "") || "/"
+            if (path === "/load-test") path = "/"
+            if (/^\\/view\\/[^/]+\\/[^/]+$/.test(path)) path = "/view/_id/_version"
+            for (const file of pages[path] || pages["/_"] || []) {
+              const link = document.createElement("link")
+              link.rel = "modulepreload"
+              link.href = "/" + file
+              link.crossOrigin = ""
+              document.head.append(link)
+            }
+          })()</script>`
+
+          const tabWorker = Object.keys(context.bundle ?? {}).find((file) =>
+            /^assets\/workspace-tabs-restore\.worker-[\w-]+\.js$/.test(file)
+          )
+          const restoreTabs = tabWorker
+            ? `<script>(() => {
+                try {
+                  const path = location.pathname
+                  const page = path.endsWith("/") ? path.slice(0, -1) : path
+                  if (page && page !== "/load-test" && page !== "/oauth" &&
+                      !(page === "/automation" && new URLSearchParams(location.search).has("run"))) return
+                  if (typeof Worker !== "function" || typeof indexedDB === "undefined") return
+                  window.__WORKBENCH_TAB_DATABASE__ = new Promise((resolve) => {
+                    const request = indexedDB.open("apirequest-workspace-tabs", 2)
+                    request.onupgradeneeded = () => {
+                      if (!request.result.objectStoreNames.contains("tabs")) request.result.createObjectStore("tabs")
+                    }
+                    request.onsuccess = () => {
+                      request.result.onversionchange = () => request.result.close()
+                      resolve(request.result)
+                    }
+                    request.onerror = () => resolve()
+                  })
+                  const worker = new Worker(${JSON.stringify("/" + tabWorker)}, { type: "module" })
+                  performance.mark("workbench-tabs-worker-start")
+                  window.__WORKBENCH_TAB_RESTORE__ = new Promise((resolve) => {
+                    const finish = (result) => {
+                      worker.terminate()
+                      performance.mark("workbench-tabs-worker-end")
+                      resolve(result)
+                    }
+                    worker.onmessage = (event) => finish(event.data)
+                    worker.onerror = worker.onmessageerror = () => finish()
+                    worker.postMessage({
+                      tab: page === "/automation" ? new URLSearchParams(location.search).get("run") : undefined,
+                      page: page === "/automation" ? undefined : "request",
+                    })
+                  })
+                } catch {}
+              })()</script>`
+            : ""
+
+          html = html.replace(/<link[^>]*rel="preload"[^>]*as="font"[^>]*>/g, "")
+          return html
+            .replace(/<html\b/i, "$& data-workbench-web")
+            .replace(/<link rel="stylesheet"([^>]*href="[^"]*\/assets\/[^"]+\.css"[^>]*)>/g, (link, attributes) =>
+              `<link rel="stylesheet"${attributes} data-workbench-styles media="print" onload="this.media='all'"><noscript>${link}</noscript>`)
+            .replace("</head>", () => `${preloadPage}${restoreTabs}<style id="workbench-startup-css">${navCSS}\n${startupCSS}</style></head>`)
+            .replace('<div id="app"></div>', () => `<div id="app" inert></div>\n${startup}`)
+        },
+      },
+    },
+    {
+      name: "workbench-static-compression",
+      apply: "build",
+      async writeBundle(options) {
+        if (nativeBuild || !options.dir) return
+        const directory = path.resolve(options.dir, "assets")
+        const files = (await readdir(directory)).filter((file) => /\.(?:js|css|wasm)$/.test(file))
+        const br = promisify(brotliCompress)
+        const gz = promisify(gzip)
+        for (const file of files) {
+          const filename = path.join(directory, file)
+          const data = await readFile(filename)
+          if (data.length < 4096) continue
+          const [brotli, gzipData] = await Promise.all([
+            br(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }),
+            gz(data, { level: 6 }),
+          ])
+          await Promise.all([
+            writeFile(filename + ".br", brotli),
+            writeFile(filename + ".gz", gzipData),
+          ])
+        }
+      },
+    },
     Unfonts({
       fontsource: {
+        preload: false,
         families: [
           {
             name: "Inter Variable",

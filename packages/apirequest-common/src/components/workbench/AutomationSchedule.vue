@@ -18,12 +18,12 @@
         :aria-busy="saving"
         @submit.prevent="save()"
       >
-        <div class="min-w-0">
-          <p v-if="catalogLoading" class="text-sm text-secondaryLight">
-            {{ t("state.loading") }}
+        <div class="min-w-0" :aria-busy="catalogLoading">
+          <p v-if="catalogLoading" role="status" class="text-sm text-secondaryLight">
+            {{ t("automation_cases.title") }} · {{ t("state.loading") }}
           </p>
-          <p v-else-if="catalogError" role="alert" class="text-sm text-red-500">
-            {{ catalogError }}
+          <p v-else-if="planError || catalogError" role="alert" class="text-sm text-red-500">
+            {{ planError || catalogError }}
             <button type="button" class="ml-2 underline" @click="loadCatalog">
               {{ t("action.retry") }}
             </button>
@@ -33,7 +33,37 @@
             v-model="selectedCaseIDs"
             :collections="selectorCollections"
             :cases="availableCases"
+            :remote="!nativeCases"
+            :complete="catalogComplete"
+            :loaded-folders="loadedFolders"
+            :loaded-requests="loadedRequests"
+            :loading-folders="loadingFolders"
+            :failed-folders="failedFolders"
+            :searching="catalogSearching"
+            :selecting-group="selectingCaseGroup"
+            @browse-folder="loadFolder"
+            @search="catalogSearch = $event"
+            @select-group="selectCaseGroup"
           />
+          <p v-if="failedCaseGroup" role="alert" class="mt-2 text-sm text-red-500">
+            {{ caseGroupError }}
+            <button type="button" class="ml-2 underline" @click="selectCaseGroup(failedCaseGroup)">
+              {{ t("action.retry") }}
+            </button>
+          </p>
+          <p
+            v-if="catalogBrowseError"
+            role="alert"
+            class="mt-2 text-sm text-red-500"
+          >
+            {{ catalogBrowseError }}
+          </p>
+          <p
+            v-if="!catalogSearching && catalogTruncated"
+            class="mt-2 text-sm text-secondaryLight"
+          >
+            {{ t("automation_cases.refine_search") }}
+          </p>
           <p
             v-if="missingSelectedCases.length"
             role="alert"
@@ -43,7 +73,12 @@
             {{ missingSelectedCases.length }}
           </p>
         </div>
-        <div class="min-w-0 space-y-4">
+        <fieldset
+          class="min-w-0 space-y-4"
+          :aria-busy="planLoading"
+          :disabled="planLoading || !!planError"
+          :inert="planLoading || !!planError"
+        >
           <label class="block space-y-1">
             <span>{{ t("workbench_schedule.dimension") }}</span>
             <WorkbenchSelect
@@ -203,7 +238,7 @@
             </label>
           </div>
           <p v-if="error" role="alert" class="text-red-500">{{ error }}</p>
-        </div>
+        </fieldset>
       </form>
     </template>
     <template #footer>
@@ -217,8 +252,11 @@
         :loading="saving"
         :disabled="
           saving ||
+          planLoading ||
+          !!planError ||
           catalogLoading ||
           !!catalogError ||
+          selectingCaseGroup ||
           !!missingSelectedCases.length ||
           !selectedChoices.length
         "
@@ -233,7 +271,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from "vue"
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from "vue"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import FormFrame from "./FormFrame.vue"
 import WorkbenchSelect from "./Select.vue"
@@ -244,6 +289,7 @@ import { useWorkbenchRequestCases } from "~/composables/workbenchRequestCases"
 import {
   collectionCaseChoices,
   snapshotCases,
+  type AutomationCaseGroup,
   type RequestCaseSummary,
 } from "~/helpers/request-cases/automation"
 import {
@@ -274,9 +320,14 @@ import { SecretEnvironmentService } from "~/services/secret-environment.service"
 const props = defineProps<{
   plan?: SavedWorkbenchPlan
   schedule?: AutomationSchedule
+  verifyPlan?: (
+    id: string,
+    signal: AbortSignal
+  ) => Promise<{ plan: SavedWorkbenchPlan; schedule?: AutomationSchedule }>
   embedded?: boolean
 }>()
 const emit = defineEmits<{ (e: "close"): void; (e: "saved"): void }>()
+const plan = shallowRef(props.plan)
 const t = useI18n()
 const schedulingAvailable = workbenchSchedulesAvailable()
 const automationLimits = ref({ iterations: 1000, delay: 60000 })
@@ -298,44 +349,200 @@ const nativeCases = !!(
 const editorCollections = shallowRef<HoppCollection[]>([])
 const catalogCases = shallowRef<Record<string, RequestCaseSummary[]>>({})
 const catalogRevisions = shallowRef<Record<string, number>>({})
-const catalogLoading = ref(!nativeCases)
+const planLoading = ref(!!(props.plan && props.verifyPlan))
+const planError = ref("")
+const catalogLoading = ref(!nativeCases || planLoading.value)
+const catalogComplete = ref(false)
 const catalogError = ref("")
+const catalogBrowseError = ref("")
+const catalogSearch = ref("")
+const catalogSearching = ref(false)
+const catalogTruncated = ref(false)
+const loadedFolders = shallowRef(new Set<string>())
+const loadedRequests = shallowRef(new Set<string>())
+const loadingFolders = ref(new Set<string>())
+const failedFolders = ref(new Set<string>())
+const selectingCaseGroup = ref(false)
+const failedCaseGroup = shallowRef<AutomationCaseGroup>()
+const caseGroupError = ref("")
+const requestsByID = new Map<
+  string,
+  RemoteCollectionIndex["requests"][number]
+>()
+const catalogController = new AbortController()
 const selectorCollections = computed(() =>
   nativeCases ? collections.value : editorCollections.value
 )
-async function loadCatalog() {
-  if (nativeCases) return
-  catalogLoading.value = true
-  catalogError.value = ""
+type CatalogScope =
+  | { type: "selection"; caseIDs?: string[] }
+  | { type: "folder"; collectionID: string; recursive?: boolean }
+  | { type: "search"; query: string }
+
+function fetchCatalog(
+  selectedRequestIDs: string[],
+  scope?: CatalogScope,
+  signal = catalogController.signal
+) {
+  return workbenchMcpAPI<{
+    index: RemoteCollectionIndex
+    cases: Record<string, RequestCaseSummary[]>
+    revisions: Record<string, number>
+    coverage?: { folderIDs: string[]; requestIDs: string[] }
+    truncated?: boolean
+  }>("request-cases/catalog", { selectedRequestIDs, scope }, signal)
+}
+
+function applyCatalog(
+  result: Awaited<ReturnType<typeof fetchCatalog>>,
+  scope?: CatalogScope
+) {
+  const cases = { ...catalogCases.value }
+  const revisions = { ...catalogRevisions.value }
+  const coveredRequests = new Set(result.coverage?.requestIDs)
+  if (result.coverage) {
+    const coveredFolders = new Set(result.coverage.folderIDs)
+    const completeRequests = new Set([...loadedRequests.value, ...coveredRequests])
+    for (const [id, request] of requestsByID) {
+      if (coveredFolders.has(request.collectionID) && !coveredRequests.has(id)) {
+        requestsByID.delete(id)
+        completeRequests.delete(id)
+        delete cases[id]
+        delete revisions[id]
+      }
+    }
+    loadedFolders.value = new Set([...loadedFolders.value, ...coveredFolders])
+    loadedRequests.value = completeRequests
+  }
+  for (const request of result.index.requests)
+    requestsByID.set(request.id, request)
+  for (const id of new Set([...coveredRequests, ...Object.keys(result.cases)])) {
+    const incoming = result.cases[id] ?? []
+    const prior = revisions[id]
+    const revision = result.revisions[id] ?? 0
+    if (prior !== undefined && prior > revision) continue
+    if (scope?.type === "search" && prior !== undefined) {
+      if (prior !== revision) continue
+      cases[id] = [
+        ...new Map(
+          [...(cases[id] ?? []), ...incoming].map((entry) => [entry.id, entry])
+        ).values(),
+      ]
+    } else cases[id] = incoming
+    revisions[id] = revision
+  }
+  editorCollections.value = buildRemoteCollectionTree({
+    ...result.index,
+    requests: [...requestsByID.values()],
+  })
+  catalogCases.value = cases
+  catalogRevisions.value = revisions
+}
+
+async function readCatalog(
+  selectedRequestIDs: string[],
+  scope: CatalogScope,
+  signal = catalogController.signal
+) {
+  const result = await fetchCatalog(selectedRequestIDs, scope, signal)
+  if (signal.aborted || catalogController.signal.aborted) return
+  applyCatalog(result, scope)
+  return result
+}
+
+function catalogSelection(plan?: SavedWorkbenchPlan) {
+  const selectedRequestIDs =
+    plan?.config?.selectedRequestIDs ?? Object.keys(plan?.config?.requestCases ?? {})
+  const caseIDs = plan?.config?.selectedCaseIDs
+  const scope =
+    plan && !selectedRequestIDs.length && caseIDs === undefined
+      ? undefined
+      : { type: "selection" as const, caseIDs }
+  return [selectedRequestIDs, scope] as const
+}
+async function loadFolder(collectionID: string) {
+  if (loadedFolders.value.has(collectionID) || loadingFolders.value.has(collectionID))
+    return
+  loadingFolders.value.add(collectionID)
+  failedFolders.value.delete(collectionID)
+  catalogBrowseError.value = ""
   try {
-    const selectedRequestIDs =
-      props.plan?.config?.selectedRequestIDs ??
-      Object.keys(props.plan?.config?.requestCases ?? {})
-    const result = await workbenchMcpAPI<{
-      index: RemoteCollectionIndex
-      cases: Record<string, RequestCaseSummary[]>
-      revisions: Record<string, number>
-    }>("request-cases/catalog", { selectedRequestIDs })
-    editorCollections.value = buildRemoteCollectionTree(result.index)
-    catalogCases.value = result.cases
-    catalogRevisions.value = result.revisions
+    await readCatalog([], { type: "folder", collectionID })
   } catch (cause) {
-    catalogError.value = (cause as Error).message || t("workbench.load_failed")
+    if (!catalogController.signal.aborted) {
+      failedFolders.value.add(collectionID)
+      catalogBrowseError.value = (cause as Error).message
+    }
   } finally {
-    catalogLoading.value = false
+    loadingFolders.value.delete(collectionID)
   }
 }
-onMounted(() => {
-  void loadCatalog()
+
+async function selectCaseGroup(group: AutomationCaseGroup) {
+  if (selectingCaseGroup.value) return
+  selectingCaseGroup.value = true
+  failedCaseGroup.value = undefined
+  const signal = catalogController.signal
+  try {
+    const scope: CatalogScope = group.kind === "folder"
+      ? { type: "folder", collectionID: group.id, recursive: true }
+      : { type: "selection" }
+    const result = await fetchCatalog(group.kind === "request" ? [group.id] : [], scope)
+    if (signal.aborted) return
+    const { coverage } = result
+    if (!coverage || (group.kind === "request" && !result.index.requests.some(({ id }) => id === group.id)))
+      throw new Error(t("workbench_schedule.request_missing"))
+    applyCatalog(result, scope)
+    const selected = new Set(selectedCaseIDs.value)
+    for (const requestID of coverage.requestIDs) {
+      for (const entry of catalogCases.value[requestID] ?? []) selected.add(entry.id)
+    }
+    selectedCaseIDs.value = [...selected]
+  } catch (cause) {
+    if (!signal.aborted) {
+      failedCaseGroup.value = group
+      caseGroupError.value = (cause as Error).message || t("workbench.load_failed")
+    }
+  } finally {
+    selectingCaseGroup.value = false
+  }
+}
+watch(catalogSearch, (query, _, onCleanup) => {
+  catalogBrowseError.value = ""
+  catalogTruncated.value = false
+  catalogSearching.value = false
+  if (!query || query.length > 100) return
+  catalogSearching.value = true
+  const searchController = new AbortController()
+  const timer = setTimeout(async () => {
+    try {
+      const result = await readCatalog(
+        [],
+        { type: "search", query },
+        searchController.signal
+      )
+      if (result) catalogTruncated.value = result.truncated === true
+    } catch (cause) {
+      if (!searchController.signal.aborted)
+        catalogBrowseError.value = (cause as Error).message
+    } finally {
+      if (!searchController.signal.aborted) catalogSearching.value = false
+    }
+  }, 250)
+  onCleanup(() => {
+    clearTimeout(timer)
+    searchController.abort()
+  })
 })
+onBeforeUnmount(() => catalogController.abort())
 const environments = useReadonlyStream(environments$, [])
 const currentValues = useService(CurrentValueService)
 const secretValues = useService(SecretEnvironmentService)
-const rule = props.schedule?.rule ?? props.schedule?.draftRule
+const schedule = shallowRef(props.schedule)
+const rule = computed(() => schedule.value?.rule ?? schedule.value?.draftRule)
 const type = ref<"off" | AutomationScheduleRule["type"]>(
   props.schedule?.rule?.type ?? "off"
 )
-const draftType = ref<AutomationScheduleRule["type"]>(rule?.type ?? "interval")
+const draftType = ref<AutomationScheduleRule["type"]>(rule.value?.type ?? "interval")
 watch(
   type,
   (value) => {
@@ -343,15 +550,16 @@ watch(
   },
   { flush: "sync" }
 )
-const config = ref({
-  ...getAutomationConfig(
-    props.plan?.config,
-    props.plan && !schedulingAvailable
-      ? { delay: 500, keepVariableValues: true }
-      : {}
-  ),
-  dimension: props.plan?.config?.dimension ?? ("model" as const),
-})
+function editorConfig(plan?: SavedWorkbenchPlan) {
+  return {
+    ...getAutomationConfig(
+      plan?.config,
+      plan && !schedulingAvailable ? { delay: 500, keepVariableValues: true } : {}
+    ),
+    dimension: plan?.config?.dimension ?? ("model" as const),
+  }
+}
+const config = ref(editorConfig(props.plan))
 const dimensionOptions = (
   ["model", "pricing", "gateway", "sichen"] as const
 ).map((value) => ({ value, label: t(`workbench_schedule.dimension_${value}`) }))
@@ -404,26 +612,26 @@ watch(
   ([choices, loading]) => {
     if (loading || initializedSelection || !choices.length) return
     initializedSelection = true
-    const plan = props.plan
-    if (!plan) return
-    if (plan.config?.selectedRequestIDs) {
+    const current = plan.value
+    if (!current) return
+    if (current.config?.selectedRequestIDs) {
       selectedCaseIDs.value = choices
         .filter((choice) =>
-          plan.config!.selectedRequestIDs!.includes(choice.requestID)
+          current.config!.selectedRequestIDs!.includes(choice.requestID)
         )
         .map(({ entry }) => entry.id)
       return
     }
     const find = (items: HoppCollection[]): HoppCollection | undefined => {
       for (const item of items) {
-        if ((item.id ?? item._ref_id) === plan.collectionID) return item
+        if ((item.id ?? item._ref_id) === current.collectionID) return item
         const nested = find(item.folders)
         if (nested) return nested
       }
     }
     const group = find(selectorCollections.value)
-    const scoped = plan.requestID
-      ? choices.filter((choice) => choice.requestID === plan.requestID)
+    const scoped = current.requestID
+      ? choices.filter((choice) => choice.requestID === current.requestID)
       : group
         ? collectionCaseChoices([group], availableCases.value)
         : []
@@ -448,25 +656,26 @@ const selectedTarget = computed(() => {
     kind: requests.size === 1 ? ("request" as const) : ("group" as const),
   }
 })
-const minutes = ref(rule?.type === "interval" ? rule.minutes : 30)
-const time = ref(rule && rule.type !== "interval" ? rule.time : "09:00")
-const weekday = ref(rule?.type === "weekly" ? rule.weekday : 1)
-const timezone =
-  rule && rule.type !== "interval"
-    ? rule.timezone
+const minutes = ref(rule.value?.type === "interval" ? rule.value.minutes : 30)
+const time = ref(rule.value && rule.value.type !== "interval" ? rule.value.time : "09:00")
+const weekday = ref(rule.value?.type === "weekly" ? rule.value.weekday : 1)
+const timezone = computed(() =>
+  rule.value && rule.value.type !== "interval"
+    ? rule.value.timezone
     : Intl.DateTimeFormat().resolvedOptions().timeZone
+)
 const draftRule = computed<AutomationScheduleRule | null>(() => {
   if (draftType.value === "interval") {
     return Number.isSafeInteger(minutes.value) &&
       minutes.value >= 1 &&
       minutes.value <= 10080
       ? { type: "interval", minutes: minutes.value }
-      : (rule ?? null)
+      : (rule.value ?? null)
   }
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time.value)) return rule ?? null
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time.value)) return rule.value ?? null
   return draftType.value === "weekly"
-    ? { type: "weekly", time: time.value, weekday: weekday.value, timezone }
-    : { type: "daily", time: time.value, timezone }
+    ? { type: "weekly", time: time.value, weekday: weekday.value, timezone: timezone.value }
+    : { type: "daily", time: time.value, timezone: timezone.value }
 })
 const weekdays = Array.from({ length: 7 }, (_, day) => ({
   value: day,
@@ -480,6 +689,65 @@ const environmentID = ref(
     ? (props.schedule.environmentID ?? "")
     : (props.plan?.environmentID ?? "")
 )
+
+async function loadCatalog() {
+  const verify = planLoading.value || !!planError.value
+  if (nativeCases && !verify) return
+  catalogLoading.value = true
+  catalogError.value = ""
+  planLoading.value = verify
+  planError.value = ""
+  const signal = catalogController.signal
+  try {
+    const initial = catalogSelection(plan.value)
+    const catalog = nativeCases ? undefined : fetchCatalog(...initial).then(
+      (result) => ({ result } as const),
+      (error: unknown) => ({ error } as const)
+    )
+    if (verify && props.plan && props.verifyPlan) {
+      const verified = await props.verifyPlan(props.plan.id, signal)
+      if (signal.aborted) return
+      plan.value = verified.plan
+      schedule.value = verified.schedule
+      config.value = editorConfig(verified.plan)
+      type.value = verified.schedule?.rule?.type ?? "off"
+      const fallback = rule.value
+      draftType.value = fallback?.type ?? "interval"
+      minutes.value = fallback?.type === "interval" ? fallback.minutes : 30
+      time.value = fallback && fallback.type !== "interval" ? fallback.time : "09:00"
+      weekday.value = fallback?.type === "weekly" ? fallback.weekday : 1
+      environmentID.value = verified.schedule
+        ? (verified.schedule.environmentID ?? "")
+        : (verified.plan.environmentID ?? "")
+      selectedCaseIDs.value = verified.plan.config?.selectedCaseIDs ?? []
+      initializedSelection = verified.plan.config?.selectedCaseIDs !== undefined
+      planLoading.value = false
+    }
+    if (catalog) {
+      const current = catalogSelection(plan.value)
+      const outcome = JSON.stringify(initial) === JSON.stringify(current)
+        ? await catalog
+        : { result: await fetchCatalog(...current) }
+      if (signal.aborted) return
+      if ("error" in outcome) throw outcome.error
+      applyCatalog(outcome.result, current[1])
+      catalogComplete.value = current[1] === undefined
+    }
+  } catch (cause) {
+    if (!signal.aborted) {
+      const message = (cause as Error).message || t("workbench.load_failed")
+      if (planLoading.value) planError.value = message
+      else catalogError.value = message
+    }
+  } finally {
+    if (!signal.aborted) {
+      planLoading.value = false
+      catalogLoading.value = false
+    }
+  }
+}
+onMounted(loadCatalog)
+
 const saving = ref(false)
 const ruleOptions = computed(() => [
   { value: "off" as const, label: t("workbench_schedule.off") },
@@ -511,8 +779,11 @@ const save = async () => {
   const target = selectedTarget.value
   if (
     saving.value ||
+    planLoading.value ||
+    planError.value ||
     catalogLoading.value ||
     catalogError.value ||
+    selectingCaseGroup.value ||
     missingSelectedCases.value.length ||
     !target ||
     !form.value?.reportValidity()
@@ -588,8 +859,8 @@ const save = async () => {
       : undefined
     if (!schedulingAvailable) {
       await workbenchMcpAPI(
-        props.plan
-          ? `configs/automation/${encodeURIComponent(props.plan.id)}`
+        plan.value
+          ? `configs/automation/${encodeURIComponent(plan.value.id)}`
           : "configs/automation",
         {
           collectionID: target.collectionID,
@@ -600,8 +871,8 @@ const save = async () => {
       )
     } else
       await workbenchMcpAPI(
-        props.plan
-          ? `automation/schedules/${encodeURIComponent(props.plan.id)}`
+        plan.value
+          ? `automation/schedules/${encodeURIComponent(plan.value.id)}`
           : "automation/schedules",
         {
           ...(target?.kind === "request" ? { requestID: target.id } : {}),

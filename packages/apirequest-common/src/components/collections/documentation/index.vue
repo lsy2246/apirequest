@@ -26,7 +26,7 @@
               :show-all-documentation="showAllDocumentation"
               :is-processing-documentation="isProcessingDocumentation"
               :processing-progress="processingProgress"
-              :is-external-loading="loadingState || isLoadingTeamCollection"
+              :is-external-loading="loadingState"
               :has-team-write-access="hasTeamWriteAccess"
               @close-modal="hideModal"
               @toggle-all-documentation="handleToggleAllDocumentation"
@@ -255,14 +255,20 @@
             :label="
               isDocumentationProcessing
                 ? t('documentation.fetching_documentation')
-                : showAllDocumentation
-                  ? t('documentation.hide_all_documentation')
-                  : t('documentation.show_all_documentation')
+                : collectionLoadError
+                  ? t('action.retry')
+                  : showAllDocumentation
+                    ? t('documentation.hide_all_documentation')
+                    : t('documentation.show_all_documentation')
             "
+            :disabled="isDocumentationProcessing"
             filled
             outline
             @click="handleToggleAllDocumentation"
           />
+          <span v-if="collectionLoadError" role="alert" class="text-xs text-red-500">
+            {{ t("workbench.load_failed") }}
+          </span>
         </div>
       </div>
     </template>
@@ -308,6 +314,8 @@ import {
   editRESTCollection,
   editRESTFolder,
   editRESTRequest,
+  navigateToFolderWithIndexPath,
+  restCollectionStore,
 } from "~/newstore/collections"
 
 import { HoppTabSaveContext } from "~/helpers/tab/document"
@@ -315,7 +323,6 @@ import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
 import {
   DocumentationService,
   isLiveVersion,
-  type DocumentationItem,
   type PublishedDocInfo,
 } from "~/services/documentation.service"
 import IconFileText from "~icons/lucide/file-text"
@@ -332,6 +339,8 @@ import type {
   UpdatePublishedDocsArgs,
 } from "~/helpers/backend/graphql"
 import { platform } from "~/platform"
+import { ensureRemoteCollection, ensureRemoteRequest, remoteCollectionLocation, remoteRequestLocation } from "~/helpers/remote-collections"
+import { assertCollectionRequestLoaded, isCollectionRequestSummary } from "~/helpers/collection-summary"
 import * as TE from "fp-ts/TaskEither"
 import { pipe } from "fp-ts/function"
 import { refAutoReset } from "@vueuse/core"
@@ -374,12 +383,13 @@ const restTabs = useService(WorkspaceTabsService)
  * otherwise a tab keeps its pre-edit copy and its next save writes the stale
  * description back over the one just saved.
  */
-const syncOpenRequestTabDescription = (
+const syncOpenRequestTabDescription = async (
   saveContext: HoppTabSaveContext,
   description: string
 ) => {
   const possibleTabs = restTabs.getTabsRefWithSaveContext(saveContext)
   for (const possibleTab of possibleTabs) {
+    await restTabs.ensureTabLoaded(possibleTab.value.id)
     // Hold the document, not the tab ref — the ref's getter throws once the
     // tab is closed, and it's read again after a tick
     const tabDocument = possibleTab.value.document
@@ -393,7 +403,7 @@ const syncOpenRequestTabDescription = (
     })
   }
 }
-const isLoadingTeamCollection = ref<boolean>(false)
+const loadingFullDocumentation = ref(false)
 const isSavingDocumentation = ref<boolean>(false)
 const isProcessingPublish = ref<boolean>(false)
 const copyIcon = refAutoReset(markRaw(IconCopy), 3000)
@@ -493,21 +503,29 @@ const publishModalMode = computed<"create" | "update" | "view">(() => {
   return "create"
 })
 const isDocumentationProcessing = computed(() => {
-  return isProcessingDocumentation.value || isLoadingTeamCollection.value
+  return isProcessingDocumentation.value || loadingFullDocumentation.value
 })
 const {
   isProcessing: isProcessingDocumentation,
   progress: processingProgress,
   processDocumentation,
 } = useDocumentationWorker()
-// Store the full collection data with all nested folders and requests
 const fullCollectionData = ref<HoppCollection | null>(null)
-// Get the current collection - use fetched data only after toggleAllDocumentation is clicked
-const currentCollection = computed<HoppCollection | null>(() => {
-  if (!props.collection) return null
-  // Use the prop collection by default
-  return props.collection as HoppCollection
-})
+const collectionLoadError = ref(false)
+let collectionLoadRevision = 0
+function resetFullDocumentation() {
+  collectionLoadRevision++
+  fullCollectionData.value = null
+  collectionLoadError.value = false
+  loadingFullDocumentation.value = false
+  allItems.value = []
+  showAllDocumentation.value = false
+}
+watch(() => props.collection?.id ?? props.collection?._ref_id, resetFullDocumentation)
+onUnmounted(() => { collectionLoadRevision++ })
+const currentCollection = computed(() =>
+  (showAllDocumentation.value ? fullCollectionData.value : null) ?? props.collection
+)
 const publishedLink = ref<string | null>(null)
 const publishingLocal = ref(false)
 const localPublicationAction = ref<"publish" | "unpublish">("publish")
@@ -573,32 +591,28 @@ async function unpublishLocal() {
     publishingLocal.value = false
   }
 }
-// Handle toggle all documentation - process items in parent
 const handleToggleAllDocumentation = async () => {
-  if (!showAllDocumentation.value) {
-    const collectionToProcess = currentCollection.value
-    if (!collectionToProcess) {
-      return
-    }
-    try {
-      // Process documentation in parent
-      const items = await processDocumentation(
-        collectionToProcess as HoppCollection,
-        props.pathOrID,
-        props.isTeamCollection
-      )
-      // Set processed items and toggle state - child will react automatically
-      allItems.value = items
-      showAllDocumentation.value = true
-    } catch (error) {
-      console.error("Error processing documentation:", error)
-      allItems.value = []
-      showAllDocumentation.value = false
-    }
-  } else {
-    // Hide all documentation - child will react automatically
-    showAllDocumentation.value = false
-    allItems.value = []
+  if (showAllDocumentation.value) {
+    resetFullDocumentation()
+    return
+  }
+  const collection = props.collection
+  if (!collection || loadingFullDocumentation.value) return
+  const revision = ++collectionLoadRevision
+  loadingFullDocumentation.value = true
+  collectionLoadError.value = false
+  try {
+    const full = await ensureRemoteCollection(collection)
+    if (revision !== collectionLoadRevision) return
+    const items = await processDocumentation(full, props.pathOrID, props.isTeamCollection)
+    if (revision !== collectionLoadRevision) return
+    fullCollectionData.value = full
+    allItems.value = items
+    showAllDocumentation.value = true
+  } catch {
+    if (revision === collectionLoadRevision) collectionLoadError.value = true
+  } finally {
+    if (revision === collectionLoadRevision) loadingFullDocumentation.value = false
   }
 }
 // Reset fetched collection data when modal opens/closes
@@ -606,12 +620,7 @@ watch(
   () => props.show,
   (newVal) => {
     if (!newVal) {
-      // Reset when modal closes
-      fullCollectionData.value = null
-      isLoadingTeamCollection.value = false
-      // Clear all processed items
-      allItems.value = []
-      showAllDocumentation.value = false
+      resetFullDocumentation()
       // Clear documentation service changes
       documentationService.clearAll()
     }
@@ -629,7 +638,10 @@ watch(
   () => currentCollection.value,
   (newCollection) => {
     if (newCollection) {
-      documentationDescription.value = newCollection.description || ""
+      const id = newCollection.id ?? newCollection._ref_id
+      documentationDescription.value =
+        (id ? documentationService.getDocumentation("collection", id) : undefined) ??
+        newCollection.description ?? ""
     } else if (props.request) {
       documentationDescription.value = props.request.description || ""
     } else {
@@ -699,163 +711,96 @@ const saveDocumentation = async () => {
     toast.error(t("documentation.no_write_access"))
     return
   }
+  if (isSavingDocumentation.value) return
+  isSavingDocumentation.value = true
   try {
-    // Get all changed items from documentation service
     const changedItems = documentationService.getChangedItems()
-    if (changedItems.length === 0 && !showAllDocumentation.value) {
-      // No changes to save, but save current documentation description if exists
+    if (!changedItems.length) {
       if (currentCollection.value && props.pathOrID) {
-        await saveCollectionDocumentation()
-      } else if (
-        props.request &&
-        props.folderPath !== undefined &&
-        props.folderPath !== null &&
-        props.requestIndex !== undefined &&
-        props.requestIndex !== null
-      ) {
-        await saveRequestDocumentation()
+        saveCollectionDescription(currentCollection.value, documentationDescription.value)
+      } else if (props.request) {
+        await saveRequestDescription(props.request, documentationDescription.value)
       }
-    } else {
-      // Save all changed items from documentation service
-      const results: boolean[] = []
-      for (const item of changedItems) {
-        if (item.type === "collection") {
-          const saveCollectionResult =
-            await saveCollectionDocumentationById(item)
-          results.push(saveCollectionResult)
-        } else if (item.type === "request") {
-          const saveRequestResult = await saveRequestDocumentationById(item)
-          results.push(saveRequestResult)
-        }
-      }
-      const successCount = results.filter((r) => r).length
-      const failureCount = results.length - successCount
-      if (failureCount === 0) {
-        toast.success(t("documentation.save_success"))
-      } else if (successCount === 0) {
-        toast.error(t("documentation.save_error"))
-      } else {
-        toast.success(
-          t("documentation.saved_items_status", {
-            success: successCount,
-            failure: failureCount,
-          })
-        )
-      }
-      // Clear all changes after successful save
-      documentationService.clearAll()
+      toast.success(t("documentation.save_success"))
+      return
     }
+
+    let successCount = 0
+    for (const item of changedItems) {
+      try {
+        if (item.type === "collection")
+          saveCollectionDescription(item.collectionData, item.documentation)
+        else
+          await saveRequestDescription(item.requestData, item.documentation)
+        successCount++
+        if (documentationService.getDocumentation(item.type, item.id) === item.documentation)
+          documentationService.removeItem(item.type, item.id)
+      } catch (error) {
+        console.error("Error saving documentation item:", error)
+      }
+    }
+    const failureCount = changedItems.length - successCount
+    if (!failureCount) toast.success(t("documentation.save_success"))
+    else if (!successCount) toast.error(t("documentation.save_error"))
+    else toast.success(t("documentation.saved_items_status", { success: successCount, failure: failureCount }))
   } catch (error) {
     console.error("Error saving documentation:", error)
     toast.error(t("documentation.save_error"))
+  } finally {
+    isSavingDocumentation.value = false
   }
 }
-const saveCollectionDocumentation = async () => {
-  const collection = currentCollection.value!
-  {
-    // Personal collection (no loading state)
-    const updatedCollection = {
-      ...collection,
-      description: documentationDescription.value,
-    }
-    // Check if this is a root collection or a folder
-    const pathSegments = props.pathOrID!.split("/")
-    if (pathSegments.length === 1) {
-      editRESTCollection(parseInt(props.pathOrID!), updatedCollection)
-    } else {
-      editRESTFolder(props.pathOrID!, updatedCollection)
-    }
-    toast.success(t("documentation.save_success"))
+function saveCollectionDescription(target: HoppCollection, description: string) {
+  const location = remoteCollectionLocation(target)
+  if (!location) throw Error(t("documentation.no_collection_data"))
+  const { path, collection } = location
+  // Keep the current folder metadata for synchronization without replacing its children.
+  const metadata = {
+    name: collection.name,
+    _ref_id: collection._ref_id,
+    auth: collection.auth,
+    headers: collection.headers,
+    variables: collection.variables,
+    preRequestScript: collection.preRequestScript,
+    testScript: collection.testScript,
+    shareCaseVariables: collection.shareCaseVariables,
+    description,
   }
+  if (path.includes("/")) editRESTFolder(path, metadata)
+  else editRESTCollection(Number(path), metadata)
 }
-const saveRequestDocumentation = async () => {
-  // The editor stays live while the team mutation is in flight — sync the tab
-  // with what was persisted, not whatever the editor holds when it resolves
-  const savedDescription = documentationDescription.value
-  const updatedRequest = {
-    ...props.request!,
-    description: savedDescription,
-  }
-  {
-    // Personal request
-    editRESTRequest(props.folderPath!, props.requestIndex!, updatedRequest)
-    syncOpenRequestTabDescription(
-      {
-        originLocation: "user-collection",
-        folderPath: props.folderPath!,
-        requestIndex: props.requestIndex!,
-        requestRefID: updatedRequest._ref_id ?? updatedRequest.id,
-      },
-      savedDescription
-    )
-    toast.success(t("documentation.save_success"))
-  }
+
+type DocRequest = HoppRESTRequest | HoppGQLRequest
+function getEditableRequest(target: DocRequest) {
+  const location = remoteRequestLocation(target)
+  if (!location) throw Error(t("documentation.no_documentation_found"))
+  const { folderPath, requestIndex } = location
+  const folder = navigateToFolderWithIndexPath(
+    restCollectionStore.value.state,
+    folderPath.split("/").map(Number)
+  )
+  const request = folder?.requests[requestIndex]
+  if (!request) throw Error(t("documentation.no_documentation_found"))
+  return { folderPath, requestIndex, request }
 }
-// Save collection documentation by ID
-const saveCollectionDocumentationById = async (
-  item: DocumentationItem
-): Promise<boolean> => {
-  // Type guard to ensure it's a collection item
-  if (item.type !== "collection") return false
-  const { documentation, pathOrID, collectionData } = item
-  if (pathOrID && collectionData) {
-    const updatedCollection = {
-      ...collectionData,
-      description: documentation,
-    }
-    // Check if this is a root collection or a folder
-    const pathSegments = pathOrID.split("/")
-    try {
-      if (pathSegments.length === 1) {
-        editRESTCollection(parseInt(pathOrID), updatedCollection)
-      } else {
-        editRESTFolder(pathOrID, updatedCollection)
-      }
-      return true
-    } catch (e) {
-      console.error(e)
-      return false
-    }
-  } else {
-    console.error("Collection path or data not found")
-    return false
+async function saveRequestDescription(target: DocRequest, description: string) {
+  let location = getEditableRequest(target)
+  if (isCollectionRequestSummary(location.request)) {
+    await ensureRemoteRequest(location.request)
+    location = getEditableRequest(target)
   }
-}
-// Save request documentation by ID
-const saveRequestDocumentationById = async (
-  item: DocumentationItem
-): Promise<boolean> => {
-  if (item.type !== "request") return false
-  const { documentation, folderPath, requestData } = item
-  if (
-    folderPath !== undefined &&
-    item.requestIndex !== undefined &&
-    requestData
-  ) {
-    const updatedRequest = {
-      ...requestData,
-      description: documentation,
-    }
-    try {
-      editRESTRequest(folderPath, item.requestIndex, updatedRequest)
-      syncOpenRequestTabDescription(
-        {
-          originLocation: "user-collection",
-          folderPath,
-          requestIndex: item.requestIndex,
-          requestRefID: updatedRequest._ref_id ?? updatedRequest.id,
-        },
-        documentation
-      )
-      return true
-    } catch (e) {
-      console.error(e)
-      return false
-    }
-  } else {
-    console.error("Personal request data not found in service")
-    return false
-  }
+  const { folderPath, requestIndex, request } = location
+  assertCollectionRequestLoaded(request)
+  editRESTRequest(folderPath, requestIndex, { ...request, description })
+  await syncOpenRequestTabDescription(
+    {
+      originLocation: "user-collection",
+      folderPath,
+      requestIndex,
+      requestRefID: request._ref_id ?? request.id,
+    },
+    description
+  )
 }
 // Used to prevent accidental closing of the modal with unsaved changes
 const closeAttempted = ref(false)

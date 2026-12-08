@@ -544,6 +544,12 @@
 </template>
 
 <script setup lang="ts">
+import { useRouter } from "vue-router"
+import { makeCollection } from "@apirequest/data"
+import { combineScriptsWithIIFE } from "@apirequest/js-sandbox/scripting"
+import { workbenchSchedulesAvailable } from "~/helpers/workbench-mcp"
+import { submitBackendRun } from "~/helpers/test-runner/backend-run"
+import { transformInheritedCollectionVariablesToAggregateEnv } from "~/helpers/utils/inheritedCollectionVarTransformer"
 import { invokeAction } from "~/helpers/actions"
 import { useService } from "dioc/vue"
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
@@ -912,6 +918,7 @@ function format(value: unknown) {
     typeof value === "string" ? value : JSON.stringify(value, null, 2)
   return text.length > 1500 ? text.slice(0, 1500) + "…" : text
 }
+const caseRouter = useRouter()
 async function runCases(entries: RequestCase[]) {
   if (running.value || draft.value || locked.value) return
   const sequence = ++generation,
@@ -919,6 +926,36 @@ async function runCases(entries: RequestCase[]) {
   controller = abort
   const base = cloneDeep(props.request),
     inherited = cloneDeep(props.inherited)
+  if (workbenchSchedulesAvailable() && entries.length) {
+    running.value = entries[0].id
+    try {
+      const id = props.requestId ?? base.id ?? crypto.randomUUID()
+      const root = makeCollection({
+        name: base.name,
+        description: null,
+        folders: [],
+        auth: (inherited?.auth.inheritedAuth ?? base.auth) as HoppRESTRequest["auth"],
+        headers: (inherited?.headers ?? []).map(({ inheritedHeader }) => inheritedHeader as HoppRESTRequest["headers"][number]),
+        variables: transformInheritedCollectionVariablesToAggregateEnv(inherited?.variables ?? []),
+        preRequestScript: combineScriptsWithIIFE(inherited?.scripts.map((script) => script.preRequestScript) ?? []),
+        testScript: combineScriptsWithIIFE(inherited?.scripts.map((script) => script.testScript) ?? []),
+        requests: [{ ...base, id }],
+      })
+      const submitted = await submitBackendRun(root, {
+        iterations: 1, delay: 0, stopOnError: false, keepVariableValues: false,
+        persistResponses: true, casesOnly: true, requestCases: { [id]: entries },
+      }, undefined, abort.signal)
+      if (!abort.signal.aborted) await caseRouter.push({ path: "/automation", query: { run: submitted.id } })
+    } catch (error) {
+      if (!abort.signal.aborted) results.value[entries[0].id] = { error: error instanceof Error ? error.message : String(error) }
+    } finally {
+      if (sequence === generation) {
+        running.value = undefined
+        controller = undefined
+      }
+    }
+    return
+  }
   for (const entry of entries) {
     if (abort.signal.aborted || sequence !== generation) break
     running.value = entry.id

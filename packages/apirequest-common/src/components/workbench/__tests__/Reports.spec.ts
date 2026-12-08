@@ -117,6 +117,42 @@ const report = {
 }
 
 describe("automation reports and live progress", () => {
+  it("uses the navigation request and shows a static placeholder while it is pending", async () => {
+    let finish!: (reports: (typeof report)[]) => void
+    const initialRequest = new Promise<(typeof report)[]>((resolve) => { finish = resolve })
+    const target = mount(Reports, { kind: "automation", initialRequest })
+    const loading = mocks.refresh?.()
+    expect(target.querySelector('[aria-busy="true"]')).toBeTruthy()
+    expect(target.querySelector('.workbench-state-loading')).toBeNull()
+    expect(mocks.api).not.toHaveBeenCalled()
+
+    finish([report])
+    await loading
+    await nextTick()
+    expect(target.querySelector('[aria-busy="true"]')).toBeNull()
+    expect(target.querySelector('.report-open')?.textContent).toContain(report.name)
+    mocks.api.mockResolvedValue([report])
+    await mocks.refresh?.()
+    expect(mocks.api).toHaveBeenCalledExactlyOnceWith("automation/reports", undefined, expect.any(AbortSignal))
+  })
+
+  it("allows retrying a failed navigation request", async () => {
+    let fail!: (error: Error) => void
+    const initialRequest = new Promise<never>((_resolve, reject) => { fail = reject })
+    const target = mount(Reports, { kind: "automation", initialRequest })
+    const loading = mocks.refresh?.()
+    fail(new Error("timed out"))
+    await loading
+    await nextTick()
+    expect(target.querySelector('[role="alert"]')?.textContent).toContain("timed out")
+    expect(mocks.api).not.toHaveBeenCalled()
+
+    mocks.api.mockResolvedValue([report])
+    target.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    await vi.waitFor(() => expect(target.querySelector('.report-open')).toBeTruthy())
+    expect(mocks.api).toHaveBeenCalledOnce()
+  })
+
   it("merges backend notification state into a manual report without duplicating it or losing local details", async () => {
     const local = {
       ...report,

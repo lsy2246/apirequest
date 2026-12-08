@@ -9,8 +9,11 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { decrypt, encrypt } from 'src/utils';
 import { workbenchEvents } from '../workbench-events';
 import { WorkspaceIndexService } from './workspace-index.service';
+import { Prisma } from 'src/generated/prisma/client';
 
 type Summary = Pick<RequestCase, 'id' | 'name' | 'timeoutMs'>;
+type CatalogRow = { requestID: string; summary: unknown; revision: number };
+type CatalogIndex = Awaited<ReturnType<WorkspaceIndexService['index']>>;
 
 @Injectable()
 export class WorkbenchRequestCasesService {
@@ -76,12 +79,101 @@ export class WorkbenchRequestCasesService {
     );
   }
 
-  async catalog(ownerUid: string, rawSelected: unknown) {
+  async catalog(ownerUid: string, rawSelected: unknown, rawScope?: unknown) {
     const selected = this.ids(rawSelected);
-    const rows = await this.prisma.workbenchRequestCases.findMany({
-      where: { ownerUid },
-      select: { requestID: true, summary: true, revision: true },
-    });
+    let rows: CatalogRow[];
+    let catalogIndex: CatalogIndex | undefined;
+    let coverage: { folderIDs: string[]; requestIDs: string[] } | undefined;
+    let truncated = false;
+    if (rawScope === undefined) {
+      rows = await this.prisma.workbenchRequestCases.findMany({
+        where: { ownerUid },
+        select: { requestID: true, summary: true, revision: true },
+      });
+    } else {
+      if (!rawScope || typeof rawScope !== 'object' || Array.isArray(rawScope))
+        throw new BadRequestException('Invalid catalog scope');
+      const scope = rawScope as Record<string, unknown>;
+      if (scope.type === 'selection') {
+        const ids =
+          scope.caseIDs === undefined ? undefined : this.ids(scope.caseIDs);
+        if (!selected.length || ids?.length === 0) rows = [];
+        else if (!ids) {
+          rows = await this.prisma.workbenchRequestCases.findMany({
+            where: { ownerUid, requestID: { in: selected } },
+            select: { requestID: true, summary: true, revision: true },
+          });
+          coverage = { folderIDs: [], requestIDs: selected };
+        } else
+          rows = await this.prisma.$queryRaw<CatalogRow[]>`
+          SELECT cases."requestID", cases."revision", (
+            SELECT jsonb_agg(item.entry ORDER BY item.position)
+            FROM jsonb_array_elements(cases."summary") WITH ORDINALITY AS item(entry, position)
+            WHERE item.entry->>'id' IN (${Prisma.join(ids)})
+          ) AS "summary"
+          FROM "WorkbenchRequestCases" cases
+          WHERE cases."ownerUid" = ${ownerUid} AND cases."requestID" IN (${Prisma.join(selected)})
+        `;
+      } else if (
+        scope.type === 'folder' &&
+        typeof scope.collectionID === 'string' &&
+        scope.collectionID.length <= 200 &&
+        scope.collectionID &&
+        (scope.recursive === undefined || typeof scope.recursive === 'boolean')
+      ) {
+        let folderIDs = [scope.collectionID];
+        if (scope.recursive) {
+          catalogIndex = await this.workspaceIndex.index(ownerUid, true);
+          folderIDs = this.subtreeIDs(catalogIndex.collections, scope.collectionID);
+        }
+        const requests = await this.prisma.userRequestSummary.findMany({
+          where: {
+            userUid: ownerUid,
+            collectionID: scope.recursive ? { in: folderIDs } : scope.collectionID,
+            gql: false,
+          },
+          select: { id: true },
+        });
+        coverage = { folderIDs, requestIDs: requests.map(({ id }) => id) };
+        rows = await this.prisma.workbenchRequestCases.findMany({
+          where: { ownerUid, requestID: { in: coverage.requestIDs } },
+          select: { requestID: true, summary: true, revision: true },
+        });
+      } else if (
+        scope.type === 'search' &&
+        typeof scope.query === 'string' &&
+        scope.query.trim() &&
+        scope.query.length <= 100
+      ) {
+        const pattern = `%${scope.query.trim().replace(/[\\%_]/g, '\\$&')}%`;
+        const matches = await this.prisma.$queryRaw<
+          { requestID: string; revision: number; entry: Summary }[]
+        >`
+          SELECT cases."requestID", cases."revision", item.entry
+          FROM "WorkbenchRequestCases" cases
+          JOIN "UserRequestSummary" summary ON summary."id" = cases."requestID" AND summary."userUid" = cases."ownerUid"
+          CROSS JOIN LATERAL jsonb_array_elements(cases."summary") WITH ORDINALITY AS item(entry, position)
+          WHERE cases."ownerUid" = ${ownerUid} AND NOT summary."gql"
+            AND (item.entry->>'name' ILIKE ${pattern} OR summary."title" ILIKE ${pattern})
+          ORDER BY summary."orderIndex", cases."requestID", item.position LIMIT 301
+        `;
+        truncated = matches.length > 300;
+        const grouped = new Map<
+          string,
+          { requestID: string; summary: Summary[]; revision: number }
+        >();
+        for (const { requestID, revision, entry } of matches.slice(0, 300)) {
+          const current = grouped.get(requestID) ?? {
+            requestID,
+            summary: [],
+            revision,
+          };
+          current.summary.push(entry);
+          grouped.set(requestID, current);
+        }
+        rows = [...grouped.values()];
+      } else throw new BadRequestException('Invalid catalog scope');
+    }
     const cases: Record<string, Summary[]> = {};
     for (const row of rows) {
       const summary = row.summary as Summary[];
@@ -90,7 +182,7 @@ export class WorkbenchRequestCasesService {
     }
     const ids = [...new Set([...Object.keys(cases), ...selected])];
     const [index, requests] = await Promise.all([
-      this.workspaceIndex.index(ownerUid, true),
+      catalogIndex ?? this.workspaceIndex.index(ownerUid, true),
       this.prisma.userRequestSummary.findMany({
         where: { userUid: ownerUid, id: { in: ids }, gql: false },
         orderBy: [{ orderIndex: 'asc' }, { id: 'asc' }],
@@ -102,7 +194,27 @@ export class WorkbenchRequestCasesService {
       revisions: Object.fromEntries(
         rows.map((row) => [row.requestID, row.revision]),
       ),
+      ...(coverage ? { coverage } : {}),
+      ...(truncated ? { truncated } : {}),
     };
+  }
+
+  private subtreeIDs(collections: CatalogIndex['collections'], root: string) {
+    if (!collections.some(({ id }) => id === root))
+      throw new NotFoundException('Collection not found');
+
+    const children = new Map<string, string[]>();
+    for (const { id, parentID } of collections) {
+      if (!parentID) continue;
+      const siblings = children.get(parentID);
+      if (siblings) siblings.push(id);
+      else children.set(parentID, [id]);
+    }
+    const visited = new Set([root]);
+    for (const id of visited) {
+      for (const child of children.get(id) ?? []) visited.add(child);
+    }
+    return [...visited];
   }
 
   async replace(ownerUid: string, requestID: string, body: unknown) {

@@ -23,8 +23,12 @@
             :close-visibility="'always'"
           >
             <template #tabhead>
+              <span v-if="tab.document.type === 'deferred'" class="flex items-center gap-2 truncate px-2">
+                <span v-if="tab.document.method" class="text-tiny text-accent">{{ tab.document.method }}</span>
+                <span class="truncate">{{ getTabName(tab) }}</span>
+              </span>
               <HttpTabHead
-                v-if="
+                v-else-if="
                   tab.document.type === 'request' ||
                   tab.document.type === 'example-response'
                 "
@@ -94,6 +98,14 @@
               :active="tab.id === currentTabID"
             />
             <template v-else-if="tab.id === currentTabID">
+              <WorkbenchState
+                v-if="tab.document.type === 'deferred'"
+                :kind="tabs.tabLoadErrors.has(tab.id) ? 'error' : 'loading'"
+                :title="tabs.tabLoadErrors.has(tab.id) ? t('workbench.load_failed') : t('state.loading')"
+                :detail="tabs.tabLoadErrors.get(tab.id)"
+              >
+                <HoppButtonSecondary v-if="tabs.tabLoadErrors.has(tab.id)" :label="t('action.retry')" @click="tabs.ensureTabLoaded(tab.id)" />
+              </WorkbenchState>
               <HttpExampleResponseTab
                 v-if="
                   tab.document.type === 'example-response' &&
@@ -225,10 +237,10 @@
 import IconWebsocket from "~icons/hopp/websocket"
 import IconPlus from "~icons/lucide/plus"
 import CollectionsNewMenu from "~/components/collections/NewMenu.vue"
-import WebSocketEditor from "~/components/realtime/WebSocketEditor.vue"
 import AppCollectionSidebarToggle from "~/components/app/CollectionSidebarToggle.vue"
 import AppRequestLayoutToggle from "~/components/app/RequestLayoutToggle.vue"
-import { ref, onMounted, onBeforeUnmount, computed, nextTick, watch } from "vue"
+import WorkbenchState from "~/components/workbench/State.vue"
+import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, computed, defineAsyncComponent, nextTick, watch } from "vue"
 import { generateUniqueRefId, parseRESTRequest } from "@apirequest/data"
 import { translateExtURLParams } from "~/helpers/RESTExtURLParams"
 import { useRoute, useRouter } from "vue-router"
@@ -252,6 +264,19 @@ import { ScrollService } from "~/services/scroll.service"
 import { GQLTabConnectionService } from "~/services/gql-tab-connection.service"
 import { useGqlWorkspaceVisibility } from "~/composables/gqlWorkspaceVisibility"
 
+const WebSocketEditor = defineAsyncComponent(
+  () => import("~/components/realtime/WebSocketEditor.vue")
+)
+const GqlRequestTab = defineAsyncComponent(
+  () => import("~/components/gql/RequestTab.vue")
+)
+const GqlExampleResponseTab = defineAsyncComponent(
+  () => import("~/components/gql/example/ResponseTab.vue")
+)
+const HttpExampleResponseTab = defineAsyncComponent(
+  () => import("~/components/http/example/ResponseTab.vue")
+)
+
 const scrollService = useService(ScrollService)
 const gqlTabConn = useService(GQLTabConnectionService)
 
@@ -263,6 +288,10 @@ const gqlTabConn = useService(GQLTabConnectionService)
 // each tab re-establishes a fresh connection when the page is revisited.
 onBeforeUnmount(() => {
   gqlTabConn.disconnectAllTabs()
+})
+onDeactivated(() => {
+  for (const tab of tabs.getTabs())
+    if (tab.document.type === "gql-request") gqlTabConn.disconnectTab(tab.id)
 })
 
 const { isGqlWorkspaceEnabled } = useGqlWorkspaceVisibility()
@@ -280,14 +309,25 @@ const t = useI18n()
 
 const tabs = useService(WorkspaceTabsService)
 const router = useRouter()
-watch(tabs.currentActiveTab, (tab) => {
-  if (tab?.document.type === "test-runner")
-    void router.push({ path: "/automation", query: { run: tab.id } })
+const pageActive = ref(true)
+onActivated(() => {
+  if (currentTabID.value) tabs.setActiveTab(currentTabID.value)
+  pageActive.value = true
+})
+onDeactivated(() => { pageActive.value = false })
+watch(() => {
+  const tab = tabs.currentActiveTab.value
+  const document = tab?.document
+  return [tab?.id, document?.type === "deferred" ? document.originalType : document?.type] as const
+}, ([id, type]) => {
+  if (pageActive.value && type === "test-runner" && id)
+    void router.push({ path: "/automation", query: { run: id } })
 })
 
 const allTabs = tabs.getActiveTabs()
 const activeTabs = computed(() =>
-  allTabs.value.filter((tab) => tab.document.type !== "test-runner")
+  allTabs.value.filter((tab) => tab.document.type !== "test-runner" &&
+    !(tab.document.type === "deferred" && tab.document.originalType === "test-runner"))
 )
 const currentTabID = computed({
   get: () =>
@@ -379,6 +419,8 @@ const sortTabs = (e: { oldIndex: number; newIndex: number }) => {
 }
 
 const getTabName = (tab: HoppTab<HoppTabDocument>) => {
+  if (tab.document.type === "deferred")
+    return tab.document.name === "Untitled" ? t("ui_detail.untitled") : tab.document.name
   if (tab.document.type === "request") {
     return !tab.document.saveContext &&
       tab.document.request?.name === "Untitled"

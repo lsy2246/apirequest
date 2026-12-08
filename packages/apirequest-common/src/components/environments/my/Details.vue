@@ -513,7 +513,8 @@ watch(
         }))
       )
     }
-  }
+  },
+  { immediate: true }
 )
 
 const clearContent = () => {

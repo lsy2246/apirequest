@@ -23,14 +23,18 @@ WireGuard、多设备登记、接入账号、二维码、设备选择和按设�
 
 网页和桌面分别通过 Node 控制服务和 Rust IPC 管理同一引擎。前端统一调用 `capture_api`，
 请求体只有 `action` 和 `input`，不携带设备 ID。原多设备配置不再加载；历史归档无需迁移。
-网页的 Host、Origin、专用请求头检查及生产管理身份验证保留。
+网页经工作台现有的网络和同源校验访问抓包管理。控制服务只监听回环地址，并检查 Host、Origin 和 `X-Workbench-Capture` 请求头。
 
 ## 配置与部署
 
 调试版配置 `APIREQUEST_CAPTURE_EXECUTABLE` 和 `APIREQUEST_CAPTURE_CA_DIR`。
-独立控制服务继续使用 `APIREQUEST_CAPTURE_ORIGIN`、`APIREQUEST_CAPTURE_OWNER_SECRET_FILE`、
-`APIREQUEST_CAPTURE_EXECUTABLE` 和 `APIREQUEST_CAPTURE_CA_DIR`；管理接口经同源 HTTPS 反向代理。
-不再分配设备端口或发布 UDP。普通容器只能捕获容器自己的流量，不能因此捕获宿主机。
+控制服务使用 `APIREQUEST_CAPTURE_ORIGIN`、`APIREQUEST_CAPTURE_EXECUTABLE` 和 `APIREQUEST_CAPTURE_CA_DIR`。
+`APIREQUEST_CAPTURE_CONTROL_BIND` 接受 `127.0.0.1`（默认）或 `::1`。Compose 示例使用 Linux 主机网络，让同主机的工作台访问该回环地址。
+
+后端通过 `APIREQUEST_CAPTURE_CONTROL_URL=http://127.0.0.1:3190` 转发管理接口，
+保留原始 Host、Origin、请求正文和 SSE。转发在 JSON 解析和网页兜底路由之前执行。
+独立服务启动时预热控制进程，记录仍由「开始记录」触发。
+Linux 测试端代理仍只监听服务器的 `127.0.0.1:18888`，需要目标进程显式使用该代理。
 
 ## 验证入口
 
@@ -43,8 +47,8 @@ WireGuard、多设备登记、接入账号、二维码、设备选择和按设�
 
 ## 页面实时更新
 
-管理服务通过 `GET /__workbench_capture/events` 提供 SSE 变化通知，沿用管理口的所有者认证、
-来源校验和 `X-Workbench-Capture` 请求头；桌面通过 `workbench-event` IPC 使用同一事件协议。
+管理服务通过 `GET /__workbench_capture/events` 提供 SSE 变化通知，使用管理口的来源校验和
+`X-Workbench-Capture` 请求头；桌面通过 `workbench-event` IPC 使用同一事件协议。
 归档摘要和正文写入完成后通知宿主，事件只携带变化标记，正文继续按需分页读取。
 前端统一合并变化通知并重新读取受影响的数据，空闲时不再定时查询状态、列表或详情。
 

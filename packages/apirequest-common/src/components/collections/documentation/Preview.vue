@@ -19,15 +19,27 @@
       </div>
     </div>
 
-    <div v-if="collection" class="flex items-start relative">
-      <div class="flex-1 min-w-0 p-4">
+    <div v-if="collection" class="relative flex flex-col-reverse items-start sm:flex-row">
+      <div class="w-full min-w-0 flex-1 p-4">
         <template v-if="!showAllDocumentation">
+          <WorkbenchState
+            v-if="requestLoading || failedRequest"
+            :kind="failedRequest ? 'error' : 'loading'"
+            :title="t(failedRequest ? 'workbench.load_failed' : 'state.loading')"
+          >
+            <HoppButtonSecondary
+              v-if="failedRequest"
+              :label="t('action.retry')"
+              @click="handleRequestSelect(failedRequest)"
+            />
+          </WorkbenchState>
           <CollectionsDocumentationCollectionPreview
-            v-if="selectedFolder"
+            v-else-if="selectedFolder"
+            :key="selectedFolder.id || selectedFolder._ref_id"
             :collection="selectedFolder"
-            :documentation-description="selectedFolder.description || ''"
-            :folder-path="folderPath ?? undefined"
-            :path-or-i-d="pathOrID"
+            :documentation-description="selectedFolderDescription"
+            :folder-path="selectedFolderPath ?? undefined"
+            :path-or-i-d="selectedFolderPath ?? null"
             :is-team-collection="isTeamCollection"
             :collection-path="collectionPath || undefined"
             :team-i-d="teamID"
@@ -35,21 +47,15 @@
           />
           <CollectionsDocumentationRequestPreview
             v-else-if="selectedRequest"
+            :key="selectedRequest.id || selectedRequest._ref_id"
             :request="selectedRequest"
-            :documentation-description="selectedRequest.description || ''"
+            :documentation-description="selectedRequestDescription"
             :collection-i-d="collectionID"
             :collection-path="collectionPath"
-            :folder-path="folderPath"
-            :request-index="requestIndex"
+            :folder-path="selectedRequestLocation?.folderPath ?? null"
+            :request-index="selectedRequestLocation?.requestIndex ?? null"
             :team-i-d="teamID"
             :read-only="!hasTeamWriteAccess"
-            @update:documentation-description="
-              (value) => {
-                if (selectedRequest) {
-                  selectedRequest.description = value
-                }
-              }
-            "
             @close-modal="closeModal"
           />
 
@@ -127,9 +133,7 @@
                   <CollectionsDocumentationCollectionPreview
                     v-else
                     :collection="item.item as HoppCollection"
-                    :documentation-description="
-                      (item.item as HoppCollection).description || ''
-                    "
+                :documentation-description="getFolderDescription(item.item as HoppCollection)"
                     :folder-path="item.folderPath ?? undefined"
                     :path-or-i-d="item.pathOrID ?? null"
                     :is-team-collection="isTeamCollection"
@@ -155,10 +159,13 @@
         </template>
       </div>
 
-      <div v-if="showAllDocumentation" class="p-4 sticky top-0">
+      <div v-if="showAllDocumentation || !isTeamCollection" class="w-full shrink-0 p-4 sm:sticky sm:top-0 sm:w-64">
         <CollectionsDocumentationCollectionStructure
+          :key="showAllDocumentation ? 'all' : 'overview'"
           :collection="collection"
+          :compact="true"
           :is-doc-modal="true"
+          :progressive="!showAllDocumentation"
           @request-select="handleRequestSelect"
           @folder-select="handleFolderSelect"
           @scroll-to-top="handleScrollToTop"
@@ -174,18 +181,33 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, watch, nextTick, computed } from "vue";
+import { ref, shallowRef, watch, nextTick, computed } from "vue";
 import { useVModel, useIntersectionObserver } from "@vueuse/core";
 import { HoppCollection, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data";
 import { DocumentationItem } from "~/composables/useDocumentationWorker";
 import LazyDocumentationItem from "./LazyDocumentationItem.vue";
 import { useI18n } from "~/composables/i18n";
+import { useService } from "dioc/vue"
+import { DocumentationService } from "~/services/documentation.service"
+import { ensureRemoteRequest, remoteCollectionLocation, remoteRequestLocation } from "~/helpers/remote-collections"
+import { isCollectionRequestSummary } from "~/helpers/collection-summary"
+import WorkbenchState from "~/components/workbench/State.vue"
 
 const t = useI18n()
 
 type DocRequest = HoppRESTRequest | HoppGQLRequest
 
-const getRequestDescription = (req: DocRequest): string => req.description || ""
+function getRequestDescription(request: DocRequest) {
+  const id = request._ref_id || request.id
+  const draft = id ? documentationService.getDocumentation("request", id) : undefined
+  return draft ?? request.description ?? ""
+}
+
+function getFolderDescription(folder: HoppCollection) {
+  const id = folder.id ?? folder._ref_id
+  const draft = id ? documentationService.getDocumentation("collection", id) : undefined
+  return draft ?? folder.description ?? ""
+}
 
 const setRequestDescription = (req: DocRequest, value: string) => {
   req.description = value
@@ -244,9 +266,34 @@ const collectionDescription = useVModel(
   { passive: true }
 )
 
-const selectedRequest = ref<HoppRESTRequest | HoppGQLRequest | null>(null)
-const selectedFolder = ref<HoppCollection | null>(null)
+const documentationService = useService(DocumentationService)
+const selectedRequest = shallowRef<DocRequest | null>(null)
+const selectedFolder = shallowRef<HoppCollection | null>(null)
 const selectedItemId = ref<string | null>(null)
+const selectedRequestLocation = computed(() =>
+  selectedRequest.value ? remoteRequestLocation(selectedRequest.value) : undefined
+)
+const selectedFolderPath = computed(() =>
+  selectedFolder.value ? remoteCollectionLocation(selectedFolder.value)?.path : undefined
+)
+const selectedRequestDescription = computed(() =>
+  selectedRequest.value ? getRequestDescription(selectedRequest.value) : ""
+)
+const selectedFolderDescription = computed(() =>
+  selectedFolder.value ? getFolderDescription(selectedFolder.value) : ""
+)
+const requestLoading = ref(false)
+const failedRequest = shallowRef<DocRequest>()
+let selectionRevision = 0
+
+function resetSelection() {
+  selectionRevision++
+  selectedRequest.value = null
+  selectedFolder.value = null
+  selectedItemId.value = null
+  requestLoading.value = false
+  failedRequest.value = undefined
+}
 
 // Lazy loading state for lazy loading documentation items to prevent performance issues
 const ITEMS_PER_PAGE = 40
@@ -386,11 +433,8 @@ const scrollToItemByNameAndType = (
 /**
  * Handles a request being selected from the collection structure
  */
-const handleRequestSelect = (request: HoppRESTRequest | HoppGQLRequest) => {
-  selectedRequest.value = request
-  selectedFolder.value = null
-  selectedItemId.value = request.id || null
-
+const handleRequestSelect = async (request: DocRequest) => {
+  resetSelection()
   if (props.showAllDocumentation) {
     const requestId = request.id || request._ref_id
     if (requestId) {
@@ -398,6 +442,21 @@ const handleRequestSelect = (request: HoppRESTRequest | HoppGQLRequest) => {
     } else {
       scrollToItemByNameAndType(request.name, "request")
     }
+    return
+  }
+  if (!isCollectionRequestSummary(request)) {
+    selectedRequest.value = request
+    return
+  }
+  const revision = selectionRevision
+  requestLoading.value = true
+  try {
+    const detail = await ensureRemoteRequest(request)
+    if (revision === selectionRevision) selectedRequest.value = detail
+  } catch {
+    if (revision === selectionRevision) failedRequest.value = request
+  } finally {
+    if (revision === selectionRevision) requestLoading.value = false
   }
 }
 
@@ -405,8 +464,8 @@ const handleRequestSelect = (request: HoppRESTRequest | HoppGQLRequest) => {
  * Handles a folder being selected from the collection structure
  */
 const handleFolderSelect = (folder: HoppCollection) => {
+  resetSelection()
   selectedFolder.value = folder
-  selectedRequest.value = null
   selectedItemId.value = folder.id || null
 
   if (props.showAllDocumentation) {
@@ -432,6 +491,7 @@ const documentationContainerRef = ref<HTMLElement | null>(null)
  * Scrolls the documentation container to the top
  */
 const handleScrollToTop = () => {
+  if (!props.showAllDocumentation) resetSelection()
   if (documentationContainerRef.value) {
     documentationContainerRef.value.scrollTo({
       top: 0,
@@ -459,9 +519,7 @@ watch(
   (newValue) => {
     if (!newValue) {
       // Hiding all documentation - clear all selections to return to the main collection view
-      selectedRequest.value = null
-      selectedFolder.value = null
-      selectedItemId.value = null
+      resetSelection()
       // Reset displayed items
       displayedItems.value = []
     } else {
@@ -475,13 +533,8 @@ watch(
 
 // Watch for collection changes to reset selection
 watch(
-  () => props.collection,
-  () => {
-    selectedRequest.value = null
-    selectedFolder.value = null
-    selectedItemId.value = null
-  },
-  { immediate: true }
+  () => props.collection?.id ?? props.collection?._ref_id,
+  resetSelection
 )
 </script>
 

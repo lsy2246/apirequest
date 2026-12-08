@@ -11,21 +11,28 @@
           </p>
         </div>
       </header>
-      <p
-        v-if="error && loaded"
+      <div
+        v-if="error"
         role="alert"
         class="mb-4 rounded border border-red-300 p-3 text-red-500"
       >
         {{ error }}
-      </p>
+        <HoppButtonSecondary
+          v-if="!loaded"
+          :label="t('action.retry')"
+          outline
+          @click="refreshState"
+        />
+      </div>
       <section
+        v-if="view === 'connect'"
         class="mb-4 rounded-lg border border-divider bg-primary px-4 py-3"
       >
-        <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-2" :aria-busy="!loaded">
           <span class="mr-auto flex items-center gap-2 text-secondaryLight">
             <span
               class="h-2 w-2 rounded-full"
-              :class="enabled ? 'bg-green-500' : 'bg-dividerDark'"
+              :class="loaded && enabled ? 'bg-green-500' : 'bg-dividerDark'"
               aria-hidden="true"
             />
             {{
@@ -41,6 +48,7 @@
             }}
           </span>
           <WorkbenchToggle
+            v-if="loaded"
             :on="approvalRequired"
             :disabled="busy || !loaded"
             @change="
@@ -52,19 +60,16 @@
             {{ t("workbench_mcp.require_approval") }}
           </WorkbenchToggle>
         </div>
-        <p v-if="!approvalRequired" class="mt-2 text-tiny text-secondaryLight">
+        <p v-if="loaded && !approvalRequired" class="mt-2 text-tiny text-secondaryLight">
           {{ t("workbench_mcp.direct_notice") }}
         </p>
-        <details class="mt-3 border-t border-dividerLight pt-3">
-          <summary class="cursor-pointer font-medium text-secondaryDark">
-            {{ t("workbench_mcp.manage_connection") }}
-          </summary>
+        <div class="mt-3 border-t border-dividerLight pt-3">
           <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
             <div class="flex gap-2">
               <HoppButtonPrimary
                 :label="
                   t(
-                    accessOperation === 'enable'
+                    !loaded ? 'state.loading' : accessOperation === 'enable'
                       ? 'ui_detail.enabling'
                       : enabled
                         ? 'workbench_mcp.rotate'
@@ -73,7 +78,7 @@
                 "
                 :loading="accessOperation === 'enable'"
                 :disabled="busy || !loaded"
-                @click="setAccess(true)"
+                @click="enabled ? (confirmRotate = true) : setAccess(true)"
               />
               <HoppButtonSecondary
                 v-if="enabled"
@@ -142,7 +147,7 @@
               JSON.stringify(guide, null, 2)
             }}</pre>
           </details>
-        </details>
+        </div>
       </section>
       <nav
         class="mb-3 flex flex-wrap gap-1 border-b border-divider"
@@ -163,15 +168,15 @@
         >
           {{ t(tab.label) }}
           <span
-            v-if="tab.id === 'pending' && pendingProposals.length"
+            v-if="tab.id === 'pending' && pendingCount"
             class="rounded bg-primary px-2 py-0.5 text-tiny text-accent"
           >
-            {{ pendingProposals.length }}
+            {{ pendingCount }}
           </span>
         </button>
       </nav>
       <section
-        v-if="view !== 'configs'"
+        v-if="view === 'pending' || view === 'changes'"
         class="rounded-lg border border-divider bg-primary"
       >
         <div
@@ -188,16 +193,19 @@
           </h2>
           <HoppButtonPrimary
             v-if="
-              view === 'pending' && (pendingProposals.length || batchProgress)
+              view === 'pending' && (visibleProposals.length || batchProgress)
             "
             :label="
               batchProgress
                 ? t('workbench_mcp.approving_batch', batchProgress)
-                : t('workbench_mcp.approve_all', {
-                    count: pendingProposals.length,
-                  })
+                : t(
+                    pendingCount > visibleProposals.length || nextCursor
+                      ? 'workbench_mcp.approve_loaded'
+                      : 'workbench_mcp.approve_all',
+                    { count: visibleProposals.length }
+                  )
             "
-            :disabled="busy"
+            :disabled="busy || listLoading || !!listError"
             :loading="!!batchProgress"
             @click="approveAll"
           />
@@ -210,21 +218,21 @@
           {{ t("workbench_mcp.batch_result", batchResult) }}
         </p>
         <WorkbenchState
-          v-if="loading"
+          v-if="listLoading && !visibleProposals.length"
           kind="loading"
           :title="t('state.loading')"
         />
         <WorkbenchState
-          v-else-if="!loaded && error"
+          v-else-if="listError"
           kind="error"
           :title="t('workbench.load_failed')"
           :description="t('workbench.load_failed_description')"
-          :detail="error"
+          :detail="listError"
         >
           <HoppButtonSecondary
             :label="t('action.retry')"
             outline
-            @click="refresh"
+            @click="refreshList()"
           />
         </WorkbenchState>
         <WorkbenchState
@@ -286,76 +294,108 @@
               v-if="openProposalID === proposal.id"
               class="border-t border-dividerLight px-4 py-3"
             >
-              <p class="whitespace-pre-wrap break-words">
-                {{ proposal.change.reason }}
-              </p>
-              <p class="mt-1 break-all text-tiny text-secondaryLight">
-                {{ proposal.id }}
-              </p>
-              <p
-                v-if="
-                  proposal.change.entity === 'documentation' &&
-                  proposal.change.operation !== 'delete'
-                "
-                class="mt-3 text-amber-600"
+              <WorkbenchState
+                v-if="detailError"
+                kind="error"
+                :title="t('workbench.load_failed')"
+                :detail="detailError"
               >
-                {{ t("workbench_mcp.publish_notice") }}
-              </p>
-              <p
-                v-if="proposal.change.operation === 'delete'"
-                class="mt-3 text-red-500"
-              >
-                {{ t("workbench_mcp.delete_notice") }}
-              </p>
-              <p
-                v-if="proposal.changedFields?.length"
-                class="mt-3 break-all text-tiny text-secondaryLight"
-              >
-                {{ t("workbench_mcp.changed_fields") }} ·
-                {{ proposal.changedFields.join(", ") }}
-              </p>
-              <div class="mt-3 grid gap-3 lg:grid-cols-2">
-                <div class="min-w-0">
-                  <h4 class="mb-2 text-secondaryLight">
-                    {{ t("workbench_mcp.before") }}
-                  </h4>
-                  <pre
-                    class="max-h-48 overflow-auto rounded bg-primaryLight p-3 text-tiny"
-                    >{{ JSON.stringify(proposal.before, null, 2) }}</pre>
-                </div>
-                <div class="min-w-0">
-                  <h4 class="mb-2 text-secondaryLight">
-                    {{ t("workbench_mcp.after") }}
-                  </h4>
-                  <pre
-                    class="max-h-48 overflow-auto rounded bg-primaryLight p-3 text-tiny"
-                    >{{ JSON.stringify(proposal.after, null, 2) }}</pre>
-                </div>
-              </div>
-              <p v-if="proposal.error" class="mt-3 text-red-500">
-                {{ proposal.error }}
-              </p>
-              <div
-                v-if="proposal.status === 'pending'"
-                class="mt-3 flex flex-wrap gap-2"
-              >
-                <HoppButtonPrimary
-                  :label="t('workbench_mcp.approve')"
-                  :disabled="busy"
-                  @click="decide(proposal.id, true)"
-                />
                 <HoppButtonSecondary
-                  :label="t('workbench_mcp.reject')"
-                  :disabled="busy"
+                  :label="t('action.retry')"
                   outline
-                  @click="decide(proposal.id, false)"
+                  @click="loadDetail(proposal.id)"
                 />
-              </div>
+              </WorkbenchState>
+              <WorkbenchState
+                v-else-if="!proposalDetail"
+                kind="loading"
+                :title="t('state.loading')"
+              />
+              <template v-else>
+                <p class="whitespace-pre-wrap break-words">
+                  {{ proposalDetail.change.reason }}
+                </p>
+                <p class="mt-1 break-all text-tiny text-secondaryLight">
+                  {{ proposal.id }}
+                </p>
+                <p
+                  v-if="
+                    proposal.change.entity === 'documentation' &&
+                    proposal.change.operation !== 'delete'
+                  "
+                  class="mt-3 text-amber-600"
+                >
+                  {{ t("workbench_mcp.publish_notice") }}
+                </p>
+                <p
+                  v-if="proposal.change.operation === 'delete'"
+                  class="mt-3 text-red-500"
+                >
+                  {{ t("workbench_mcp.delete_notice") }}
+                </p>
+                <p
+                  v-if="proposalDetail.changedFields?.length"
+                  class="mt-3 break-all text-tiny text-secondaryLight"
+                >
+                  {{ t("workbench_mcp.changed_fields") }} ·
+                  {{ proposalDetail.changedFields.join(", ") }}
+                </p>
+                <div class="mt-3 grid gap-3 lg:grid-cols-2">
+                  <div class="min-w-0">
+                    <h4 class="mb-2 text-secondaryLight">
+                      {{ t("workbench_mcp.before") }}
+                    </h4>
+                    <pre
+                      class="max-h-48 overflow-auto rounded bg-primaryLight p-3 text-tiny"
+                      >{{
+                        JSON.stringify(proposalDetail.before, null, 2)
+                      }}</pre>
+                  </div>
+                  <div class="min-w-0">
+                    <h4 class="mb-2 text-secondaryLight">
+                      {{ t("workbench_mcp.after") }}
+                    </h4>
+                    <pre
+                      class="max-h-48 overflow-auto rounded bg-primaryLight p-3 text-tiny"
+                      >{{ JSON.stringify(proposalDetail.after, null, 2) }}</pre>
+                  </div>
+                </div>
+                <p v-if="proposalDetail.error" class="mt-3 text-red-500">
+                  {{ proposalDetail.error }}
+                </p>
+                <div
+                  v-if="proposalDetail.status === 'pending'"
+                  class="mt-3 flex flex-wrap gap-2"
+                >
+                  <HoppButtonPrimary
+                    :label="t('workbench_mcp.approve')"
+                    :disabled="busy"
+                    @click="decide(proposal.id, true)"
+                  />
+                  <HoppButtonSecondary
+                    :label="t('workbench_mcp.reject')"
+                    :disabled="busy"
+                    outline
+                    @click="decide(proposal.id, false)"
+                  />
+                </div>
+              </template>
             </div>
           </details>
         </div>
+        <div
+          v-if="nextCursor && !listError"
+          class="border-t border-divider px-4 py-2"
+        >
+          <HoppButtonSecondary
+            :label="t('workbench_mcp.load_more')"
+            :loading="listLoading"
+            :disabled="busy || listLoading"
+            @click="refreshList(true)"
+          />
+        </div>
       </section>
-      <template v-else>
+      <template v-else-if="view === 'configs'">
         <WorkbenchSelect
           v-model="planKind"
           :label="t('workbench_mcp.saved_plans')"
@@ -369,8 +409,8 @@
         />
         <WorkbenchSavedPlans
           :key="planKind"
-          :revision="planRevision"
           :kind="planKind"
+          :initial-data="planKind === 'automation' ? initialState?.plans : undefined"
           class="max-h-[min(55vh,32rem)] overflow-y-auto overscroll-contain"
           hide-heading
         />
@@ -380,6 +420,12 @@
         :title="t('workbench_mcp.direct_notice')"
         @hide-modal="confirmDirect = false"
         @resolve="setApprovalPolicy(false)"
+      />
+      <HoppSmartConfirmModal
+        :show="confirmRotate"
+        :title="t('workbench_mcp.rotate_confirm')"
+        @hide-modal="confirmRotate = false"
+        @resolve="setAccess(true)"
       />
     </div>
   </WorkbenchPage>
@@ -394,92 +440,186 @@ import {
 import WorkbenchPage from "~/components/workbench/Page.vue"
 import WorkbenchState from "~/components/workbench/State.vue"
 import WorkbenchSelect from "~/components/workbench/Select.vue"
-import { computed, onBeforeUnmount, ref } from "vue"
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue"
+import { useRoute } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import { platform } from "~/platform"
 import { useClipboard } from "~/composables/clipboard"
-import { workbenchMcpAPI, type McpProposal } from "~/helpers/workbench-mcp"
+import { takeWorkbenchPageData, type AIAccessState } from "~/helpers/workbench-page-data"
+import {
+  workbenchMcpAPI,
+  type McpProposal,
+  type McpProposalPage,
+  type McpProposalSummary,
+} from "~/helpers/workbench-mcp"
 import IconChevronRight from "~icons/lucide/chevron-right"
 import IconCopy from "~icons/lucide/copy"
 import IconCheck from "~icons/lucide/check"
-import WorkbenchSavedPlans from "~/components/workbench/SavedPlans.vue"
+const WorkbenchSavedPlans = defineAsyncComponent(() => import("~/components/workbench/SavedPlans.vue"))
 const { copy: copyToClipboard, copied, copying } = useClipboard()
 const live = provideWorkbenchLive()
 const t = useI18n()
 const views = [
+  { id: "connect", label: "workbench_mcp.connection" },
   { id: "pending", label: "workbench_mcp.pending_tab" },
   { id: "changes", label: "workbench_mcp.changes_tab" },
   { id: "configs", label: "workbench_mcp.saved_plans" },
 ] as const
 const planKinds = ["automation", "load_test", "websocket"] as const
-const view = ref<(typeof views)[number]["id"]>("pending")
+const route = useRoute()
+const initialState = takeWorkbenchPageData("/ai-access")
+const view = ref(views.find(({ id }) => id === route.query.tab)?.id ?? "connect")
+watch(() => route.query.tab, (tab) => {
+  if (route.path !== "/ai-access") return
+  view.value = views.find(({ id }) => id === tab)?.id ?? "connect"
+})
 const planKind = ref<(typeof planKinds)[number]>("automation")
-const approvalRequired = ref(true)
+const approvalRequired = ref(initialState?.approvalRequired !== false)
 const confirmDirect = ref(false)
-const enabled = ref(false),
+const confirmRotate = ref(false)
+const enabled = ref(initialState?.enabled ?? false),
   busy = ref(false),
-  loading = ref(true),
-  loaded = ref(false),
+  loading = ref(!initialState),
+  loaded = ref(!!initialState),
   error = ref(""),
   connectionJSON = ref("")
-const proposals = ref<McpProposal[]>([]),
-  guide = ref<unknown>()
-const planRevision = computed(() =>
-  proposals.value
-    .filter((p) => p.status === "applied")
-    .map((p) => p.id)
-    .join(",")
-)
-const pendingProposals = computed(() =>
-  proposals.value.filter((proposal) => proposal.status === "pending")
-)
-const visibleProposals = computed(() =>
-  view.value === "pending"
-    ? pendingProposals.value
-    : proposals.value.filter((proposal) => proposal.status !== "pending")
-)
+const guide = ref<unknown>(initialState?.guide)
+const pendingCount = ref(initialState?.pendingCount ?? 0)
+const initialProposals = initialState?.proposals?.view === view.value ? initialState.proposals.page : undefined
+const visibleProposals = ref<McpProposalSummary[]>(initialProposals?.items ?? [])
+const nextCursor = ref<string | null>(initialProposals?.nextCursor ?? null)
+const listLoading = ref(!initialProposals)
+const listError = ref("")
 const openProposalID = ref<string>()
-function togglePreview(id: string, event: Event) {
-  const details = event.currentTarget as HTMLDetailsElement
-  if (details.open) openProposalID.value = id
-  else if (openProposalID.value === id) openProposalID.value = undefined
-}
+const proposalDetail = ref<McpProposal>()
+const detailError = ref("")
 const batchProgress = ref<{ done: number; total: number }>()
 const batchResult = ref<{ applied: number; unconfirmed: number }>()
 const controller = new AbortController()
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
 let alive = true
 let refreshSequence = 0
-const refresh = async () => {
+let listSequence = 0
+let detailSequence = 0
+
+function closeDetail() {
+  detailSequence++
+  openProposalID.value = undefined
+  proposalDetail.value = undefined
+  detailError.value = ""
+}
+
+async function loadDetail(id: string) {
+  const sequence = ++detailSequence
+  openProposalID.value = id
+  proposalDetail.value = undefined
+  detailError.value = ""
+  try {
+    const result = await workbenchMcpAPI<McpProposal>(
+      `proposals/${encodeURIComponent(id)}`,
+      undefined,
+      controller.signal
+    )
+    if (alive && sequence === detailSequence) proposalDetail.value = result
+  } catch (e) {
+    if (alive && sequence === detailSequence)
+      detailError.value = (e as Error).message
+  }
+}
+
+function togglePreview(id: string, event: Event) {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (details.open && visibleProposals.value.some((entry) => entry.id === id))
+    void loadDetail(id)
+  else if (openProposalID.value === id) closeDetail()
+}
+
+async function refreshList(append = false) {
+  if (
+    (view.value !== "pending" && view.value !== "changes") ||
+    (append && (listLoading.value || !nextCursor.value))
+  )
+    return
+  const sequence = ++listSequence
+  const query = new URLSearchParams({ view: view.value })
+  if (append && nextCursor.value) query.set("cursor", nextCursor.value)
+  listLoading.value = true
+  listError.value = ""
+  try {
+    const page = await workbenchMcpAPI<McpProposalPage>(
+      `proposals?${query}`,
+      undefined,
+      controller.signal
+    )
+    if (!alive || sequence !== listSequence) return
+    if (append) {
+      const loadedIDs = new Set(visibleProposals.value.map((entry) => entry.id))
+      visibleProposals.value.push(
+        ...page.items.filter((entry) => !loadedIDs.has(entry.id))
+      )
+    } else {
+      visibleProposals.value = page.items
+      if (openProposalID.value) {
+        const entry = page.items.find(
+          (item) => item.id === openProposalID.value
+        )
+        if (!entry) closeDetail()
+        else if (
+          proposalDetail.value &&
+          proposalDetail.value.status !== entry.status
+        )
+          void loadDetail(entry.id)
+      }
+    }
+    nextCursor.value = page.nextCursor
+  } catch (e) {
+    if (alive && sequence === listSequence)
+      listError.value = (e as Error).message
+  } finally {
+    if (alive && sequence === listSequence) listLoading.value = false
+  }
+}
+
+watch(view, (_, previous) => {
+  if (previous === "configs" && initialState) initialState.plans = undefined
+  listSequence++
+  closeDetail()
+  visibleProposals.value = []
+  nextCursor.value = null
+  listError.value = ""
+  void refreshVisibleView()
+})
+watch(planKind, () => { if (initialState) initialState.plans = undefined })
+
+function scheduleExpiry(state: AIAccessState) {
+  clearTimeout(expiryTimer)
+  const deadlines = [
+    state.enabled ? state.expiresAt : null,
+    state.nextPendingExpiry,
+  ].filter((date): date is number => typeof date === "number")
+  if (deadlines.length)
+    expiryTimer = setTimeout(
+      () => void refresh(),
+      Math.min(
+        2147483647,
+        Math.max(0, Math.min(...deadlines) - Date.now()) + 100
+      )
+    )
+}
+
+const refreshState = async () => {
   const sequence = ++refreshSequence
   if (!loaded.value) loading.value = true
   try {
-    const state = await workbenchMcpAPI<{
-      enabled: boolean
-      expiresAt?: number
-      approvalRequired: boolean
-      proposals: McpProposal[]
-      guide: unknown
-    }>("state", undefined, controller.signal)
+    const state = await workbenchMcpAPI<AIAccessState>("state", undefined, controller.signal)
     if (!alive || sequence !== refreshSequence) return
     enabled.value = state.enabled
     approvalRequired.value = state.approvalRequired !== false
-    proposals.value = state.proposals
+    pendingCount.value = state.pendingCount
     guide.value = state.guide
     loaded.value = true
     error.value = ""
-    clearTimeout(expiryTimer)
-    const deadlines = [
-      ...(state.enabled && state.expiresAt ? [state.expiresAt] : []),
-      ...state.proposals
-        .filter((entry) => entry.status === "pending")
-        .map((entry) => entry.expiresAt),
-    ].filter((date) => date > Date.now())
-    if (deadlines.length)
-      expiryTimer = setTimeout(
-        () => liveQuery.invalidate(),
-        Math.min(2147483647, Math.min(...deadlines) - Date.now() + 100)
-      )
+    scheduleExpiry(state)
   } catch (e) {
     if (alive && sequence === refreshSequence)
       error.value = (e as Error).message
@@ -489,6 +629,9 @@ const refresh = async () => {
     }
   }
 }
+const refresh = () => Promise.all([refreshState(), refreshList()])
+const refreshVisibleView = () =>
+  view.value === "connect" ? refreshState() : refreshList()
 const setApprovalPolicy = async (required: boolean) => {
   if (busy.value) return
   confirmDirect.value = false
@@ -512,23 +655,30 @@ const setApprovalPolicy = async (required: boolean) => {
 const accessOperation = ref<"enable" | "disable">()
 const setAccess = async (value: boolean) => {
   if (busy.value) return
+  confirmRotate.value = false
   accessOperation.value = value ? "enable" : "disable"
   busy.value = true
   error.value = ""
   connectionJSON.value = ""
   try {
-    const result = await workbenchMcpAPI<{ mcpServers?: unknown }>(
+    refreshSequence++
+    const result = await workbenchMcpAPI<{ enabled: boolean; expiresAt?: number; mcpServers?: unknown }>(
       "access",
       { enabled: value },
       controller.signal
     )
+    if (!alive) return
+    enabled.value = result.enabled
+    pendingCount.value = 0
     if (result.mcpServers)
       connectionJSON.value = JSON.stringify(
         { mcpServers: result.mcpServers },
         null,
         2
       )
-    await refresh()
+    clearTimeout(expiryTimer)
+    if (result.enabled && result.expiresAt !== undefined)
+      expiryTimer = setTimeout(() => void refresh(), Math.min(2147483647, Math.max(0, result.expiresAt - Date.now()) + 100))
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -542,10 +692,11 @@ const submitDecision = async (id: string, approve: boolean) => {
     { approve },
     controller.signal
   )
-  if (alive) {
-    proposals.value = proposals.value.map((proposal) =>
-      proposal.id === id ? result : proposal
+  if (alive && view.value === "pending" && result.status !== "pending") {
+    visibleProposals.value = visibleProposals.value.filter(
+      (proposal) => proposal.id !== id
     )
+    if (openProposalID.value === id) closeDetail()
   }
   return result
 }
@@ -567,9 +718,10 @@ const decide = async (id: string, approve: boolean) => {
 }
 
 const approveAll = async () => {
-  if (busy.value || !pendingProposals.value.length) return
+  if (busy.value || view.value !== "pending" || !visibleProposals.value.length)
+    return
   // 只批准点击时可见的待审项。按提交顺序复用单条审批，逐项校验版本。
-  const queue = [...pendingProposals.value].sort(
+  const queue = [...visibleProposals.value].sort(
     (a, b) => a.createdAt - b.createdAt
   )
   busy.value = true
@@ -623,9 +775,12 @@ const clientConfig = computed(() => {
   ].join("\n")
 })
 const copyConfig = () => copyToClipboard(clientConfig.value)
-const liveQuery = useWorkbenchLiveQuery(["ai"], refresh, {
+if (initialState) scheduleExpiry(initialState)
+useWorkbenchLiveQuery(["ai"], refreshVisibleView, {
   context: live,
   blocked: busy,
+  immediate: true,
+  skipInitial: !!initialState && (view.value === "connect" || !!initialProposals || !!initialState.plans),
 })
 onBeforeUnmount(() => {
   alive = false

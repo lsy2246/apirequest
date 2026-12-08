@@ -13,9 +13,10 @@ import { emitGQLSchemaFile } from './gql-schema';
 import morgan from 'morgan';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import compression from 'compression';
+import { createCaptureProxy } from './capture-proxy';
 
 // The bare /mock route (with an optional trailing slash) opens the management UI.
 function isMockEndpoint(path: string): boolean {
@@ -97,6 +98,8 @@ export async function bootstrap() {
     origin: localWorkspace.origins,
     exposedHeaders: ['Retry-After', 'X-Workbench-Detail-Batch-Size'],
   });
+  // Forward raw bodies and event streams before JSON parsing and the SPA fallback.
+  app.use(createCaptureProxy(configService.get<string>('APIREQUEST_CAPTURE_CONTROL_URL')));
   const capacity = app.get(CapacityService);
   app.use(
     '/mock',
@@ -141,7 +144,7 @@ export async function bootstrap() {
     level: 4,
     filter: (req, res) =>
       !isMockEndpoint(req.path) &&
-      !String(res.getHeader('Content-Type') ?? '').includes('text/event-stream') &&
+      !/text\/event-stream|application\/x-ndjson/.test(String(res.getHeader('Content-Type') ?? '')) &&
       compression.filter(req, res),
   }));
 
@@ -192,6 +195,24 @@ export async function bootstrap() {
   const webRoot = configService.get<string>('APIREQUEST_WEB_ROOT');
   if (webRoot) {
     const root = resolve(webRoot);
+    app.use((req, res, next) => {
+      if (!['GET', 'HEAD'].includes(req.method) || req.headers.range)
+        return next();
+      const asset = /^\/assets\/([a-zA-Z0-9_.-]+)\.(js|css|wasm)$/.exec(req.path);
+      if (!asset) return next();
+      const encoding = req.acceptsEncodings('br') || req.acceptsEncodings('gzip');
+      res.vary('Accept-Encoding');
+      if (!encoding) return next();
+      const file = resolve(root, 'assets', asset[1] + '.' + asset[2] +
+        (encoding === 'br' ? '.br' : '.gz'));
+      if (!existsSync(file)) return next();
+      res.setHeader('Content-Encoding', encoding);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.type(asset[2]);
+      res.sendFile(file, (error) => {
+        if (error) next(error);
+      });
+    });
     app.useStaticAssets(root, {
       setHeaders: (res, file) => {
         res.setHeader('Cache-Control', file.startsWith(resolve(root, 'assets') + '/')

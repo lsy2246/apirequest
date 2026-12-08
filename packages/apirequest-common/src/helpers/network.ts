@@ -1,3 +1,4 @@
+import type { RelayHistory } from "./relay-request"
 import * as TE from "fp-ts/TaskEither"
 import { BehaviorSubject, Observable } from "rxjs"
 import { cloneDeep } from "lodash-es"
@@ -19,6 +20,7 @@ export function createRESTNetworkRequestStream(
     // level (`meta.options.cookies: false`) — isolated embed runs must not
     // ride the viewer's cookies even on cookie-enabled platforms (desktop)
     noCookieJar?: boolean
+    history?: RelayHistory
   }
 ): [Observable<HoppRESTResponse>, () => void] {
   const response = new BehaviorSubject<HoppRESTResponse>({
@@ -45,7 +47,7 @@ export function createRESTNetworkRequestStream(
       return
     }
 
-    return service.execute(kernelRequest)
+    return service.execute(Object.assign(kernelRequest, { history: streamOptions?.history }))
   })
 
   const service = getService(KernelInterceptorService)

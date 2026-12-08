@@ -1,0 +1,110 @@
+#app[inert] {
+  opacity: 0;
+}
+[data-workbench-startup] {
+  --primary-color: #fff;
+  --primary-light-color: #f6f7fa;
+  --primary-dark-color: #edf0f5;
+  --primary-contrast-color: #fafbfe;
+  --secondary-color: #606b7f;
+  --secondary-dark-color: #252d3e;
+  --divider-color: #e1e6ef;
+  --accent-color: #ad5108;
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: 77px minmax(0, 1fr);
+  background: var(--primary-color);
+  color: var(--secondary-color);
+  font: 13px/18px "Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+[data-workbench-startup][data-theme="dark"] {
+  --primary-color: #191d25;
+  --primary-light-color: #202530;
+  --primary-dark-color: #2a303d;
+  --primary-contrast-color: #1c212b;
+  --secondary-color: #b1b9c9;
+  --secondary-dark-color: #edf0f7;
+  --divider-color: #343c4c;
+  --accent-color: #f2a455;
+}
+[data-workbench-startup][data-theme="black"] {
+  --primary-color: #0f0f0f;
+  --primary-light-color: #171717;
+  --primary-dark-color: #181818;
+  --primary-contrast-color: #0f0f0f;
+  --secondary-color: #a3a3a3;
+  --secondary-dark-color: #fafafa;
+  --divider-color: #171717;
+  --accent-color: #f2a455;
+}
+[data-workbench-startup] *, [data-workbench-startup] *::before {
+  box-sizing: border-box;
+}
+[data-workbench-startup] [hidden] {
+  display: none;
+}
+[data-workbench-startup] .workbench-nav-link {
+  text-decoration: none;
+}
+[data-startup-home] {
+  --collection-size: 22%;
+  display: grid;
+  grid-template-columns: var(--collection-size) minmax(0, 1fr);
+  min-height: 0;
+}
+[data-startup-collection] {
+  background: var(--primary-contrast-color);
+  border-right: 1px solid var(--divider-color);
+}
+[data-startup-collection]::before {
+  content: "";
+  display: block;
+  height: 66px;
+  border-bottom: 1px solid var(--divider-color);
+}
+[data-startup-editor] {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+}
+.startup-error {
+  position: absolute;
+  top: 45%;
+  inset-inline: 20%;
+  text-align: center;
+  pointer-events: none;
+}
+.startup-error button {
+  padding: 6px 12px;
+  border: 1px solid var(--divider-color);
+  border-radius: 7px;
+  color: var(--secondary-dark-color);
+  background: var(--primary-light-color);
+  cursor: pointer;
+  pointer-events: auto;
+}
+@media (max-width: 767px) {
+  [data-workbench-startup] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 54px;
+  }
+  [data-workbench-startup] > .workbench-nav {
+    grid-row: 2;
+  }
+  [data-startup-home] {
+    grid-row: 1;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) var(--collection-size);
+  }
+  [data-startup-collection] {
+    grid-row: 2;
+    border-right: 0;
+    border-top: 1px solid var(--divider-color);
+  }
+  [data-startup-editor] {
+    grid-row: 1;
+    grid-column: 1;
+  }
+}

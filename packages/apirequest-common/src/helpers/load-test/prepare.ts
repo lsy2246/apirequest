@@ -1,3 +1,6 @@
+import { getService } from "~/modules/dioc"
+import { KernelInterceptorNativeStore } from "~/platform/std/kernel-interceptors/native/store"
+import { serializeRelayRequest } from "~/helpers/relay-request"
 import { localRelayStatus } from "~/helpers/request-feedback"
 import { cloneDeep } from "lodash-es";
 import * as E from "fp-ts/Either";
@@ -41,6 +44,13 @@ export async function prepareLoadTest(
   if (!["http:", "https:"].includes(target.protocol))
     throw new Error("Only HTTP and HTTPS requests can be load tested")
   const template = await RESTRequest.toRequest(effective)
+  if (import.meta.env.VITE_WORKBENCH_WEB) {
+    const settings = getService(KernelInterceptorNativeStore)
+    await settings.whenReady()
+    const relay = await serializeRelayRequest(settings.completeRequest(template))
+    return { relay, target: target.origin, method: snapshot.method }
+  }
+
   const runner = new LoadTestRunner((id, timeoutMs) => {
     const execution = interceptor.execute({
       ...cloneDeep(template),

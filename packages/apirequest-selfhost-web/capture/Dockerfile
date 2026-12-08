@@ -15,7 +15,6 @@ WORKDIR /app
 COPY --from=build /source/dist /app
 RUN useradd --create-home --uid 10001 capture && mkdir /data && chown capture:capture /data
 USER capture
-ENV APIREQUEST_CAPTURE_SERVER_ENTRY=true APIREQUEST_CAPTURE_CONTROL_BIND=0.0.0.0 APIREQUEST_CAPTURE_CA_DIR=/data
+ENV APIREQUEST_CAPTURE_SERVER_ENTRY=true APIREQUEST_CAPTURE_CA_DIR=/data
 VOLUME /data
-EXPOSE 3190/tcp
 CMD ["node", "server.mjs"]

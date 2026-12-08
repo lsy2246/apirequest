@@ -115,3 +115,45 @@ describe("complete history storage", () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(2)
   })
 })
+
+
+describe("paged history summaries and full entries", () => {
+  it("uses server search and a stable cursor without fetching full entries", async () => {
+    const { queryWebHistory } = await import("../workbench-history-results")
+    mocks.fetch.mockResolvedValue({ ok: true, json: async () => ({
+      entries: [{ id: "item", reqType: "REST", executedOn: "2026-12-07T00:00:00Z", isStarred: true,
+        endpoint: "https://example.test", method: "POST", queryPreview: "", statusCode: "201", duration: "12" }],
+      next: { id: "item", executedAt: 1796601600000 },
+    }) })
+    const controller = new AbortController()
+    const result = await queryWebHistory({ search: "value in body", starred: true, before: { id: "cursor&id", executedAt: 1796601600000 } }, controller.signal)
+    expect(result.entries[0]).toMatchObject({ id: "item", star: true, responseMeta: { statusCode: 201, duration: 12 } })
+    const [url, options] = mocks.fetch.mock.calls[0]
+    const params = new URLSearchParams(url.split("?")[1])
+    expect(params.get("search")).toBe("value in body")
+    expect(params.get("beforeID")).toBe("cursor&id")
+    expect(params.get("starred")).toBe("1")
+    expect(options.signal).toBe(controller.signal)
+    expect(mocks.fetch).toHaveBeenCalledTimes(1)
+  })
+  it("restores full request fields and object response metadata", async () => {
+    const { getDefaultRESTRequest } = await import("@apirequest/data")
+    const { readWebHistoryEntry } = await import("../workbench-history-results")
+    const request = { ...getDefaultRESTRequest(), preRequestScript: "pw.env.set('x', 1)",
+      headers: [{ key: "x-test", value: "secret", active: true }],
+      body: { contentType: "application/json", body: '{"deep":"payload"}' } }
+    mocks.fetch.mockResolvedValue({ ok: true, json: async () => ({ id: "item", reqType: "REST", executedOn: "2026-12-07T00:00:00Z", isStarred: false, request, responseMetadata: { statusCode: 200, duration: 5 } }) })
+    const result = await readWebHistoryEntry("item")
+    expect(result).toMatchObject({ request, responseMeta: { statusCode: 200, duration: 5 } })
+  })
+  it("creates usable GraphQL summaries and retrieves their complete query on demand", async () => {
+    const { getDefaultGQLRequest } = await import("@apirequest/data")
+    const { queryWebHistory, readWebHistoryEntry } = await import("../workbench-history-results")
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ entries: [{ id: "gql", reqType: "GQL", executedOn: "2026-12-07T00:00:00Z", isStarred: false, endpoint: "https://gql.test", queryPreview: "query Short", method: "", statusCode: null, duration: null }], next: null }) })
+    const page = await queryWebHistory({ search: "", starred: false })
+    expect(page.entries[0].request).toMatchObject({ query: "query Short", headers: [], variables: "{}" })
+    const request = { ...getDefaultGQLRequest(), query: "query Long { allFields }", variables: '{"id":1}' }
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ id: "gql", reqType: "GQL", executedOn: "2026-12-07T00:00:00Z", isStarred: false, request, responseMetadata: "response body" }) })
+    expect(await readWebHistoryEntry("gql")).toMatchObject({ request, response: "response body" })
+  })
+})

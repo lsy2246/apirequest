@@ -49,10 +49,11 @@
     <div class="flex flex-1 border-b border-dividerLight">
       <div class="w-2/3 border-r border-dividerLight h-full relative">
         <MonacoScriptEditor
-          v-if="props.isActive"
+          v-if="props.isActive !== undefined"
           v-model="testScript"
           :is-active="props.isActive"
           type="post-request"
+          @ready="emit('ready')"
         />
 
         <div
@@ -98,6 +99,7 @@
 </template>
 
 <script setup lang="ts">
+import { getRequestOptionComponent } from "~/helpers/request-option-components"
 import AiexperimentsModifyTestScriptModal from "@components/aiexperiments/ModifyTestScriptModal.vue";
 import { useCodemirror } from "@composables/codemirror";
 import { useI18n } from "@composables/i18n";
@@ -123,13 +125,13 @@ import IconWrapText from "~icons/lucide/wrap-text";
 
 const t = useI18n()
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: string
   isActive?: boolean
   inheritedProperties?: HoppInheritedProperty
-}>()
+}>(), { isActive: undefined })
 
-const emit = defineEmits(["update:modelValue"])
+const emit = defineEmits(["update:modelValue", "ready"])
 const testScript = useVModel(props, "modelValue", emit)
 
 const showInheritedModal = ref(false)
@@ -191,6 +193,7 @@ const showModifyTestScriptModal = () => {
   }
   isModifyTestScriptModalOpen.value = true
 }
+const MonacoScriptEditor = getRequestOptionComponent("scriptEditor")
 </script>
 
 <style lang="scss" scoped>

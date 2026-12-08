@@ -2,6 +2,7 @@
 
 import * as E from "fp-ts/Either"
 import { z } from "zod"
+import { markRaw, toRaw } from "vue"
 
 import { Service } from "dioc"
 import {
@@ -23,6 +24,7 @@ import {
 import { StoreError } from "@apirequest/kernel"
 
 import { openBrowserTabStore } from "./browser-tab-store"
+import { setupSplitWorkspaceTabs } from "./split-workspace-tabs"
 import { Store } from "~/kernel/store"
 import { platform } from "~/platform"
 import { diag } from "~/kernel/log"
@@ -637,8 +639,8 @@ export class PersistenceService extends Service {
     )
 
     try {
-      if (E.isRight(loadResult)) {
-        const data = loadResult.right ?? []
+      if (E.isRight(loadResult) && loadResult.right != null) {
+        const data = loadResult.right
         const result = GLOBAL_ENVIRONMENT_SCHEMA.safeParse(data)
 
         if (result.success) {
@@ -664,59 +666,80 @@ export class PersistenceService extends Service {
   public async setupWorkspaceTabsPersistence() {
     const key = STORE_KEYS.REST_TABS
     const native = !!window.__APIREQUEST_NATIVE__
+    const restoredRunnerCollections = new WeakSet<HoppCollection>()
+    let mergedOpenTabs = false
     const browserStore = !native && typeof indexedDB !== "undefined"
-      ? await openBrowserTabStore().catch((error) => {
-          console.warn("Unable to open browser tab storage", error)
-          return undefined
-        })
+      ? await openBrowserTabStore()
       : undefined
-    const write = async (value: unknown, backup = false) => {
-      if (browserStore) {
-        await browserStore.write(value, backup ? `restTabs-backup-${Date.now()}` : "current")
-      } else {
-        const result = await Store.set(STORE_NAMESPACE, backup ? `${key}-backup` : key, value)
-        if (E.isLeft(result)) throw new Error(result.left.message)
+    if (browserStore) {
+      try {
+        await setupSplitWorkspaceTabs(this.workspaceTabsService, browserStore, async () => {
+          const result = await Store.get<unknown>(STORE_NAMESPACE, key)
+          if (E.isLeft(result)) throw new Error(result.left.message)
+          return result.right
+        }, () => useToast().error("接口标签保存失败，请保留当前页面并检查浏览器存储。"))
+      } catch (error) {
+        console.error("Unable to restore workspace tabs", error)
+        useToast().error("读取接口标签失败，请刷新页面重试。")
+        throw error
       }
+      return
+    }
+    const write = async (value: unknown, backup = false) => {
+      const result = await Store.set(STORE_NAMESPACE, backup ? `${key}-backup` : key, value)
+      if (E.isLeft(result)) throw new Error(result.left.message)
     }
 
     try {
-      let saved = await browserStore?.read()
-      if (saved === undefined) {
-        // Read the original localStorage (or native SQLite) snapshot on first use.
-        const result = await Store.get<unknown>(STORE_NAMESPACE, key)
-        if (E.isLeft(result)) throw new Error(result.left.message)
-        saved = result.right
-      }
-      if (saved != null) {
-        const result = WORKSPACE_TABS_STATE_SCHEMA.safeParse(saved)
-        let state
-        if (result.success) {
-          state = result.data
-        } else {
-          if (native) {
-            console.error("Invalid native tabs; keeping the SQLite data")
-            return
-          }
-          // Archive the original, including unreadable drafts, before recovering
-          // individual documents. One stale entry must not disable future saves.
-          await write(saved, true)
-          const envelope = z.object({
-            orderedDocs: z.array(z.unknown()),
-            lastActiveTabID: z.string().catch(""),
-          }).safeParse(saved)
-          const validTabs = []
-          for (const entry of envelope.success ? envelope.data.orderedDocs : []) {
-            const tab = WORKSPACE_TABS_STATE_SCHEMA.shape.orderedDocs.element.safeParse(entry)
-            if (tab.success) validTabs.push(tab.data)
-          }
-          state = { orderedDocs: validTabs, lastActiveTabID: envelope.success ? envelope.data.lastActiveTabID : "" }
-          await write(state)
-          useToast().error("部分旧标签无法读取。已备份原始标签，并恢复可读取的接口。")
+      let state: z.infer<typeof WORKSPACE_TABS_STATE_SCHEMA> | undefined
+      {
+        let saved: unknown
+        if (saved === undefined) {
+          // Read the original localStorage (or native SQLite) snapshot on first use.
+          const result = await Store.get<unknown>(STORE_NAMESPACE, key)
+          if (E.isLeft(result)) throw new Error(result.left.message)
+          saved = result.right
         }
-        this.workspaceTabsService.loadTabsFromPersistedState(
-          state as PersistableTabState<HoppTabDocument>
+        if (saved != null) {
+          const result = WORKSPACE_TABS_STATE_SCHEMA.safeParse(saved)
+          if (result.success) {
+            state = result.data
+          } else {
+            if (native) {
+              console.error("Invalid native tabs; keeping the SQLite data")
+              return
+            }
+            // Archive the original, including unreadable drafts, before recovering
+            // individual documents. One stale entry must not disable future saves.
+            await write(saved, true)
+            const envelope = z.object({
+              orderedDocs: z.array(z.unknown()),
+              lastActiveTabID: z.string().catch(""),
+            }).safeParse(saved)
+            const validTabs = []
+            for (const entry of envelope.success ? envelope.data.orderedDocs : []) {
+              const tab = WORKSPACE_TABS_STATE_SCHEMA.shape.orderedDocs.element.safeParse(entry)
+              if (tab.success) validTabs.push(tab.data)
+            }
+            state = { orderedDocs: validTabs, lastActiveTabID: envelope.success ? envelope.data.lastActiveTabID : "" }
+            await write(state)
+            useToast().error("部分旧标签无法读取。已备份原始标签，并恢复可读取的接口。")
+          }
+        }
+      }
+      performance.mark("workbench-tabs-data-ready")
+      if (state) {
+        if (!native) {
+          for (const { doc } of state.orderedDocs) {
+            if (doc.type === "test-runner") restoredRunnerCollections.add(doc.collection)
+          }
+        }
+        mergedOpenTabs = this.workspaceTabsService.loadTabsFromPersistedState(
+          state as PersistableTabState<HoppTabDocument>,
+          !native
         )
       }
+      performance.mark("workbench-tabs-state-applied")
     } catch (error) {
       console.error("Unable to restore workspace tabs", error)
       useToast().error("读取接口标签失败，请检查浏览器存储后重试。")
@@ -745,8 +768,32 @@ export class PersistenceService extends Service {
     }
     useEventListener(window, "pagehide", flushTabs)
     watchWithFilter(
-      this.workspaceTabsService.persistableTabState,
-      persistTabs,
+      native
+        ? this.workspaceTabsService.persistableTabState
+        : () => {
+            const { lastActiveTabID, orderedDocs } =
+              this.workspaceTabsService.persistableTabState.value
+            return {
+              lastActiveTabID,
+              orderedDocs: orderedDocs.map((entry) => {
+                if (entry.doc.type !== "test-runner") return entry
+
+                const { collection, ...document } = entry.doc
+                const snapshot = toRaw(collection)
+                if (entry.tabID === lastActiveTabID) restoredRunnerCollections.delete(snapshot)
+                if (!restoredRunnerCollections.has(snapshot)) return entry
+
+                // Track the collection reference until this restored tab is
+                // opened. From that point, nested changes are tracked as usual.
+                return {
+                  ...entry,
+                  doc: document,
+                  collectionSnapshot: markRaw({ collection }),
+                }
+              }),
+            }
+          },
+      () => persistTabs(this.workspaceTabsService.persistableTabState.value),
       {
         deep: true,
         eventFilter(invoke, options) {
@@ -764,6 +811,7 @@ export class PersistenceService extends Service {
         },
       }
     )
+    if (mergedOpenTabs) void persistTabs(this.workspaceTabsService.persistableTabState.value)
   }
 
   private parseNativeCollections(value: unknown): HoppCollection[] | undefined {

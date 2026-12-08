@@ -25,6 +25,7 @@ createHoppApp("#app", {
   backend,
 }).catch((error) => {
   console.error(error)
-  const message = document.querySelector("[data-startup-message]")
-  if (message) message.textContent = "工作区启动失败，请刷新重试。"
+  document
+    .querySelector("[data-workbench-startup]")
+    ?.dispatchEvent(new Event("workbench-startup-error"))
 })

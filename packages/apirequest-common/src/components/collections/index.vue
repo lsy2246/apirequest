@@ -6,8 +6,8 @@
         draggingToRoot && currentReorderingStatus.type !== 'request',
     }"
     class="collection-tree flex-1"
-    @drop.prevent="dropToRoot"
-    @dragover.prevent="draggingToRoot = true"
+    @drop.prevent="!navigationCollections && dropToRoot($event)"
+    @dragover.prevent="!navigationCollections && (draggingToRoot = true)"
     @dragend="draggingToRoot = false"
   >
     <div
@@ -30,7 +30,8 @@
       v-model:filter-text="filterTexts"
       :collections-type="collectionsType"
       :filtered-collections="filteredCollections"
-      :all-collections="myCollections"
+      :all-collections="navigationCollections ?? myCollections"
+      :navigation-preview="!!navigationCollections"
       :save-request="saveRequest"
       :picked="picked"
       @run-collection="
@@ -66,7 +67,7 @@
       @add-example="withRequestDetails(addExample)($event)"
       @select="selectPicked"
       @select-response="withRequestDetails(selectResponse)($event)"
-      @select-request="withRequestDetails(selectRequest)($event)"
+      @select-request="openCollectionRequest"
       @sort-collections="sortCollections"
       @update-request-order="updateRequestOrder"
       @update-collection-order="updateCollectionOrder"
@@ -241,7 +242,15 @@
 <script setup lang="ts">
 import { useI18n } from "@composables/i18n"
 import { useToast } from "@composables/toast"
-import { ensureRemoteRequest, ensureRemoteCollection, remoteRequestLocation } from "~/helpers/remote-collections"
+import {
+  buildRemoteCollectionTree,
+  ensureRemoteRequest,
+  ensureRemoteCollection,
+  remoteNavigationPreview,
+  remoteRequestLocation,
+  rememberRemoteRequestFolder,
+} from "~/helpers/remote-collections"
+import { InitializationService } from "~/services/initialization.service"
 import { generateUniqueRefId, getDefaultRESTRequest, HoppCollection, HoppGQLRequest, HoppGQLRequestResponse, HoppRESTRequest, HoppRESTRequestResponse, isGQLRequest, makeCollection, makeHoppGQLResponseOriginalRequest, makeHoppRESTResponseOriginalRequest } from "@apirequest/data"
 import { getDefaultGQLRequest } from "@apirequest/data"
 import { parse as parseGQLDocument } from "graphql"
@@ -254,7 +263,7 @@ import * as O from "fp-ts/Option"
 import { flow } from "fp-ts/function"
 import yaml from "js-yaml"
 import { cloneDeep, isEqual } from "lodash-es"
-import { PropType, computed, nextTick, onMounted, ref, watch } from "vue"
+import { PropType, computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useReadonlyStream } from "~/composables/stream"
 import { defineActionHandler, invokeAction } from "~/helpers/actions"
 import { handleTokenValidation } from "~/helpers/handleTokenValidation"
@@ -276,11 +285,19 @@ import { WorkspaceService } from "~/services/workspace.service"
 import { RESTOptionTabs } from "../http/RequestOptions.vue"
 import { Collection as NodeCollection } from "./MyCollections.vue"
 import { EditingProperties } from "./Properties.vue"
-import { CollectionRunnerData } from "../http/test/RunnerModal.vue"
+import type { CollectionRunnerData } from "../http/test/RunnerModal.vue"
 import { SecretEnvironmentService } from "~/services/secret-environment.service"
 import { CurrentValueService } from "~/services/current-environment-value.service"
 import { CurrentSortValuesService } from "~/services/current-sort.service"
 import { flushLocalStoresForCollectionTree, stripCollectionTreeForStore, stripClientLocalValuesForWire } from "~/helpers/clientLocalVariables"
+
+const CollectionsDocumentation = defineAsyncComponent(
+  () => import("./documentation/index.vue")
+)
+const HttpTestRunnerModal = defineAsyncComponent(
+  () => import("../http/test/RunnerModal.vue")
+)
+
 const t = useI18n()
 const toast = useToast()
 const tabs = useService(WorkspaceTabsService)
@@ -359,6 +376,12 @@ const currentUser = useReadonlyStream(
   platform.auth.getCurrentUser()
 )
 const myCollections = useReadonlyStream(restCollections$, [], "deep")
+const navigationCollections = computed(() =>
+  !props.saveRequest && remoteNavigationPreview.value
+    ? buildRemoteCollectionTree(remoteNavigationPreview.value)
+    : undefined
+)
+const initialization = useService(InitializationService)
 const setRequestTabResponses = (
   tabRef: {
     value: {
@@ -458,7 +481,7 @@ const hasTeamWriteAccess = computed(() => {
   }
 })
 const filteredCollections = computed(() => {
-  const collections = myCollections.value
+  const collections = navigationCollections.value ?? myCollections.value
   if (filterTexts.value === "") return collections
   const filterText = filterTexts.value.toLowerCase()
   const filteredCollections = []
@@ -894,7 +917,7 @@ const updateEditingRequest = async (newName: string) => {
     const folderPath = editingFolderPath.value
     const requestIndex = editingRequestIndex.value
     if (folderPath === null || requestIndex === null) return
-    const possibleActiveTab = tabs.getTabRefWithSaveContext({
+    const possibleActiveTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       requestIndex,
       folderPath,
@@ -937,7 +960,7 @@ const editResponse = (payload: ResponseConfigPayload) => {
   }
   displayModalEditResponse(true)
 }
-const updateEditingResponse = (newName: string) => {
+const updateEditingResponse = async (newName: string) => {
   const request = cloneDeep(editingRequest.value)
   if (!request) return
   const responseOldName = editingResponseOldName.value
@@ -958,13 +981,13 @@ const updateEditingResponse = (newName: string) => {
     const folderPath = editingFolderPath.value
     const requestIndex = editingRequestIndex.value
     if (folderPath === null || requestIndex === null) return
-    const possibleExampleActiveTab = tabs.getTabRefWithSaveContext({
+    const possibleExampleActiveTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       requestIndex,
       folderPath,
       exampleID: editingResponseID.value ?? undefined,
     })
-    const possibleRequestActiveTab = tabs.getTabRefWithSaveContext({
+    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       requestIndex,
       folderPath,
@@ -1045,7 +1068,7 @@ const duplicateResponse = async (payload: ResponseConfigPayload) => {
     if (!isValidToken) return
     editRESTRequest(folderPath, parseInt(requestIndex), updatedRequest)
     toast.success(t("response.duplicated"))
-    const possibleRequestActiveTab = tabs.getTabRefWithSaveContext({
+    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       requestIndex: parseInt(requestIndex),
       folderPath,
@@ -1151,7 +1174,7 @@ const onAddExample = async () => {
     if (!isValidToken) return
     editRESTRequest(folderPath, requestIndex, updatedRequest)
     toast.success(t("response.saved"))
-    const possibleRequestActiveTab = tabs.getTabRefWithSaveContext({
+    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       requestIndex,
       folderPath,
@@ -1250,7 +1273,7 @@ const addGQLExample = async (request: HoppGQLRequest, exampleName: string) => {
     if (!isValidToken) return
     editRESTRequest(folderPath, requestIndex, updatedRequest)
     toast.success(t("response.saved"))
-    const possibleRequestActiveTab = tabs.getTabRefWithSaveContext({
+    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       requestIndex,
       folderPath,
@@ -1390,7 +1413,7 @@ const onRemoveRequest = async () => {
     ) {
       emit("select", null)
     }
-    const possibleTab = tabs.getTabRefWithSaveContext({
+    const possibleTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       folderPath,
       requestIndex,
@@ -1459,13 +1482,13 @@ const onRemoveResponse = async () => {
     const requestIndex = editingRequestIndex.value
     if (folderPath === null || requestIndex === null) return
     editRESTRequest(folderPath, requestIndex, requestUpdated)
-    const possibleActiveResponseTab = tabs.getTabRefWithSaveContext({
+    const possibleActiveResponseTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       folderPath,
       requestIndex,
       exampleID: responseID ?? undefined,
     })
-    const possibleRequestActiveTab = tabs.getTabRefWithSaveContext({
+    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
       originLocation: "user-collection",
       requestIndex,
       folderPath,
@@ -1564,6 +1587,29 @@ const selectRequest = (selectedRequest: {
         ),
       })
     }
+  }
+}
+let openingRequest = 0
+onBeforeUnmount(() => { openingRequest++ })
+const openCollectionRequest = async (selection: Parameters<typeof selectRequest>[0]) => {
+  const sequence = ++openingRequest
+  try {
+    const request = await ensureRemoteRequest(
+      selection.request,
+      navigationCollections.value ? () => initialization.waitForWorkspace() : undefined
+    )
+    if (sequence !== openingRequest) return
+    const location = remoteRequestLocation(request)
+    selectRequest({
+      ...selection,
+      request,
+      folderPath: location?.folderPath ?? selection.folderPath,
+      requestIndex: String(location?.requestIndex ?? selection.requestIndex),
+    })
+    if (!props.saveRequest && request.id) rememberRemoteRequestFolder(request.id)
+  } catch (error) {
+    if (sequence === openingRequest)
+      toast.error(error instanceof Error ? error.message : t("error.something_went_wrong"))
   }
 }
 const selectResponse = (payload: {
@@ -2357,7 +2403,7 @@ const sortCollections = (payload: {
     sortOrder,
   })
 }
-const openDocumentation = async ({
+const openDocumentation = ({
   pathOrID,
   collection,
 }: {
@@ -2365,7 +2411,7 @@ const openDocumentation = async ({
   collection: HoppCollection
 }) => {
   editingCollectionPath.value = pathOrID
-  editingCollection.value = await ensureRemoteCollection(collection)
+  editingCollection.value = collection
   editingCollectionIsTeam.value =
     collectionsType.value.type === "team-collections"
   editingCollectionID.value =

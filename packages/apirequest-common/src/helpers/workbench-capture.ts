@@ -105,6 +105,7 @@ export async function captureAPI<T>(
   }
   const response = await fetch(`/__workbench_capture${path}`, {
     method: body === undefined ? "GET" : "POST",
+    credentials: "omit",
     headers: {
       "X-Workbench-Capture": "1",
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -117,6 +118,61 @@ export async function captureAPI<T>(
   if (!response.ok || !result)
     throw new Error(result?.error || "engine_unavailable")
   return result
+}
+
+export function captureWorkbenchAPI<T>(
+  path = "",
+  body?: object,
+  signal?: AbortSignal
+) {
+  return ["/certificate", "/archive_export"].includes(path)
+    ? captureAPI<T>(path, body, signal)
+    : captureAPI<T>("/capture_api", {
+        action: path.replace(/^\//, "") || "status",
+        input: body ?? {},
+      }, signal)
+}
+
+export type CaptureSessionStatus = {
+  rules: CaptureRule[]
+  revision?: number
+  archive?: { dropped: number }
+  replayError?: string
+}
+export type CaptureWorkbenchData = {
+  state: CaptureState
+  config: CaptureSessionStatus
+  page: CapturePage
+}
+export type CaptureFirstPageData = {
+  workbench?: CaptureWorkbenchData
+  error?: string
+}
+
+export async function loadCaptureFirstPage(signal?: AbortSignal): Promise<CaptureFirstPageData> {
+  try {
+    const state = await captureWorkbenchAPI<CaptureState>("", undefined, signal)
+    const [config, page] = await Promise.all([
+      captureWorkbenchAPI<CaptureSessionStatus>("session_status", undefined, signal),
+      state.archiveID
+        ? captureWorkbenchAPI<CapturePage>("archive_page", {
+            session: state.archiveID,
+            offset: 0,
+            limit: 200,
+            search: "",
+            hosts: [],
+            clients: [],
+            applications: [],
+            filters: {},
+            sort: { field: "sequence", descending: true },
+          }, signal)
+        : Promise.resolve<CapturePage>({ entries: [], total: 0, hosts: [], clients: [] }),
+    ])
+    return { workbench: { state, config, page } }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return { error: (error as Error).message }
+  }
 }
 
 function parseCaptureURL(value: string) {

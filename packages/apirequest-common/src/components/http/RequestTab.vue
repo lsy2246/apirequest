@@ -79,9 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { watch, computed } from "vue"
-import WorkbenchReports from "~/components/workbench/Reports.vue"
-import WorkbenchRequestCases from "~/components/workbench/RequestCases.vue"
+import { watch, computed, defineAsyncComponent } from "vue"
 import type { RequestMode } from "~/components/workbench/RequestModes.vue"
 import { useVModel } from "@vueuse/core"
 import { cloneDeep } from "lodash-es"
@@ -96,6 +94,13 @@ import {
 import { getEffectiveVariablesForRequest } from "~/helpers/utils/environments"
 import { useDocumentationVisibility } from "~/composables/documentationVisibility"
 import { platform } from "~/platform"
+
+const WorkbenchRequestDesign = defineAsyncComponent(() => import("~/components/workbench/RequestDesign.vue"))
+const WorkbenchRequestDocumentation = defineAsyncComponent(() => import("~/components/workbench/RequestDocumentation.vue"))
+const WorkbenchRequestCases = defineAsyncComponent(() => import("~/components/workbench/RequestCases.vue"))
+const WorkbenchLoadTestPanel = defineAsyncComponent(() => import("~/components/workbench/LoadTestPanel.vue"))
+const WorkbenchReports = defineAsyncComponent(() => import("~/components/workbench/Reports.vue"))
+const WorkbenchRequestSettings = defineAsyncComponent(() => import("~/components/workbench/RequestSettings.vue"))
 
 const nativeCases = !!(
   import.meta.env.VITE_WORKBENCH_NATIVE || platform.localDesktop

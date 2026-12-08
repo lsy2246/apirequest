@@ -23,7 +23,7 @@ import { HoppCLIError, error } from "../types/errors";
  * corrupt the payload on env values containing quotes or newlines.
  */
 export interface GQLStubRequest extends HoppRESTRequest {
-  gqlRaw: { query: string; variables: string };
+  gqlRaw: { query: string; variables: string; operationName?: string };
 }
 
 export const isGQLStubRequest = (
@@ -113,7 +113,9 @@ export const buildEffectiveGQLPayload = (
       (definition): definition is OperationDefinitionNode =>
         definition.kind === "OperationDefinition"
     );
-    operation = operations[0] ?? null;
+    operation = request.gqlRaw.operationName
+      ? operations.find(({ name }) => name?.value === request.gqlRaw.operationName) ?? null
+      : operations[0] ?? null;
   } catch (_e) {
     // Unparseable document — the server's GraphQL error beats a client-side
     // parse message
@@ -144,7 +146,8 @@ export const buildEffectiveGQLPayload = (
 
   const payload: Record<string, unknown> = { query };
   if (variables !== undefined) payload.variables = variables;
-  if (operation?.name?.value) payload.operationName = operation.name.value;
+  if (request.gqlRaw.operationName ?? operation?.name?.value)
+    payload.operationName = request.gqlRaw.operationName ?? operation?.name?.value;
 
   return E.right(JSON.stringify(payload));
 };

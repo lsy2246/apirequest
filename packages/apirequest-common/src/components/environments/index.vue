@@ -18,6 +18,7 @@
     <EnvironmentsMy v-show="isPersonalEnvironmentType" />
 
     <EnvironmentsMyDetails
+      v-if="showModalDetails"
       :show="showModalDetails"
       :action="action"
       :editing-environment-index="editingEnvironmentIndex"
@@ -48,7 +49,8 @@ import { useReadonlyStream, useStream } from "@composables/stream"
 import { Environment, GlobalEnvironment } from "@apirequest/data"
 import { useService } from "dioc/vue"
 import { cloneDeep } from "lodash-es"
-import { computed, ref, watch } from "vue"
+import { computed, ref, watch, defineAsyncComponent } from "vue"
+const EnvironmentsMyDetails = defineAsyncComponent(() => import("./my/Details.vue"))
 import { useI18n } from "~/composables/i18n"
 import { useToast } from "~/composables/toast"
 import { defineActionHandler } from "~/helpers/actions"

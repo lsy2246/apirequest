@@ -137,8 +137,7 @@ async function loadGlobalEnvironments() {
 }
 
 async function loadAllEnvironments() {
-  await loadUserEnvironments()
-  await loadGlobalEnvironments()
+  await Promise.all([loadUserEnvironments(), loadGlobalEnvironments()])
 }
 
 function setupUserEnvironmentCreatedSubscription() {

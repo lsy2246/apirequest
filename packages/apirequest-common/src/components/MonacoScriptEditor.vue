@@ -5,15 +5,17 @@
     language="typescript"
     :options="MONACO_EDITOR_OPTIONS"
     :model="editorModel"
+    @mount="editorMounted"
   />
 </template>
 
 <script setup lang="ts">
+import "./monaco-setup"
 import { VueMonacoEditor } from "@guolao/vue-monaco-editor";
 import { watchDebounced } from "@vueuse/core";
 import * as monaco from "monaco-editor";
 import { v4 as uuidv4 } from "uuid";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onActivated, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 
 import { useColorMode } from "~/composables/theming";
 import { MODULE_PREFIX } from "@apirequest/js-sandbox/scripting";
@@ -27,6 +29,7 @@ const props = withDefaults(
     modelValue: string
     type: "pre-request" | "post-request"
     readOnly?: boolean
+    isActive?: boolean
   }>(),
   {
     modelValue: "",
@@ -38,7 +41,18 @@ const theme = useColorMode()
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: string): void
+  (e: "ready"): void
 }>()
+
+const editor = shallowRef<monaco.editor.IStandaloneCodeEditor>()
+function editorMounted(instance: monaco.editor.IStandaloneCodeEditor) {
+  editor.value = instance
+  emit("ready")
+}
+watch(() => props.isActive, (active) => {
+  if (active) editor.value?.layout()
+}, { flush: "post" })
+onActivated(() => editor.value?.layout())
 
 const editorModel = ref<monaco.editor.ITextModel | null>(null)
 

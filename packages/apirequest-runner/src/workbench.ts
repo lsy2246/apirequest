@@ -51,6 +51,8 @@ export type WorkbenchRecovery = {
   input: {
     collection: CollectionTree;
     envs: HoppEnvs;
+    iterationData?: HoppEnvs["selected"][];
+    resolveSecretsFromProcess?: boolean;
     config: Partial<AutomationConfig>;
     caseEnvironments?: Record<string, HoppEnvs["selected"]>;
   };
@@ -82,6 +84,8 @@ export async function runWorkbenchAutomation(
     recovery?: WorkbenchRecovery;
     collection: CollectionTree;
     envs: HoppEnvs;
+    iterationData?: HoppEnvs["selected"][];
+    resolveSecretsFromProcess?: boolean;
     config: Partial<AutomationConfig>;
     caseEnvironments?: Record<string, HoppEnvs["selected"]>;
   },
@@ -159,6 +163,8 @@ export async function runWorkbenchAutomation(
     resumeResults: recovery.results,
     delay: config.delay,
     iterationCount: config.iterations,
+    iterationData: input.iterationData,
+    resolveSecretsFromProcess: input.resolveSecretsFromProcess,
     stopOnError: beforeRequest ? false : config.stopOnError,
     foldersFirst: true,
     keepVariableValues: config.keepVariableValues,

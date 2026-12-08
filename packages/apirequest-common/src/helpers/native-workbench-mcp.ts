@@ -250,14 +250,51 @@ export async function startNativeMcp() {
 async function nativeMcpOperation<T>(path: string, body: unknown): Promise<T> {
   return serialize(async () => {
     if (path === "state") {
-      const access = await invoke<{ enabled: boolean }>("workbench_mcp_access")
+      const [access, required, entries] = await Promise.all([
+        invoke<{ enabled: boolean }>("workbench_mcp_access"),
+        approvalRequired(),
+        proposals(),
+      ])
+      const pending = entries.filter((entry) => entry.status === "pending")
       return {
         ...access,
-        approvalRequired: await approvalRequired(),
-        proposals: (await proposals()).map((entry) =>
-          proposalView(entry, false)
-        ),
+        approvalRequired: required,
+        pendingCount: pending.length,
+        nextPendingExpiry: pending.length
+          ? Math.min(...pending.map((entry) => entry.expiresAt))
+          : null,
         guide: nativeGuide,
+      } as T
+    }
+    if (path.startsWith("proposals?")) {
+      const query = new URLSearchParams(path.slice("proposals?".length))
+      const pending = query.get("view") === "pending"
+      const proposalsInOrder = await proposals()
+      const cursor = query.get("cursor")
+      const after = cursor
+        ? proposalsInOrder.findIndex((entry) => entry.id === cursor)
+        : -1
+      if (cursor && after === -1) return { items: [], nextCursor: null } as T
+      const entries = proposalsInOrder
+        .slice(after + 1)
+        .filter((entry) => (entry.status === "pending") === pending)
+      const page = entries.slice(0, 20)
+      return {
+        items: page.map(
+          ({ id, status, createdAt, expiresAt, automatic, change }) => ({
+            id,
+            status,
+            createdAt,
+            expiresAt,
+            automatic,
+            change: {
+              entity: change.entity,
+              operation: change.operation,
+              reason: change.reason,
+            },
+          })
+        ),
+        nextCursor: entries.length > 20 ? page.at(-1)!.id : null,
       } as T
     }
     if (path === "access") {
@@ -276,6 +313,13 @@ async function nativeMcpOperation<T>(path: string, body: unknown): Promise<T> {
         decodeURIComponent(id),
         z.object({ approve: z.boolean() }).parse(body).approve
       )) as T
+    }
+    if (section === "proposals" && id && !action) {
+      const entry = (await proposals()).find(
+        (proposal) => proposal.id === decodeURIComponent(id)
+      )
+      if (!entry) throw new Error("Proposal does not exist")
+      return proposalView(entry, false) as T
     }
     if (section === "documentation") {
       const collectionID = decodeURIComponent(id)

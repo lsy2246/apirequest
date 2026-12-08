@@ -129,7 +129,9 @@ describe("native approval policy", () => {
       const result = await propose(change)
       expect(result).toMatchObject({ automatic: true, status: "applied" })
       expect(fixture.apply).toHaveBeenCalledTimes(1)
-      expect((await nativeMcpAPI<any>("state", undefined)).proposals).toEqual([
+      expect(
+        (await nativeMcpAPI<any>("proposals?view=changes", undefined)).items
+      ).toEqual([
         expect.objectContaining({
           id: result.id,
           status: "applied",

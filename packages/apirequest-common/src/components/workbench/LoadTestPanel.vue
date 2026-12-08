@@ -105,7 +105,7 @@
         v-else
         :icon="IconSquare"
         :label="t('action.stop')"
-        @click="runner?.stop()"
+        @click="stop"
       />
     </div>
     <template v-if="report">
@@ -183,6 +183,7 @@
 <script setup lang="ts">
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue"
+import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import { useService } from "dioc/vue"
 import type { HoppRESTRequest } from "@apirequest/data"
@@ -246,6 +247,45 @@ const confirming = ref(false)
 const confirmedTarget = ref("")
 const report = shallowRef<LoadTestReport>()
 const runner = shallowRef<LoadTestRunner>()
+const relay = shallowRef<Awaited<ReturnType<typeof import("~/helpers/relay-request").serializeRelayRequest>>>()
+const life = new AbortController()
+let backendID: string | undefined
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+
+async function refreshBackend() {
+  if (!alive || !backendID) return
+  try {
+    const detail = await workbenchMcpAPI<{ status: string; load?: LoadTestReport }>(
+      `execution/load/${encodeURIComponent(backendID)}`, undefined, life.signal
+    )
+    if (life.signal.aborted) return
+    if (detail.load) report.value = detail.load
+    running.value = detail.status === "running"
+    if (!running.value) sessionStorage.removeItem("workbench-active-load-test")
+    else refreshTimer = setTimeout(refreshBackend, 500)
+  } catch (failure) {
+    if (life.signal.aborted) return
+    error.value = (failure as Error).message
+    refreshTimer = setTimeout(refreshBackend, 1500)
+  }
+}
+
+async function stop() {
+  if (!backendID) return runner.value?.stop()
+  try {
+    await workbenchMcpAPI(`execution/load/${encodeURIComponent(backendID)}/stop`, {})
+  } catch (failure) {
+    error.value = (failure as Error).message
+  }
+}
+onMounted(() => {
+  if (!import.meta.env.VITE_WORKBENCH_WEB) return
+  backendID = sessionStorage.getItem("workbench-active-load-test") ?? undefined
+  if (backendID) {
+    running.value = true
+    void refreshBackend()
+  }
+})
 const error = ref("")
 let runName = ""
 let confirmedConfig: LoadTestConfig | undefined
@@ -265,6 +305,7 @@ const prepare = async () => {
     )
     if (!alive) return
     runner.value = prepared.runner
+    relay.value = prepared.relay
     confirmedTarget.value = prepared.target
     confirming.value = true
   } catch {
@@ -275,11 +316,27 @@ const prepare = async () => {
 }
 const start = async () => {
   confirming.value = false
-  if (!runner.value || !confirmedConfig || running.value) return
+  if ((!runner.value && !relay.value) || !confirmedConfig || running.value) return
   running.value = true
   error.value = ""
+  if (import.meta.env.VITE_WORKBENCH_WEB && relay.value) {
+    try {
+      const job = await workbenchMcpAPI<{ id: string }>("execution/load", {
+        id: crypto.randomUUID(), name: runName, request: relay.value, config: confirmedConfig,
+      })
+      backendID = job.id
+      sessionStorage.setItem("workbench-active-load-test", backendID)
+      await refreshBackend()
+    } catch (failure) {
+      if (alive) {
+        running.value = false
+        error.value = (failure as Error).message
+      }
+    }
+    return
+  }
   try {
-    const result = await runner.value.run(confirmedConfig, (value) => {
+    const result = await runner.value!.run(confirmedConfig, (value) => {
       if (alive) report.value = value
     })
     await add({
@@ -302,6 +359,8 @@ const start = async () => {
 }
 onBeforeUnmount(() => {
   alive = false
+  life.abort()
+  clearTimeout(refreshTimer)
   runner.value?.stop()
 })
 const metrics = computed(() => {

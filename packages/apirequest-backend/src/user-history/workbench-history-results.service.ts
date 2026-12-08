@@ -190,6 +190,74 @@ export class WorkbenchHistoryResultsService {
     return history;
   }
 
+  async historyPage(uid: string, options: {
+    beforeID?: string;
+    beforeTime?: string;
+    search?: string;
+    starred: boolean;
+  }) {
+    const { beforeID, beforeTime } = options;
+    const date = typeof beforeTime === 'string' ? new Date(beforeTime) : undefined;
+    if (
+      (beforeID === undefined) !== (beforeTime === undefined) ||
+      (beforeTime !== undefined && typeof beforeTime !== 'string') ||
+      (date && !Number.isFinite(date.getTime())) ||
+      (beforeID !== undefined && (typeof beforeID !== 'string' || beforeID.length === 0 || beforeID.length > 128))
+    ) throw new BadRequestException('Invalid history cursor');
+
+    const search = typeof options.search === 'string'
+      ? options.search.trim().toLowerCase().slice(0, 500)
+      : '';
+    const limit = 30;
+    const rows = await this.prisma.$queryRaw<{
+      id: string;
+      reqType: 'REST' | 'GQL';
+      executedOn: Date;
+      isStarred: boolean;
+      endpoint: string;
+      method: string;
+      queryPreview: string;
+      statusCode: string | null;
+      duration: string | null;
+    }[]>(Prisma.sql`
+      WITH page AS MATERIALIZED (
+        SELECT "id", "reqType", "executedOn", "isStarred", "request", "responseMetadata"
+        FROM ${this.historyTable}
+        WHERE "userUid" = ${uid}
+          ${options.starred ? Prisma.sql`AND "isStarred"` : Prisma.empty}
+          ${date ? Prisma.sql`AND ("executedOn", "id") < (${date}, ${beforeID})` : Prisma.empty}
+          ${search ? Prisma.sql`AND position(${search} in lower("request"::text || ' ' || "responseMetadata"::text)) > 0` : Prisma.empty}
+        ORDER BY "executedOn" DESC, "id" DESC
+        LIMIT ${limit + 1}
+      )
+      SELECT "id", "reqType"::text AS "reqType", "executedOn", "isStarred",
+        COALESCE("request"->>'endpoint', "request"->>'url', '') AS endpoint,
+        COALESCE("request"->>'method', '') AS method,
+        LEFT(COALESCE("request"->>'query', ''), 1000) AS "queryPreview",
+        "responseMetadata"->>'statusCode' AS "statusCode",
+        "responseMetadata"->>'duration' AS duration
+      FROM page
+      ORDER BY "executedOn" DESC, "id" DESC
+    `);
+    const entries = rows.slice(0, limit);
+    const last = entries.at(-1);
+    return {
+      entries,
+      next: rows.length > limit && last
+        ? { id: last.id, executedAt: last.executedOn.getTime() }
+        : null,
+    };
+  }
+
+  async historyEntry(uid: string, id: string) {
+    const entry = await this.prisma.userHistory.findFirst({
+      where: { id, userUid: uid },
+      select: { id: true, reqType: true, executedOn: true, isStarred: true, request: true, responseMetadata: true },
+    });
+    if (!entry) throw new NotFoundException('History entry not found');
+    return entry;
+  }
+
   async detail(uid: string, id: string) {
     const {
       workbenchResult: result,
@@ -291,6 +359,10 @@ export class WorkbenchHistoryResultsService {
   async save(uid: string, historyId: string, request: Request) {
     if (!request.is('application/octet-stream'))
       throw new BadRequestException();
+    return this.saveStream(uid, historyId, request);
+  }
+
+  async saveStream(uid: string, historyId: string, source: AsyncIterable<Uint8Array | string>) {
     if (!(await this.policy(uid)).enabled)
       throw new ConflictException('Saving results is disabled');
     const history = await this.history(uid, historyId);
@@ -307,7 +379,7 @@ export class WorkbenchHistoryResultsService {
       let size = 0n;
       // 首行是 JSON 元数据，其余字节按原样写入文件，避免整段响应在服务端内存中复制。
       async function* content() {
-        for await (const chunk of request) {
+        for await (const chunk of source) {
           let data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           if (!metadata) {
             const newline = data.indexOf(10);

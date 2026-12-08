@@ -527,5 +527,5 @@ export function createCaptureService(
     }
     return reply(res, 200, { state })
   }
-  return { handle, close }
+  return { handle, close, initialize: ensureCapture }
 }

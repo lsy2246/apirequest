@@ -20,7 +20,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { nextTick, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
 import ErrorPage, { ErrorPageData } from "~/pages/_.vue";
 import { HOPP_MODULES } from "@modules/.";
 import { isLoadingInitialRoute } from "@modules/router";
@@ -34,6 +35,35 @@ const t = useI18n()
 const colorMode = useColorMode()
 
 const errorInfo = ref<ErrorPageData | null>(null)
+
+if (import.meta.env.VITE_WORKBENCH_WEB) {
+  const router = useRouter()
+  const startup = document.querySelector("[data-workbench-startup]")
+  if (startup) {
+    onMounted(async () => {
+      try {
+        await router.isReady()
+        const styles = document.querySelectorAll<HTMLLinkElement>("[data-workbench-styles]")
+        await Promise.all(Array.from(styles, (link) => {
+          if (link.media === "all") return
+          return new Promise<void>((resolve, reject) => {
+            link.addEventListener("load", () => resolve(), { once: true })
+            link.addEventListener("error", reject, { once: true })
+          })
+        }))
+        await nextTick()
+        requestAnimationFrame(() => {
+          startup.remove()
+          document.getElementById("workbench-startup-css")?.remove()
+          document.getElementById("app")?.removeAttribute("inert")
+          performance.mark("workbench-layout-ready")
+        })
+      } catch {
+        startup.dispatchEvent(new Event("workbench-startup-error"))
+      }
+    })
+  }
+}
 
 // App Crash Handler
 // If the below code gets more complicated, move this onto a module

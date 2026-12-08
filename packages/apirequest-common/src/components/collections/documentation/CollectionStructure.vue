@@ -18,7 +18,7 @@
         </span>
       </div>
       <HoppSmartItem
-        v-if="isDocModal && hasItems(collectionFolders)"
+        v-if="isDocModal && !lazyFolders && hasItems(collectionFolders)"
         :icon="allExpanded ? IconCheveronsUp : IconCheveronsDown"
         class="focus-visible:bg-transparent hover:bg-transparent"
         @click="toggleAllFolders"
@@ -57,8 +57,23 @@
         />
       </div>
 
+      <button
+        v-if="rootNeedsRequests"
+        type="button"
+        class="px-4 py-2 text-xs text-accent"
+        :disabled="remoteFolderLoading.has(collection.id!)"
+        @click="loadFolder(collection.id!)"
+      >
+        {{ t(remoteFolderLoading.has(collection.id!) ? "state.loading" : "workbench_mcp.load_more") }}
+      </button>
+      <p v-if="folderLoadError" class="px-4 py-2 text-xs text-red-500" role="alert">
+        {{ t("workbench.load_failed") }}
+        <button type="button" class="ml-2 underline" @click="loadFolder(folderLoadError)">
+          {{ t("action.retry") }}
+        </button>
+      </p>
       <div
-        v-if="!hasItems(collectionFolders) && !hasItems(collectionRequests)"
+        v-if="!rootNeedsRequests && !hasItems(collectionFolders) && !hasItems(collectionRequests)"
         class="p-3 text-center text-secondaryLight text-xs italic"
       >
         {{ t("documentation.no_requests_or_folders") }}
@@ -73,6 +88,7 @@ import { ref, reactive, watch, computed } from "vue";
 import IconCheveronsDown from "~icons/lucide/chevrons-down";
 import IconCheveronsUp from "~icons/lucide/chevrons-up";
 import { useI18n } from "~/composables/i18n";
+import { ensureRemoteFolder, isRemoteFolderLoaded, remoteFolderLoading, usesLazyRemoteCollections } from "~/helpers/remote-collections"
 
 const t = useI18n()
 
@@ -93,6 +109,7 @@ const props = withDefaults(
     initiallyExpanded?: boolean
     isDocModal?: boolean
     compact?: boolean
+    progressive?: boolean
   }>(),
   {
     initiallyExpanded: false,
@@ -109,6 +126,11 @@ const emit = defineEmits<{
 
 const expandedFolders = reactive<ExpandedFoldersType>({})
 const allExpanded = ref<boolean>(props.initiallyExpanded || false)
+const lazyFolders = computed(() => props.progressive && usesLazyRemoteCollections())
+const rootNeedsRequests = computed(() => !!(
+  lazyFolders.value && props.collection.id && !isRemoteFolderLoaded(props.collection.id)
+))
+const folderLoadError = ref("")
 
 const collectionFolders = computed<HoppCollection[]>(() => {
   return props.collection.folders || []
@@ -158,15 +180,25 @@ watch(
     if (folders?.length) {
       folders.forEach((folder: HoppCollection, index: number) => {
         const folderId = getFolderId(folder, index)
-        expandedFolders[folderId] = true
+        expandedFolders[folderId] ??= !props.progressive
       })
     }
   },
   { immediate: true }
 )
 
-const toggleFolder = async (folderId: string) => {
+const toggleFolder = (folderId: string) => {
   expandedFolders[folderId] = !expandedFolders[folderId]
+  if (expandedFolders[folderId] && lazyFolders.value) void loadFolder(folderId)
+}
+
+async function loadFolder(id: string) {
+  folderLoadError.value = ""
+  try {
+    await ensureRemoteFolder(id, true)
+  } catch {
+    folderLoadError.value = id
+  }
 }
 
 const toggleAllFolders = () => {

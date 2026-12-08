@@ -196,6 +196,8 @@ export class CapacityService implements OnModuleInit {
           (current.collectionImportMiB * 2 + 1) * MIB,
         );
       case '/v1/auth/local-relay':
+      case '/v1/auth/local-execute':
+      case '/v1/workbench-mcp/execution/load':
         // Allow space for base64 encoding and the relay request metadata.
         return Math.max(
           defaultLimit,

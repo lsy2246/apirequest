@@ -10,6 +10,7 @@ export type CollectionRunnerParam = {
   executeCaseScripts?: boolean;
   collections: HoppCollection[];
   envs: HoppEnvs;
+  resolveSecretsFromProcess?: boolean;
   delay?: number;
   iterationData?: IterationDataItem[][];
   iterationCount?: number;

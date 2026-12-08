@@ -132,7 +132,7 @@ import {
   makeRESTRequest,
 } from "@apirequest/data"
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
-import { ref, computed, watch } from "vue"
+import { ref, computed, defineAsyncComponent, watch } from "vue"
 import { useRouter } from "vue-router"
 import IconCopy from "~icons/lucide/copy"
 import IconExternalLink from "~icons/lucide/external-link"
@@ -154,6 +154,11 @@ import {
 } from "~/newstore/environments"
 import { CurrentValueService } from "~/services/current-environment-value.service"
 import { useI18n } from "~/composables/i18n"
+
+const CollectionsDocumentationSectionsCurlView = defineAsyncComponent(
+  () => import("./sections/CurlView.vue")
+)
+
 const { copy: copyText } = useClipboard()
 const t = useI18n()
 const toast = useToast()

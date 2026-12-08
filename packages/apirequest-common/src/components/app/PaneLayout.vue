@@ -55,7 +55,7 @@ import "splitpanes/dist/splitpanes.css"
 import { useSetting } from "@composables/settings";
 import { breakpointsTailwind, useBreakpoints } from "@vueuse/core";
 import { useService } from "dioc/vue";
-import { computed, onMounted, ref, useSlots } from "vue";
+import { computed, onMounted, ref, useSlots, watch } from "vue";
 import { PersistenceService } from "~/services/persistence";
 
 const SIDEBAR_ON_LEFT = useSetting("SIDEBAR_ON_LEFT")
@@ -102,6 +102,17 @@ const PANE_MAIN_SIZE = ref(isWorkspace ? 78 : 70)
 const PANE_SIDEBAR_SIZE = ref(isWorkspace ? 22 : 30)
 const PANE_MAIN_TOP_SIZE = ref(50)
 const PANE_MAIN_BOTTOM_SIZE = ref(50)
+const layoutRestored = ref(false)
+if (import.meta.env.VITE_WORKBENCH_WEB && props.layoutId === "http") {
+  watch([layoutRestored, SIDEBAR, PANE_SIDEBAR_SIZE], ([restored, visible, size]) => {
+    if (!restored) return
+    try {
+      localStorage.setItem("workbench-collection-pane-size", String(visible ? size : 0))
+    } catch {
+      // The visible pane does not depend on the startup hint.
+    }
+  })
+}
 
 if (!COLUMN_LAYOUT.value) {
   PANE_MAIN_TOP_SIZE.value = 50
@@ -159,5 +170,6 @@ async function getPaneData(
 
 onMounted(async () => {
   await populatePaneEvent()
+  layoutRestored.value = true
 })
 </script>

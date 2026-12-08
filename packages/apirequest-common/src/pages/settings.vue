@@ -161,16 +161,20 @@
           <component :is="item" />
         </template>
       </template>
-      <SiteSettings
-        v-if="isLocalWorkbench() && workbenchSchedulesAvailable()"
-      />
-      <WebhookSettings
-        v-if="isLocalWorkbench() && workbenchSchedulesAvailable()"
-      />
-      <WorkbenchDataSync v-if="isLocalWorkbench()" />
-      <ServiceCapacity
-        v-if="isLocalWorkbench() && workbenchSchedulesAvailable()"
-      />
+      <template v-if="isLocalWorkbench()">
+        <details
+          v-for="section in advancedSections"
+          :key="section.id"
+          class="workbench-panel"
+          @toggle="openAdvancedSection(section.id, $event)"
+        >
+          <summary class="cursor-pointer px-6 py-4 font-semibold text-secondaryDark">
+            {{ section.label }}
+          </summary>
+          <component v-if="openedSections.has(section.id)" :is="section.component" />
+        </details>
+        <WorkbenchDataSyncAuto v-if="backgroundSyncReady" />
+      </template>
     </div>
     <HoppSmartConfirmModal
       :show="confirmRemove"
@@ -189,14 +193,10 @@
 </template>
 
 <script setup lang="ts">
-import ServiceCapacity from "~/components/workbench/ServiceCapacity.vue"
-import SiteSettings from "~/components/workbench/SiteSettings.vue"
-import WebhookSettings from "~/components/workbench/WebhookSettings.vue"
 import { workbenchSchedulesAvailable } from "~/helpers/workbench-mcp"
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import WorkbenchPage from "~/components/workbench/Page.vue"
-import WorkbenchDataSync from "~/components/workbench/DataSync.vue"
-import { ref, computed } from "vue"
+import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount } from "vue"
 import { toggleSetting } from "~/newstore/settings"
 import { useSetting } from "@composables/settings"
 import { useI18n } from "@composables/i18n"
@@ -214,6 +214,41 @@ import {
 
 const t = useI18n()
 const colorMode = useColorMode()
+const SiteSettings = defineAsyncComponent(() => import("~/components/workbench/SiteSettings.vue"))
+const WebhookSettings = defineAsyncComponent(() => import("~/components/workbench/WebhookSettings.vue"))
+const WorkbenchDataSync = defineAsyncComponent(() => import("~/components/workbench/DataSync.vue"))
+const ServiceCapacity = defineAsyncComponent(() => import("~/components/workbench/ServiceCapacity.vue"))
+const WorkbenchDataSyncAuto = defineAsyncComponent(() => import("~/components/workbench/DataSyncAuto.vue"))
+const advancedSections = computed(() => {
+  const data = { id: "data", label: "数据管理", component: WorkbenchDataSync }
+  return workbenchSchedulesAvailable()
+    ? [
+        { id: "site", label: t("site_settings.title"), component: SiteSettings },
+        { id: "notifications", label: t("automation_webhook.settings_title"), component: WebhookSettings },
+        data,
+        { id: "capacity", label: "服务容量", component: ServiceCapacity },
+      ]
+    : [data]
+})
+const openedSections = ref(new Set<string>())
+function openAdvancedSection(id: string, event: Event) {
+  if ((event.currentTarget as HTMLDetailsElement).open) openedSections.value.add(id)
+}
+const backgroundSyncReady = ref(false)
+let backgroundSyncRequest: number | undefined
+onMounted(() => {
+  if (import.meta.env.VITE_WORKBENCH_WEB && isLocalWorkbench()) {
+    const activate = () => { backgroundSyncReady.value = true }
+    backgroundSyncRequest = typeof requestIdleCallback === "function"
+      ? requestIdleCallback(activate, { timeout: 1500 })
+      : window.setTimeout(activate, 0)
+  }
+})
+onBeforeUnmount(() => {
+  if (backgroundSyncRequest === undefined) return
+  if (typeof cancelIdleCallback === "function") cancelIdleCallback(backgroundSyncRequest)
+  else window.clearTimeout(backgroundSyncRequest)
+})
 
 usePageHead({
   title: computed(() => t("navigation.settings")),

@@ -76,8 +76,11 @@ body {
   @apply font-normal;
   @apply overflow-x-hidden;
   @apply leading-body #{!important};
-  animation: fade 300ms forwards;
   -webkit-tap-highlight-color: transparent;
+}
+
+html:not([data-workbench-web]) body {
+  animation: fade 300ms forwards;
 }
 
 @keyframes fade {

@@ -190,7 +190,7 @@ import IconTrash from "~icons/lucide/trash";
 import draggable from "vuedraggable-es";
 import type { LogEntryData } from "~/components/realtime/Log.vue";
 import { isDragDropAllowed, type DragDropEvent } from "~/helpers/dragDropValidation";
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, onDeactivated, ref } from "vue";
 import type { HoppWSProtocol, HoppWSRequest } from "~/helpers/types/websocket";
 import type { HoppRealtimeLog, HoppRealtimeLogLine } from "~/helpers/types/HoppRealtimeLog";
 import { useI18n } from "@composables/i18n";
@@ -250,6 +250,7 @@ const appendLog = (line: HoppRealtimeLogLine) => {
   log.value = [...log.value, line]
 }
 onUnmounted(() => socket.disconnect())
+onDeactivated(() => socket.disconnect())
 
 subscribeToStream(socket.event$, (event) => {
   switch (event?.type) {

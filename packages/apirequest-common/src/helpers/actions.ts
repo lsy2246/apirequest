@@ -1,7 +1,7 @@
 /* An `action` is a unique verb that is associated with certain thing that can be done on APIRequest.
  * For example, sending a request.
  */
-import { Ref, onBeforeUnmount, onMounted, reactive, watch, computed } from "vue";
+import { Ref, onBeforeUnmount, onMounted, onActivated, onDeactivated, reactive, watch, computed } from "vue";
 import { BehaviorSubject } from "rxjs";
 import { HoppGQLRequestDocument, HoppRequestDocument } from "./tab/document";
 import { Environment, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data";
@@ -299,22 +299,26 @@ export function defineActionHandler<A extends HoppAction>(
 ) {
   let mounted = false
   let bound = false
-  onMounted(() => {
-    mounted = true
-    // Only bind if isActive is undefined or true
-    if (isActive === undefined || isActive.value === true) {
-      bound = true
-      bindAction(action, handler)
-    }
-  })
-  onBeforeUnmount(() => {
-    mounted = false
-    bound = false
-    unbindAction(action, handler)
-  })
-  if (isActive) {
-    watch(isActive, (active) => {}, { immediate: true })
+  const update = () => {
+    const shouldBind = mounted && (isActive?.value ?? true)
+    if (shouldBind === bound) return
+    bound = shouldBind
+    if (bound) bindAction(action, handler)
+    else unbindAction(action, handler)
   }
+  const activate = () => {
+    mounted = true
+    update()
+  }
+  const deactivate = () => {
+    mounted = false
+    update()
+  }
+  onMounted(activate)
+  onActivated(activate)
+  onDeactivated(deactivate)
+  onBeforeUnmount(deactivate)
+  if (isActive) watch(isActive, update)
 }
 /**
  * NOTE: This Sets up core app-level action handlers that

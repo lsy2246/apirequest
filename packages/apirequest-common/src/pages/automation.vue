@@ -19,6 +19,31 @@
           : t("workbench.automation")
       }}</span>
     </header>
+    <div
+      v-if="report"
+      class="flex items-center gap-4 border-b border-divider px-5 py-4"
+      role="status"
+      data-testid="automation-report-summary"
+    >
+      <span>{{ t(runStatusLabel) }}</span>
+      <span class="text-secondaryLight">
+        {{ report.summary.completed }}<template v-if="report.automation?.totalRequests">
+          / {{ report.automation.totalRequests }}
+        </template> {{ t("workbench.requests") }}
+      </span>
+      <span v-if="report.automation" class="text-secondaryLight">
+        {{ report.automation.passedTests }} {{ t("workbench.report_passed") }} ·
+        {{ report.automation.failedTests }} {{ t("workbench.failed") }}
+      </span>
+      <AutomationRunControls v-if="!viewTab" :report="report" prominent />
+    </div>
+    <p
+      v-if="error && (viewTab || report)"
+      role="alert"
+      class="px-5 py-2 text-red-500"
+    >
+      {{ t("workbench.refresh_failed") }} · {{ error }}
+    </p>
     <details
       v-if="report?.events?.length"
       class="border-b border-divider px-5 py-2"
@@ -42,12 +67,15 @@
       @update:model-value="updateTab"
     />
     <WorkbenchState
-      v-else-if="loading"
+      v-else-if="(!reportInProgress && loading) || deferredRun"
       kind="loading"
       :title="t('state.loading')"
     />
+    <WorkbenchState v-else-if="runID && tabs.tabLoadErrors.has(runID)" kind="error" :title="t('workbench.load_failed')" :detail="tabs.tabLoadErrors.get(runID)">
+      <HoppButtonSecondary :label="t('action.retry')" @click="tabs.ensureTabLoaded(runID)" />
+    </WorkbenchState>
     <WorkbenchState
-      v-else
+      v-else-if="!report"
       :kind="error ? 'error' : 'empty'"
       :title="t('workbench.report_unavailable')"
       :description="
@@ -65,7 +93,7 @@
       />
     </WorkbenchState>
   </section>
-  <WorkbenchPage v-else>
+  <WorkbenchPage v-if="visitedOverview" v-show="!detailID">
     <header class="workbench-page-header">
       <div>
         <h1 class="text-xl font-semibold text-secondaryDark">
@@ -76,8 +104,21 @@
         </p>
       </div>
     </header>
-    <WorkbenchSavedPlans kind="automation" allow-scheduling hide-heading />
-    <WorkbenchReports kind="automation" />
+    <WorkbenchSavedPlans
+      kind="automation"
+      allow-scheduling
+      hide-heading
+      :backend-reports="backendReports"
+      :checking-run-status="checkingRunStatus"
+      :initial-data="initialOverview"
+      :load-initial-data="loadAutomationOverview"
+    />
+    <WorkbenchReports
+      kind="automation"
+      :initial-request="route.meta?.automationReports"
+      @summaries="backendReports = $event"
+      @loaded="checkingRunStatus = false"
+    />
   </WorkbenchPage>
 </template>
 
@@ -87,7 +128,8 @@ import { provideWorkbenchLive } from "~/composables/workbenchLive"
 import WorkbenchPage from "~/components/workbench/Page.vue"
 import WorkbenchReports from "~/components/workbench/Reports.vue"
 import WorkbenchSavedPlans from "~/components/workbench/SavedPlans.vue"
-import { computed, ref, watch, onBeforeUnmount } from "vue"
+import AutomationRunControls from "~/components/workbench/AutomationRunControls.vue"
+import { computed, defineAsyncComponent, ref, watch, onBeforeUnmount } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { useService } from "dioc/vue"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
@@ -103,16 +145,22 @@ import {
   workbenchSchedulesAvailable,
 } from "~/helpers/workbench-mcp"
 import WorkbenchState from "~/components/workbench/State.vue"
-import HttpTestRunner from "~/components/http/test/Runner.vue"
 import IconArrowLeft from "~icons/lucide/arrow-left"
 import { useI18n } from "~/composables/i18n"
+import { loadAutomationOverview, takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 
 provideWorkbenchLive()
+const HttpTestRunner = defineAsyncComponent(() =>
+  import("~/components/http/test/Runner.vue").then(({ default: runner }) => runner)
+)
 const t = useI18n()
 const route = useRoute(),
   router = useRouter(),
   tabs = useService(WorkspaceTabsService)
 const { reports, ready } = useWorkbenchReports()
+const initialOverview = ref(takeWorkbenchPageData("/automation"))
+const backendReports = ref<WorkbenchReport[]>([])
+const checkingRunStatus = ref(workbenchSchedulesAvailable())
 const runTabs = computed(() =>
   tabs
     .getActiveTabs()
@@ -121,29 +169,66 @@ const runTabs = computed(() =>
         tab.document.type === "test-runner"
     )
 )
+const pageQuery = ref(route.query)
+watch(() => route.query, (query) => {
+  if (route.path === "/automation") pageQuery.value = query
+})
 const runID = computed(() =>
-  typeof route.query.run === "string" ? route.query.run : ""
+  typeof pageQuery.value.run === "string" ? pageQuery.value.run : ""
 )
 const reportID = computed(() =>
-  typeof route.query.report === "string" ? route.query.report : ""
+  typeof pageQuery.value.report === "string" ? pageQuery.value.report : ""
 )
 const detailID = computed(() => runID.value || reportID.value)
+const visitedOverview = ref(!detailID.value)
+watch(detailID, (id) => {
+  if (id || visitedOverview.value) return
+  initialOverview.value = takeWorkbenchPageData("/automation")
+  visitedOverview.value = true
+})
 watch(
-  [runID, runTabs],
+  [runID, tabs.getActiveTabs()],
   ([id, windows]) => {
+    if (route.path !== "/automation") return
     if (
       id &&
       windows.some((window) => window.id === id) &&
       tabs.currentTabID.value !== id
     )
       tabs.setActiveTab(id)
+    if (id) void tabs.ensureTabLoaded(id)
   },
   { immediate: true }
 )
 const report = ref<WorkbenchReport>(),
   archivedTab = ref<HoppTab<HoppTestRunnerDocument>>()
+const localReport = computed(() =>
+  reports.value.find(
+    (item) => item.id === reportID.value && item.kind === "automation"
+  )
+)
+const inProgress = (value?: WorkbenchReport) =>
+  value?.backendStored === true &&
+  ["queued", "preparing", "running", "pausing"].includes(
+    value.automation?.status ?? ""
+  )
+const reportInProgress = computed(() => inProgress(report.value))
+const runStatusLabel = computed(() => {
+  const status = report.value?.automation?.status ?? report.value?.status
+  if (status === "queued" || status === "preparing" || status === "running")
+    return `workbench.manual_run_${status}`
+  if (status === "pausing" || status === "paused" || status === "interrupted")
+    return `workbench_live.${status}`
+  if (status === "stopped") return "workbench.report_stopped"
+  return report.value?.summary.failed || report.value?.errorDetails?.length ||
+    ["error", "failed", "timeout", "runner_error"].includes(status ?? "")
+    ? "workbench_live.failed"
+    : "workbench_live.completed"
+})
 const loading = ref(false),
   error = ref("")
+const deferredRun = computed(() => !tabs.tabLoadErrors.has(runID.value) &&
+  tabs.getActiveTabs().value.some((tab) => tab.id === runID.value && tab.document.type === "deferred"))
 const viewTab = computed(() =>
   reportID.value
     ? archivedTab.value
@@ -154,55 +239,112 @@ const updateTab = (tab: HoppTab<HoppTestRunnerDocument>) => {
   else tabs.updateTab(tab)
 }
 let controller: AbortController | undefined
+let currentReportID = ""
+let loadedDetail: WorkbenchReport | undefined
+let detailReadAt = 0
+let detailTimer: ReturnType<typeof setTimeout> | undefined
+const detailRefreshInterval = 750
+function clearDetailTimer() {
+  clearTimeout(detailTimer)
+  detailTimer = undefined
+}
+
+function showSummary(summary: WorkbenchReport) {
+  const status = summary.automation?.status
+  if (archivedTab.value && (status === "running" || status === "pausing"))
+    archivedTab.value.document.status = status
+  report.value = loadedDetail
+    ? {
+        ...loadedDetail,
+        summary: summary.summary,
+        automation: summary.automation,
+        notification: summary.notification,
+        canResume: summary.canResume,
+        uncertainRequest: summary.uncertainRequest,
+      }
+    : summary
+}
+
 const refreshReport = async (id: string) => {
   controller?.abort()
   controller = new AbortController()
   const signal = controller.signal
-  const previous = report.value?.id === id ? archivedTab.value : undefined
-  if (!previous) {
-    report.value = undefined
+  if (currentReportID !== id) {
+    currentReportID = id
+    clearDetailTimer()
+    loadedDetail = undefined
+    detailReadAt = 0
+    report.value = backendReports.value.find((item) => item.id === id)
     archivedTab.value = undefined
   }
   error.value = ""
   if (!id) return
-  loading.value = true
+  loading.value = !report.value
   try {
-    await ready
-    let found = reports.value.find(
-      (item) => item.id === id && item.kind === "automation"
-    )
-    if (!found && workbenchSchedulesAvailable())
-      found = (
-        await workbenchMcpAPI<WorkbenchReport[]>(
-          "automation/reports",
+    let found = localReport.value
+    if (!found && workbenchSchedulesAvailable()) {
+      const path = `automation/reports/${encodeURIComponent(id)}`
+      try {
+        const summary = await workbenchMcpAPI<WorkbenchReport>(
+          `${path}?summary=1`,
           undefined,
           signal
         )
-      ).find((item) => item.id === id && item.kind === "automation")
+        if (signal.aborted) return
+        showSummary(summary)
+        if (inProgress(summary)) {
+          if (
+            summary.summary.completed === (loadedDetail?.summary.completed ?? 0)
+          )
+            return
+
+          // Several progress events can arrive per request. Only refresh the
+          // results when the completed count changes and batch nearby updates.
+          const remaining =
+            detailRefreshInterval - (performance.now() - detailReadAt)
+          if (loadedDetail && remaining > 0) {
+            detailTimer ??= setTimeout(() => {
+              detailTimer = undefined
+              liveQuery.invalidate()
+            }, remaining)
+            return
+          }
+        } else if (
+          loadedDetail &&
+          loadedDetail.updatedAt === summary.updatedAt &&
+          loadedDetail.automation?.status === summary.automation?.status
+        ) {
+          return
+        }
+        clearDetailTimer()
+        const count = loadedDetail?.steps?.length ?? 0
+        const detail = await workbenchMcpAPI<WorkbenchReport & { stepOffset?: number }>(
+          count ? `${path}?after=${count}` : path, undefined, signal
+        )
+        found = detail.stepOffset === count && count
+          ? { ...detail, steps: [...(loadedDetail?.steps ?? []), ...(detail.steps ?? [])] }
+          : detail
+        if (!signal.aborted) detailReadAt = performance.now()
+      } catch (failure) {
+        if (signal.aborted) return
+        await ready
+        found = localReport.value
+        if (!found) throw failure
+      }
+    } else if (!found) {
+      await ready
+      found = localReport.value
+    }
     if (signal.aborted) return
     report.value = found
     if (found) {
-      const restored = savedReportTab(found)
-      const selected = previous?.document.request?.runnerRequestID
-      const request = selected
-        ? restored.document.iterationResults
-            ?.flatMap((iteration) => iteration.resultCollection?.requests ?? [])
-            .find(
-              (item) =>
-                (
-                  item as import("~/services/test-runner/test-runner.service").TestRunnerRequest
-                ).runnerRequestID === selected
-            )
-        : undefined
-      if (request && previous) {
-        restored.document.request =
-          request as import("~/services/test-runner/test-runner.service").TestRunnerRequest
-        restored.document.selectedRequestPath =
-          previous.document.selectedRequestPath
-        restored.document.selectedIteration =
-          previous.document.selectedIteration
-      }
-      archivedTab.value = restored
+      archivedTab.value = savedReportTab(
+        found,
+        loadedDetail && archivedTab.value
+          ? { report: loadedDetail, tab: archivedTab.value }
+          : undefined
+      )
+      loadedDetail = found
     }
   } catch (failure) {
     if (!signal.aborted) error.value = (failure as Error).message
@@ -211,18 +353,21 @@ const refreshReport = async (id: string) => {
   }
 }
 watch(
-  [reportID, reports],
+  [reportID, localReport],
   ([id]) => {
     void refreshReport(id)
   },
   { immediate: true }
 )
-useWorkbenchLiveQuery(
+const liveQuery = useWorkbenchLiveQuery(
   ["automation"],
   async () => {
     if (reportID.value) await refreshReport(reportID.value)
   },
   { available: workbenchSchedulesAvailable() }
 )
-onBeforeUnmount(() => controller?.abort())
+onBeforeUnmount(() => {
+  clearDetailTimer()
+  controller?.abort()
+})
 </script>

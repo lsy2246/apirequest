@@ -25,7 +25,7 @@
       @dragover="!partialFolder && handleDragOver($event)"
       @dragleave="resetDragState"
       @dragend="resetDragState"
-      @contextmenu.prevent="!partialFolder && options?.tippy?.show()"
+      @contextmenu.prevent="!partialFolder && openMenu()"
     >
       <div class="ms-1 w-3 flex items-center justify-end">
         <component
@@ -96,28 +96,40 @@
         </span>
       </div>
       <div v-if="!partialFolder" class="flex">
-        <HoppButtonSecondary
+        <button
           v-if="!saveRequest && !hasNoTeamAccess"
-          v-tippy="{ theme: 'tooltip' }"
-          :icon="IconRotateCCW"
+          type="button"
+          :aria-label="t('action.restore')"
           :title="t('action.restore')"
-          class="hidden group-hover:inline-flex group-focus-within:inline-flex"
+          class="hidden items-center rounded px-2 hover:bg-primaryLight hover:text-secondaryDark group-hover:inline-flex group-focus-within:inline-flex"
           @click="selectRequest()"
-        />
-        <span>
-          <tippy
-            ref="options"
-            interactive
-            trigger="click"
-            theme="popover"
-            :on-shown="() => tippyActions!.focus()"
+        >
+          <IconRotateCCW class="svg-icons" />
+        </button>
+        <span class="flex">
+          <button
+            type="button"
+            data-testid="request-more"
+            :aria-label="t('action.more')"
+            :aria-expanded="menuOpen"
+            :title="t('action.more')"
+            class="inline-flex items-center rounded px-2 hover:bg-primaryLight hover:text-secondaryDark"
+            @click="toggleMenu"
           >
-            <HoppButtonSecondary
-              v-tippy="{ theme: 'tooltip' }"
-              data-testid="request-more"
-              :title="t('action.more')"
-              :icon="IconMoreVertical"
-            />
+            <IconMoreVertical class="svg-icons" />
+          </button>
+          <tippy
+            v-if="menuOpen"
+            ref="options"
+            to="parent"
+            interactive
+            trigger="manual"
+            :hide-on-click="false"
+            theme="popover"
+            :on-click-outside="closeMenu"
+            :on-shown="() => tippyActions?.focus()"
+            :on-hidden="() => (menuOpen = false)"
+          >
             <template #content="{ hide }">
               <div
                 ref="tippyActions"
@@ -289,7 +301,7 @@ import { isGQLRequest } from "@apirequest/data"
 import IconGraphql from "~icons/hopp/graphql"
 import { useI18n } from "@composables/i18n"
 import { useDocumentationVisibility } from "~/composables/documentationVisibility"
-import { TippyComponent } from "vue-tippy"
+import { useCollectionRowMenu } from "~/composables/collectionRowMenu"
 import {
   changeCurrentReorderStatus,
   currentReorderingStatus$,
@@ -388,7 +400,8 @@ const emit = defineEmits<{
 const tippyActions = ref<HTMLButtonElement | null>(null)
 const edit = ref<HTMLButtonElement | null>(null)
 const deleteAction = ref<HTMLButtonElement | null>(null)
-const options = ref<TippyComponent | null>(null)
+const { menuOpen, options, openMenu, closeMenu, toggleMenu } =
+  useCollectionRowMenu()
 const duplicate = ref<HTMLButtonElement | null>(null)
 const shareAction = ref<HTMLButtonElement | null>(null)
 const documentationAction = ref<HTMLButtonElement | null>(null)
@@ -414,7 +427,7 @@ watch(
   () => props.duplicateRequestLoading,
   (val) => {
     if (!val) {
-      options.value!.tippy?.hide()
+      closeMenu()
     }
   }
 )

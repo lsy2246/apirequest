@@ -1,4 +1,4 @@
-import { computed, type Component } from "vue";
+import { computed } from "vue";
 import { useSetting } from "~/composables/settings";
 import type { WorkbenchNavigationPreference } from "~/newstore/settings";
 import { isLocalWorkbench } from "~/platform";
@@ -7,37 +7,28 @@ import IconLayers from "~icons/lucide/layers";
 import IconWorkflow from "~icons/lucide/workflow";
 import IconBook from "~icons/lucide/book-open";
 import IconServer from "~icons/lucide/server";
-import IconClock from "~icons/lucide/history";
+import IconClock from "~icons/lucide/rotate-ccw-clock";
 import IconBot from "~icons/lucide/bot";
 import IconSettings from "~icons/lucide/settings";
 import IconRadar from "~icons/lucide/radar";
 
-type NavigationItem = {
-  to: string
-  icon: Component
-  label: string
-  required?: boolean
+import { workbenchNavigationItems } from "~/helpers/workbench-navigation-items"
+
+const icons = {
+  "panels-top-left": IconApi,
+  radar: IconRadar,
+  layers: IconLayers,
+  workflow: IconWorkflow,
+  "book-open": IconBook,
+  server: IconServer,
+  "rotate-ccw-clock": IconClock,
+  bot: IconBot,
+  settings: IconSettings,
 }
 
-const items: NavigationItem[] = [
-  { to: "/", icon: IconApi, label: "workbench.api_management" },
-  ...(import.meta.env.VITE_WORKBENCH_NATIVE ||
-  import.meta.env.VITE_WORKBENCH_CAPTURE
-    ? [{ to: "/capture", icon: IconRadar, label: "workbench_capture.title" }]
-    : []),
-  { to: "/environments", icon: IconLayers, label: "tab.environments" },
-  { to: "/automation", icon: IconWorkflow, label: "workbench.automation" },
-  { to: "/documentation", icon: IconBook, label: "workbench.documentation" },
-  { to: "/mock", icon: IconServer, label: "workbench.mock" },
-  { to: "/history", icon: IconClock, label: "tab.history" },
-  { to: "/ai-access", icon: IconBot, label: "workbench_mcp.title" },
-  {
-    to: "/settings",
-    icon: IconSettings,
-    label: "navigation.settings",
-    required: true,
-  },
-]
+const items = workbenchNavigationItems
+  .filter((item) => !("capture" in item) || import.meta.env.VITE_WORKBENCH_NATIVE || import.meta.env.VITE_WORKBENCH_CAPTURE)
+  .map((item) => ({ ...item, to: item.to as string, required: "required" in item, icon: icons[item.icon] }))
 
 export function useWorkbenchNavigation() {
   const preferences = useSetting("WORKBENCH_NAVIGATION")

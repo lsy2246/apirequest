@@ -37,6 +37,9 @@
         <span class="flex-1" />
 
         <div class="flex flex-shrink-0 items-center gap-2">
+          <span v-if="request.passedTests || request.failedTests" class="text-tiny tabular-nums text-secondaryLight">
+            {{ request.passedTests }} {{ t("collection_runner.passed") }} · {{ request.failedTests }} {{ t("collection_runner.failed") }}
+          </span>
           <span
             v-if="request.response?.statusCode"
             v-tippy="{ theme: 'tooltip' }"
@@ -80,7 +83,7 @@
       <span> {{ timeoutMessage || request.error }} </span>
     </div>
     <HttpTestTestResult
-      v-if="request.testResults"
+      v-if="isSelected && request.testResults"
       :model-value="request.testResults"
       :show-test-type="showTestType"
     />

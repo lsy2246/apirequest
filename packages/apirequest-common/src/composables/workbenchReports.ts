@@ -60,7 +60,8 @@ export type WorkbenchReport = {
   notification?: import("~/helpers/notification-channels").NotificationDelivery
   backendStored?: boolean
   errorDetails?: { code: string; data: unknown }[]
-  trigger?: "schedule"
+  trigger?: "schedule" | "manual"
+  planID?: string
   createdAt: string
   summary: { completed: number; failed: number; elapsedMs: number }
   automation?: {
@@ -71,6 +72,7 @@ export type WorkbenchReport = {
     totalTests: number
   }
   steps?: WorkbenchReportStep[]
+  status?: "running" | "completed" | "stopped" | "interrupted"
   load?: LoadTestReport
 }
 const reports = ref<WorkbenchReport[]>([])

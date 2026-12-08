@@ -2,7 +2,6 @@ import type { HoppGQLRequest, HoppRESTRequest } from "@apirequest/data";
 import * as O from "fp-ts/Option";
 import { parse, type ParseError } from "jsonc-parser";
 import { isRESTRequest } from "~/helpers/request-type";
-import { generateCode } from "~/helpers/new-codegen";
 import { getDefaultRESTRequest } from "~/helpers/rest/default";
 import { getEffectiveRESTRequest, resolvesEnvsInBody } from "~/helpers/utils/EffectiveURL";
 import { getEffectiveVariablesForRequest } from "~/helpers/utils/environments";
@@ -40,7 +39,10 @@ export async function requestAsCurl(request: HoppRESTRequest | HoppGQLRequest) {
       false
     ),
   }
-  const effective = await getEffectiveRESTRequest(rest, environment, true, true)
+  const [effective, { generateCode }] = await Promise.all([
+    getEffectiveRESTRequest(rest, environment, true, true),
+    import("~/helpers/new-codegen"),
+  ])
   const requestBody =
     rest.body.contentType &&
     typeof effective.effectiveFinalBody === "string" &&

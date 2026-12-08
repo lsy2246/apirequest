@@ -1,4 +1,9 @@
 import { ForbiddenException } from '@nestjs/common';
+import express from 'express';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import request from 'supertest';
 import { WorkbenchHistoryResultsController } from './workbench-history-results.controller';
 import { WorkbenchHistoryResultsService } from './workbench-history-results.service';
 import { InfraConfigService } from '../infra-config/infra-config.service';
@@ -44,4 +49,46 @@ describe('local history recording recovery', () => {
     ).rejects.toThrow('Database unavailable');
     expect(pubsub.publish).not.toHaveBeenCalled();
   });
+});
+
+it('serves archived body files from a hidden storage directory', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'apirequest-history-'));
+  try {
+    const root = join(temp, '.local', 'history-results');
+    const body = '{"saved":true}';
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, 'body'), body);
+    const results = {
+      body: async (_uid: string, historyId: string) => ({
+        path: join(root, historyId === 'saved' ? 'body' : 'missing'),
+        contentType: 'application/json',
+        name: 'response.json',
+      }),
+    };
+    const controller = new WorkbenchHistoryResultsController(
+      results as unknown as WorkbenchHistoryResultsService,
+      {} as InfraConfigService,
+      {} as PubSubService,
+    );
+    const app = express();
+    app.get('/:id/body', (req, res) =>
+      controller.body(
+        { ...req, user: { uid: LOCAL_WORKSPACE_UID } } as Parameters<
+          typeof controller.body
+        >[0],
+        req.params.id,
+        req.query.download === '1' ? '1' : undefined,
+        res,
+      ),
+    );
+
+    await request(app).get('/saved/body').expect(200, body);
+    await request(app)
+      .get('/saved/body?download=1')
+      .expect(200)
+      .expect('Content-Disposition', 'attachment; filename="response.json"');
+    await request(app).get('/missing/body').expect(404);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });

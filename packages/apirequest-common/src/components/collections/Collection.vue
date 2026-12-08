@@ -7,8 +7,8 @@
           'bg-accentDark': isReorderable,
         },
       ]"
-      @drop="orderUpdateCollectionEvent"
-      @dragover.prevent="ordering = true"
+      @drop="!navigationOnly && orderUpdateCollectionEvent($event)"
+      @dragover.prevent="!navigationOnly && (ordering = true)"
       @dragleave="ordering = false"
       @dragend="resetDragState"
     ></div>
@@ -33,7 +33,7 @@
             dropItemID = ''
           }
         "
-        @contextmenu.prevent="!unloaded && options?.tippy?.show()"
+        @contextmenu.prevent="!unloaded && openMenu()"
       >
         <div
           class="flex min-w-0 flex-1 items-center justify-center"
@@ -86,36 +86,50 @@
           重试
         </button>
         <div v-else-if="!unloaded" class="flex">
-          <HoppButtonSecondary
+          <button
             v-if="!hasNoTeamAccess"
-            v-tippy="{ theme: 'tooltip' }"
-            :icon="IconFilePlus"
+            type="button"
+            :aria-label="t('request.add')"
             :title="t('request.add')"
-            class="hidden group-hover:inline-flex group-focus-within:inline-flex"
+            class="hidden items-center rounded px-2 hover:bg-primaryLight hover:text-secondaryDark group-hover:inline-flex group-focus-within:inline-flex"
             @click="emit('add-request')"
-          />
-          <HoppButtonSecondary
+          >
+            <IconFilePlus class="svg-icons" />
+          </button>
+          <button
             v-if="!hasNoTeamAccess"
-            v-tippy="{ theme: 'tooltip' }"
-            :icon="IconFolderPlus"
+            type="button"
+            :aria-label="t('folder.new')"
             :title="t('folder.new')"
-            class="hidden group-hover:inline-flex group-focus-within:inline-flex"
+            class="hidden items-center rounded px-2 hover:bg-primaryLight hover:text-secondaryDark group-hover:inline-flex group-focus-within:inline-flex"
             @click="emit('add-folder')"
-          />
-          <span>
-            <tippy
-              ref="options"
-              interactive
-              trigger="click"
-              theme="popover"
-              :on-shown="() => tippyActions!.focus()"
+          >
+            <IconFolderPlus class="svg-icons" />
+          </button>
+          <span class="flex">
+            <button
+              type="button"
+              data-testid="collection-more"
+              :aria-label="t('action.more')"
+              :aria-expanded="menuOpen"
+              :title="t('action.more')"
+              class="inline-flex items-center rounded px-2 hover:bg-primaryLight hover:text-secondaryDark"
+              @click="toggleMenu"
             >
-              <HoppButtonSecondary
-                v-tippy="{ theme: 'tooltip' }"
-                data-testid="collection-more"
-                :title="t('action.more')"
-                :icon="IconMoreVertical"
-              />
+              <IconMoreVertical class="svg-icons" />
+            </button>
+            <tippy
+              v-if="menuOpen"
+              ref="options"
+              to="parent"
+              interactive
+              trigger="manual"
+              :hide-on-click="false"
+              theme="popover"
+              :on-click-outside="closeMenu"
+              :on-shown="() => tippyActions?.focus()"
+              :on-hidden="() => (menuOpen = false)"
+            >
               <template #content="{ hide }">
                 <div
                   ref="tippyActions"
@@ -336,7 +350,7 @@ import {
 } from "~/helpers/remote-collections"
 import { isRootRequestCollection } from "~/newstore/collections"
 import { computed, ref, watch } from "vue"
-import { TippyComponent } from "vue-tippy"
+import { useCollectionRowMenu } from "~/composables/collectionRowMenu"
 import { useReadonlyStream } from "~/composables/stream"
 import {
   changeCurrentReorderStatus,
@@ -382,6 +396,7 @@ const props = withDefaults(
     isSelected?: boolean | null
     exportLoading?: boolean
     hasNoTeamAccess?: boolean
+    navigationOnly?: boolean
     collectionMoveLoading?: string[]
     isLastItem?: boolean
     duplicateCollectionLoading?: boolean
@@ -438,7 +453,8 @@ const edit = ref<HTMLButtonElement | null>(null)
 const duplicateAction = ref<HTMLButtonElement | null>(null)
 const deleteAction = ref<HTMLButtonElement | null>(null)
 const exportAction = ref<HTMLButtonElement | null>(null)
-const options = ref<TippyComponent | null>(null)
+const { menuOpen, options, openMenu, closeMenu, toggleMenu } =
+  useCollectionRowMenu()
 const propertiesAction = ref<HTMLButtonElement | null>(null)
 const runCollectionAction = ref<HTMLButtonElement | null>(null)
 const sortAction = ref<HTMLButtonElement | null>(null)
@@ -447,6 +463,7 @@ const { isDocumentationVisible } = useDocumentationVisibility()
 const { isGqlWorkspaceEnabled } = useGqlWorkspaceVisibility()
 const unloaded = computed(
   () =>
+    props.navigationOnly ||
     (props.data as HoppCollection & { __workbenchUnloaded?: boolean })
       ?.__workbenchUnloaded === true ||
     (usesLazyRemoteCollections() &&
@@ -520,7 +537,7 @@ watch(
   () => [props.exportLoading, props.duplicateCollectionLoading],
   ([newExportLoadingVal, newDuplicateCollectionLoadingVal]) => {
     if (!newExportLoadingVal && !newDuplicateCollectionLoadingVal) {
-      options.value?.tippy?.hide()
+      closeMenu()
     }
   }
 )
@@ -605,14 +622,14 @@ const dropEvent = (e: DragEvent) => {
   }
 }
 const orderUpdateCollectionEvent = (e: DragEvent) => {
-  if (e.dataTransfer) {
+  if (!props.navigationOnly && e.dataTransfer) {
     e.stopPropagation()
     emit("update-collection-order", e.dataTransfer)
     resetDragState()
   }
 }
 const updateLastItemOrder = (e: DragEvent) => {
-  if (e.dataTransfer) {
+  if (!props.navigationOnly && e.dataTransfer) {
     e.stopPropagation()
     emit("update-last-collection-order", e.dataTransfer)
     resetDragState()

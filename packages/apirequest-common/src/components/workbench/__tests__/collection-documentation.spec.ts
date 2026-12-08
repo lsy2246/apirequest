@@ -4,6 +4,12 @@ import { createApp, defineComponent, h, nextTick, ref, type App } from "vue"
 import { makeCollection } from "@apirequest/data"
 import CollectionLauncher from "../CollectionLauncher.vue"
 
+vi.mock("~/helpers/remote-collections", () => ({
+  usesRemoteCollectionIndex: () => false, remoteCollectionIndexLoaded: ref(true), remoteCollectionIndexError: ref(null), refreshRemoteCollectionIndex: vi.fn(),
+}))
+vi.mock("~/components/collections/documentation/index.vue", () => ({
+  default: defineComponent({ props: ["collectionID", "pathOrID"], setup: (props) => () => h("output", `${props.collectionID}:${props.pathOrID}`) }),
+}))
 const state = vi.hoisted(() => ({ entries: undefined as any }))
 
 vi.mock("~/composables/workbenchCollections", () => ({
@@ -38,6 +44,8 @@ describe("collection documentation selection", () => {
       auth: { authType: "inherit", authActive: true },
       headers: [],
       variables: [],
+      description: null,
+      preRequestScript: "", testScript: "",
     })
     state.entries = ref([{ path: "0", title: collection.name, collection }])
     const el = document.createElement("div")
@@ -62,6 +70,7 @@ describe("collection documentation selection", () => {
     )
     app.mount(el)
     el.querySelector("article button")!.dispatchEvent(new MouseEvent("click"))
+    await vi.dynamicImportSettled()
     await nextTick()
     expect(el.querySelector("output")?.textContent).toBe(
       "coll_stable_reference:0"

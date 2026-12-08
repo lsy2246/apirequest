@@ -297,7 +297,7 @@
           </div>
         </article>
         <WorkbenchState
-          v-if="busy && !rows.length"
+          v-if="initialLoading && !rows.length"
           kind="loading"
           :title="t('mock_list.loading')"
         />
@@ -1095,6 +1095,7 @@
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import "./fields.css"
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
+import { takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 import WorkbenchState from "~/components/workbench/State.vue"
 import { computed, onMounted, ref } from "vue"
 import { readServiceCapacity } from "~/helpers/service-capacity"
@@ -1255,7 +1256,8 @@ const toolsMode = ref<"logs" | "settings">("logs")
 const name = ref("")
 const newKind = ref<"single" | "collection">("single")
 const showCreate = ref(false)
-const servers = ref<RuleServer[]>([])
+const initialServers = takeWorkbenchPageData("/mock")
+const servers = ref<RuleServer[]>(initialServers ?? [])
 const selected = ref<RuleServer>()
 const newServerName = ref<string | null>(null)
 const state = ref<MockRuleState>()
@@ -1516,13 +1518,18 @@ async function run(action: () => Promise<void>) {
   }
 }
 async function loadEntries() {
-  servers.value = await mockRuleAPI<RuleServer[]>()
+  try {
+    servers.value = await mockRuleAPI<RuleServer[]>()
+  } finally {
+    initialLoading.value = false
+  }
   emit(
     "server-ids",
     servers.value.map(({ id }) => id)
   )
   if (scopeID.value && !scopeServer.value) scopeID.value = null
 }
+const initialLoading = ref(!initialServers)
 function refresh() {
   void run(loadEntries)
 }
@@ -1542,6 +1549,7 @@ useWorkbenchLiveQuery(
     }
   },
   {
+    skipInitial: !!initialServers,
     blocked: computed(
       () =>
         busy.value ||

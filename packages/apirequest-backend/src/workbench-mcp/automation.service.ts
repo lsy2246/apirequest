@@ -1,22 +1,26 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
+  OnApplicationBootstrap,
   OnModuleDestroy,
 } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { CronTime } from 'cron';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import * as E from 'fp-ts/Either';
 import {
   getAutomationConfig,
+  Environment,
   DEFAULT_CASE_TIMEOUT_MS,
   type AutomationConfig,
 } from '@apirequest/data';
 import { ReqType } from 'src/types/RequestTypes';
+import { capacityLimit } from 'src/capacity/capacity.service';
 import { LOCAL_WORKSPACE_UID } from 'src/auth/local-workspace/policy';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CollectionFolder } from 'src/types/CollectionFolder';
@@ -27,6 +31,10 @@ import { McpDomainService } from './domain.service';
 import { workbenchEvents } from '../workbench-events';
 import { AutomationWebhookService } from './automation-webhook.service';
 import { WorkbenchRequestCasesService } from './request-cases.service';
+import {
+  automationReportKind as reportKind,
+  encodeAutomationSummary,
+} from './automation-report';
 
 type Rule =
   | { type: 'interval'; minutes: number }
@@ -50,7 +58,23 @@ type Schedule = {
 };
 
 const scheduleKind = 'automation_schedule';
-const reportKind = 'automation_report';
+const queuedRunKind = 'automation_run_queued';
+const acceptedRunKind = 'automation_run';
+type ManualRun = {
+  id: string;
+  planID: string;
+  name: string;
+  createdAt: string;
+  input?: {
+    collection: CollectionFolder;
+    envs: { global: Variable[]; selected: Variable[] };
+    environmentID: string | null;
+    iterationData?: Variable[][];
+    config: Partial<AutomationConfig>;
+  };
+};
+type RunStatus =
+  'preparing' | 'running' | 'pausing' | 'paused' | 'completed' | 'failed';
 const timeoutMs = 5 * 60_000;
 const encode = (value: unknown) => encrypt(JSON.stringify(value));
 const decode = <T>(value: string): T => JSON.parse(decrypt(value));
@@ -128,7 +152,9 @@ function variables(
 }
 
 @Injectable()
-export class WorkbenchAutomationService implements OnModuleDestroy {
+export class WorkbenchAutomationService
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
   private readonly logger = new Logger(WorkbenchAutomationService.name);
   private readonly startedAt = Date.now();
   private readonly workers = new Set<Worker>();
@@ -139,11 +165,12 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
       ownerUid: string;
       planID: string;
       name: string;
-      status: 'running' | 'pausing' | 'paused' | 'completed' | 'failed';
+      status: RunStatus;
       startedAt: number;
       completed: number;
       total: number;
       discarded?: boolean;
+      stopRequested?: boolean;
     }
   >();
   runs(ownerUid: string) {
@@ -152,9 +179,215 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
       .map(({ ownerUid: _owner, ...run }) => run)
       .reverse();
   }
+
+  async onApplicationBootstrap() {
+    for (;;) {
+      const rows = await this.prisma.workbenchConfig.findMany({
+        where: { kind: reportKind, runSummary: null },
+        select: { id: true, value: true },
+        take: 10,
+      });
+      if (!rows.length) return;
+      await this.prisma.$transaction(
+        rows.map(({ id, value }) =>
+          this.prisma.workbenchConfig.updateMany({
+            where: { id, runSummary: null },
+            data: {
+              runSummary: encodeAutomationSummary({
+                ...decode<Record<string, any>>(value),
+                id,
+              }),
+            },
+          }),
+        ),
+      );
+    }
+  }
+
+  async enqueue(ownerUid: string, input: unknown) {
+    object(input);
+    const { planID, requestID, execution } = input;
+    if (
+      typeof planID !== 'string' ||
+      !planID ||
+      planID.length > 256 ||
+      typeof requestID !== 'string' ||
+      !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(requestID)
+    )
+      throw new BadRequestException('Invalid automation run request');
+    const id = `manual-${createHash('sha256')
+      .update(JSON.stringify([ownerUid, requestID.toLowerCase()]))
+      .digest('hex')}`;
+    const jobID = `${id}:job`;
+    const existing = await this.prisma.workbenchConfig.findFirst({
+      where: {
+        id: jobID,
+        ownerUid,
+        kind: { in: [queuedRunKind, acceptedRunKind] },
+      },
+      select: { value: true },
+    });
+    if (existing) {
+      if (decode<ManualRun>(existing.value).planID !== planID)
+        throw new ConflictException('Run request ID is already used');
+      return this.runReceipt(ownerUid, id);
+    }
+    const snapshot = execution === undefined ? undefined : this.executionSnapshot(execution);
+    const plan = snapshot ? undefined : await this.domain.get('automation', planID, ownerUid);
+    const job: ManualRun = {
+      id,
+      planID,
+      name: snapshot?.collection.name ?? plan!.name,
+      input: snapshot,
+      createdAt: new Date().toISOString(),
+    };
+    const report = this.queuedReport(job);
+    const created = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.workbenchConfig.createMany({
+        data: { id: jobID, ownerUid, kind: queuedRunKind, value: encode(job) },
+        skipDuplicates: true,
+      });
+      if (!count) {
+        const current = await tx.workbenchConfig.findUniqueOrThrow({
+          where: { id: jobID },
+          select: { value: true },
+        });
+        if (decode<ManualRun>(current.value).planID !== planID)
+          throw new ConflictException('Run request ID is already used');
+        return false;
+      }
+      await tx.workbenchConfig.create({
+        data: {
+          id,
+          ownerUid,
+          kind: reportKind,
+          value: encode(report),
+          runSummary: encodeAutomationSummary(report),
+        },
+      });
+      return true;
+    });
+    if (!created) return this.runReceipt(ownerUid, id);
+    workbenchEvents.publish(ownerUid, 'automation', id);
+    if (!this.closing) setImmediate(() => void this.tick()).unref();
+    return { id, status: 'queued' };
+  }
+
+  private executionSnapshot(input: unknown): NonNullable<ManualRun['input']> {
+    object(input);
+    const { collection, envs, environmentID, config, iterationData } = input;
+    object(collection);
+    object(envs);
+    object(config);
+    if (JSON.stringify(input).length > 2 * 1024 * 1024 ||
+      typeof collection.id !== 'string' ||
+      typeof collection.name !== 'string' ||
+      !Array.isArray(collection.requests) ||
+      !Array.isArray(collection.folders) ||
+      (environmentID !== null && typeof environmentID !== 'string')
+    ) throw new BadRequestException('Invalid execution snapshot');
+
+    const parseVariables = (value: unknown) => {
+      const parsed = Environment.safeParse({ v: 2, id: 'execution', name: 'Execution', variables: value });
+      if (parsed.type !== 'ok') throw new BadRequestException('Invalid execution variables');
+      return parsed.value.variables;
+    };
+
+    let runConfig: AutomationConfig;
+    try {
+      const { webhook: _webhook, ...options } = config;
+      runConfig = getAutomationConfig(options);
+      if (runConfig.iterations > capacityLimit('automationMaxIterations') ||
+        runConfig.delay > capacityLimit('automationMaxDelaySeconds') * 1000 ||
+        (iterationData !== undefined && (!Array.isArray(iterationData) || iterationData.length !== runConfig.iterations)))
+        throw new Error('Execution settings exceed capacity');
+    } catch {
+      throw new BadRequestException('Invalid execution options');
+    }
+    return {
+      collection: collection as CollectionFolder,
+      envs: { global: parseVariables(envs.global), selected: parseVariables(envs.selected) },
+      environmentID,
+      iterationData: Array.isArray(iterationData) ? iterationData.map(parseVariables) : undefined,
+      config: runConfig,
+    };
+  }
+
+  private queuedReport(job: ManualRun, status = 'queued') {
+    return {
+      id: job.id,
+      planID: job.planID,
+      name: job.name,
+      createdAt: job.createdAt,
+      kind: 'automation',
+      trigger: 'manual',
+      updatedAt: new Date().toISOString(),
+      summary: { completed: 0, failed: 0, elapsedMs: 0 },
+      automation: { status, passedTests: 0, failedTests: 0, totalTests: 0 },
+      steps: [],
+    };
+  }
+
+  private async runReceipt(ownerUid: string, id: string) {
+    const report = await this.report(ownerUid, id, true);
+    return { id, status: report.automation?.status };
+  }
+
+  private planIsActive(ownerUid: string, planID: string) {
+    return [...this.activeRuns.values()].some(
+      (run) =>
+        run.ownerUid === ownerUid &&
+        run.planID === planID &&
+        ['preparing', 'running', 'pausing', 'paused'].includes(run.status),
+    );
+  }
+
+  private async startQueuedRuns(ownerUid: string) {
+    const rows = await this.prisma.workbenchConfig.findMany({
+      where: { ownerUid, kind: queuedRunKind },
+      orderBy: [{ createdOn: 'asc' }, { id: 'asc' }],
+    });
+    for (const row of rows) {
+      if (this.closing) break;
+      const job = decode<ManualRun>(row.value);
+      if (this.planIsActive(ownerUid, job.planID)) continue;
+      const report = this.queuedReport(job, 'preparing');
+      const claimed = await this.prisma.$transaction(async (tx) => {
+        const { count } = await tx.workbenchConfig.updateMany({
+          where: { id: row.id, kind: queuedRunKind, revision: row.revision },
+          data: { kind: acceptedRunKind, revision: { increment: 1 } },
+        });
+        if (!count) return false;
+        await tx.workbenchConfig.update({
+          where: { id: job.id },
+          data: {
+            value: encode(report),
+            runSummary: encodeAutomationSummary(report),
+          },
+        });
+        return true;
+      });
+      if (claimed)
+        void this.execute(
+          ownerUid,
+          {
+            planID: job.planID,
+            environmentID: null,
+            rule: null,
+            overrides: [],
+            nextRunAt: null,
+          },
+          Date.now(),
+          undefined,
+          job,
+        ).catch(() =>
+          this.logger.warn('Could not record a manual automation run'),
+        );
+    }
+  }
   private readonly runActions = new Map<
     string,
-    (action: 'pause' | 'resume' | 'discard') => void
+    (action: 'pause' | 'resume' | 'discard' | 'stop') => void
   >();
 
   private readonly runDiscards = new Map<string, () => Promise<void>>();
@@ -166,6 +399,39 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
     choice?: unknown,
   ) {
     const run = this.activeRuns.get(id);
+    if (action === 'stop') {
+      if (run) {
+        if (run.ownerUid !== ownerUid) throw new NotFoundException('Run not found');
+        run.stopRequested = true;
+        this.runActions.get(id)?.('stop');
+        return { id, status: 'stopping' };
+      }
+      const stopped = await this.prisma.$transaction(async (tx) => {
+        const job = await tx.workbenchConfig.findFirst({
+          where: { id: `${id}:job`, ownerUid, kind: queuedRunKind },
+          select: { id: true, value: true, revision: true },
+        });
+        if (!job) return false;
+        const { count } = await tx.workbenchConfig.updateMany({
+          where: { id: job.id, kind: queuedRunKind, revision: job.revision },
+          data: { kind: acceptedRunKind, revision: { increment: 1 } },
+        });
+        if (!count) return false;
+        const report = this.queuedReport(decode<ManualRun>(job.value), 'stopped');
+        await tx.workbenchConfig.update({
+          where: { id },
+          data: { value: encode(report), runSummary: encodeAutomationSummary(report) },
+        });
+        return true;
+      });
+      if (stopped) {
+        workbenchEvents.publish(ownerUid, 'automation', id);
+        return { id, status: 'stopped' };
+      }
+      const current = this.activeRuns.get(id);
+      if (current?.ownerUid === ownerUid) return this.control(ownerUid, id, 'stop');
+      return this.runReceipt(ownerUid, id);
+    }
     if (!run && action === 'resume') {
       const row = await this.prisma.workbenchConfig.findFirst({
         where: { id, ownerUid, kind: reportKind },
@@ -176,7 +442,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         throw new BadRequestException('This report has no recovery snapshot');
       if (
         !['interrupted', 'paused', 'error', 'runner_error', 'timeout'].includes(
-          report.automation?.status,
+          this.reportStatus(id, report.automation?.status),
         )
       )
         throw new BadRequestException('Run cannot be resumed');
@@ -214,7 +480,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         ownerUid,
         {
           planID: report.planID ?? '',
-          environmentID: null,
+          environmentID: report.environmentID ?? null,
           rule: null,
           overrides: [],
           nextRunAt: null,
@@ -308,50 +574,75 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
   }
 
   async reports(ownerUid: string) {
-    const deliveries = await this.webhooks?.deliveries(ownerUid);
-    const rows = await this.prisma.workbenchConfig.findMany({
-      where: { ownerUid, kind: reportKind },
-      orderBy: { createdOn: 'desc' },
-    });
-    return Promise.all(
-      rows.map(async ({ id, value }) => {
-        const report = decode<Record<string, any>>(value);
-        if (
-          ['running', 'pausing', 'paused'].includes(
-            report.automation?.status,
-          ) &&
-          !this.activeRuns.has(id)
-        ) {
-          report.automation.status = 'interrupted';
-          await this.prisma.workbenchConfig.updateMany({
-            where: { id, ownerUid, kind: reportKind },
-            data: { value: encode(report) },
-          });
-        }
-        const { recovery, ...visible } = report;
-        return {
-          ...visible,
-          backendStored: true,
-          notification: deliveries?.get(id),
-          canResume: !!recovery,
-          uncertainRequest: [
-            'interrupted',
-            'error',
-            'runner_error',
-            'timeout',
-          ].includes(report.automation?.status)
-            ? recovery?.inFlight
-            : undefined,
-        };
+    const [rows, deliveries] = await Promise.all([
+      this.prisma.workbenchConfig.findMany({
+        where: { ownerUid, kind: reportKind },
+        orderBy: { createdOn: 'desc' },
+        select: { id: true, runSummary: true },
       }),
-    );
+      this.webhooks?.deliveries(ownerUid),
+    ]);
+    return rows.map(({ id, runSummary }) => ({
+      ...this.visibleReport(id, decode<Record<string, any>>(runSummary!)),
+      notification: deliveries?.get(id),
+    }));
+  }
+
+  async report(ownerUid: string, id: string, summaryOnly: boolean, after?: number) {
+    const row = await this.prisma.workbenchConfig.findFirst({
+      where: { id, ownerUid, kind: reportKind },
+      select: { runSummary: summaryOnly, value: !summaryOnly },
+    });
+    if (!row) throw new NotFoundException('Run not found');
+    const data = decode<Record<string, any>>((summaryOnly ? row.runSummary : row.value)!);
+    const report = this.visibleReport(id, data);
+    const deliveries = await this.webhooks?.deliveries(ownerUid);
+    if (!summaryOnly && after !== undefined && Array.isArray(data.steps)) {
+      const stepOffset = after <= data.steps.length ? after : 0;
+      return { ...report, steps: data.steps.slice(stepOffset), stepOffset, notification: deliveries?.get(id) };
+    }
+    return { ...report, notification: deliveries?.get(id) };
+  }
+
+  private reportStatus(id: string, status: string) {
+    return !this.activeRuns.has(id) &&
+      ['preparing', 'running', 'pausing', 'paused'].includes(status)
+      ? 'interrupted'
+      : status;
+  }
+
+  private visibleReport(id: string, report: Record<string, any>) {
+    const { recovery, ...visible } = report;
+    const status = this.reportStatus(id, report.automation?.status);
+    return {
+      ...visible,
+      id,
+      backendStored: true,
+      automation: { ...report.automation, status },
+      canResume: !!recovery || visible.canResume === true,
+      uncertainRequest: [
+        'interrupted',
+        'error',
+        'runner_error',
+        'timeout',
+      ].includes(status)
+        ? (recovery?.inFlight ?? visible.uncertainRequest)
+        : undefined,
+    };
   }
 
   async deleteReport(ownerUid: string, id: string) {
+    if (id.startsWith('manual-')) {
+      const job = await this.prisma.workbenchConfig.findFirst({
+        where: { id: `${id}:job`, ownerUid, kind: queuedRunKind },
+        select: { id: true },
+      });
+      if (job) throw new BadRequestException('Cannot delete a queued run');
+    }
     const run = this.activeRuns.get(id);
     if (
       run?.ownerUid === ownerUid &&
-      ['running', 'pausing'].includes(run.status)
+      ['preparing', 'running', 'pausing'].includes(run.status)
     )
       throw new BadRequestException('Cannot delete an active report');
     if (run?.ownerUid === ownerUid && run.status === 'paused')
@@ -579,11 +870,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
           due >= this.startedAt &&
           now - due < 30_000 &&
           !(schedule.leaseUntil > now) &&
-          ![...this.activeRuns.values()].some(
-            (run) =>
-              run.planID === schedule.planID &&
-              ['running', 'pausing', 'paused'].includes(run.status),
-          );
+          !this.planIsActive(ownerUid, schedule.planID);
         schedule.nextRunAt = nextRun(schedule.rule, now, due);
         if (shouldRun) schedule.leaseUntil = now + timeoutMs + 30_000;
         const { count } = await this.prisma.workbenchConfig.updateMany({
@@ -600,6 +887,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
           );
         }
       }
+      await this.startQueuedRuns(ownerUid);
     } catch {
       this.logger.warn('Could not scan scheduled automation');
     } finally {
@@ -612,12 +900,15 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
     schedule: Schedule,
     due: number,
     resumed?: Record<string, any>,
+    manual?: ManualRun,
   ) {
     const started = Date.now();
     const previousElapsed = resumed?.summary?.elapsedMs ?? 0;
-    const id = resumed?.id ?? randomUUID();
+    const id = manual?.id ?? resumed?.id ?? randomUUID();
+    const trigger =
+      manual || resumed?.trigger === 'manual' ? 'manual' : 'schedule';
     if (this.activeRuns.has(id)) return;
-    let name = resumed?.name ?? 'Automation';
+    let name = manual?.name ?? resumed?.name ?? 'Automation';
     let environmentName = resumed?.environmentName;
     let webhook = resumed?.recovery?.input?.config
       ?.webhook as AutomationConfig['webhook'];
@@ -626,15 +917,15 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
       ownerUid,
       planID: schedule.planID,
       name,
-      status: 'running' as
-        'running' | 'pausing' | 'paused' | 'completed' | 'failed',
+      status: (manual ? 'preparing' : 'running') as RunStatus,
       startedAt: started,
       completed: resumed?.summary?.completed ?? 0,
       total: resumed?.automation?.totalRequests ?? 0,
       discarded: false,
+      stopRequested: false,
     };
     this.activeRuns.set(id, run);
-    workbenchEvents.publish(ownerUid, 'automation');
+    workbenchEvents.publish(ownerUid, 'automation', id);
     let result: Record<string, any> = resumed
       ? {
           ...resumed,
@@ -644,7 +935,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
       : {
           summary: { completed: 0, failed: 0, elapsedMs: 0 },
           automation: {
-            status: 'running',
+            status: run.status,
             passedTests: 0,
             failedTests: 0,
             totalTests: 0,
@@ -654,14 +945,19 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
     // Insert before execution, then update this same durable report at every checkpoint.
     let pendingSave = Promise.resolve();
     const record = () => {
-      const value = encode({
+      const report = {
         id,
         kind: 'automation',
         name,
-        trigger: 'schedule',
+        trigger,
         planID: schedule.planID,
-        createdAt: resumed?.createdAt ?? new Date(started).toISOString(),
-        scheduledAt: new Date(due).toISOString(),
+        createdAt:
+          manual?.createdAt ??
+          resumed?.createdAt ??
+          new Date(started).toISOString(),
+        ...(trigger === 'schedule'
+          ? { scheduledAt: new Date(due).toISOString() }
+          : {}),
         ...result,
         updatedAt: new Date().toISOString(),
         automation: {
@@ -671,17 +967,19 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
             ? run.status
             : result.automation?.status,
         },
-      });
+      };
+      const value = encode(report);
+      const runSummary = encodeAutomationSummary(report);
       pendingSave = pendingSave
         .catch(() => {})
         .then(async () => {
           if (run.discarded) return;
           await this.prisma.workbenchConfig.upsert({
             where: { id },
-            create: { id, ownerUid, kind: reportKind, value },
-            update: { value },
+            create: { id, ownerUid, kind: reportKind, value, runSummary },
+            update: { value, runSummary },
           });
-          workbenchEvents.publish(ownerUid, 'automation');
+          workbenchEvents.publish(ownerUid, 'automation', id);
         });
       return pendingSave;
     };
@@ -728,12 +1026,51 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         };
         result.summary.elapsedMs += previousElapsed;
         result.recovery = undefined;
+      } else if (manual?.input) {
+        schedule.environmentID = manual.input.environmentID;
+        const caseEnvironments: Record<string, Variable[]> = {};
+        const requestedEnvironments = new Set(
+          Object.values(manual.input.config.requestCases ?? {}).flat()
+            .map((entry) => entry.environmentID).filter((id): id is string => !!id),
+        );
+        if (schedule.environmentID) requestedEnvironments.add(schedule.environmentID);
+        const environments = await this.prisma.userEnvironment.findMany({
+          where: { id: { in: [...requestedEnvironments] }, userUid: ownerUid, isGlobal: false },
+        });
+        if (environments.length !== requestedEnvironments.size) throw new Error('case_environment_missing');
+        for (const environment of environments) {
+          caseEnvironments[environment.id] = environment.id === schedule.environmentID
+            ? manual.input.envs.selected
+            : variables(environment.variables);
+          if (environment.id === schedule.environmentID) environmentName = environment.name;
+        }
+        run.status = 'running';
+        result = await this.run({ ...manual.input, caseEnvironments, resolveSecretsFromProcess: false }, progressCallback, id, statusCallback);
+        result.recovery = undefined;
       } else {
         const plan = await this.domain.get(
           'automation',
           schedule.planID,
           ownerUid,
         );
+        if (manual) {
+          const saved = await this.prisma.workbenchConfig.findFirst({
+            where: {
+              id: `${schedule.planID}:schedule`,
+              ownerUid,
+              kind: scheduleKind,
+            },
+            select: { value: true },
+          });
+          const settings = saved ? decode<Schedule>(saved.value) : undefined;
+          schedule = {
+            ...schedule,
+            environmentID: settings
+              ? settings.environmentID
+              : (plan.environmentID ?? null),
+            overrides: settings?.overrides ?? [],
+          };
+        }
         name = plan.name;
         webhook = plan.config?.webhook;
         run.name = name;
@@ -901,6 +1238,11 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
               : undefined,
           );
         }
+        if (manual) {
+          run.status = 'running';
+          result.automation.status = 'running';
+          await record();
+        }
         result = await this.run(
           {
             caseEnvironments,
@@ -919,7 +1261,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         result.recovery = undefined;
       }
     } catch (error) {
-      if (error instanceof NotFoundException) {
+      if (trigger === 'schedule' && error instanceof NotFoundException) {
         // MCP 删除计划后，清理其独立定时配置，避免留下反复触发的任务。
         await this.prisma.workbenchConfig.deleteMany({
           where: {
@@ -930,7 +1272,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         });
         workbenchEvents.publish(ownerUid, 'automation');
       }
-      const code =
+      const code = run.stopRequested ? 'stopped' :
         error instanceof Error &&
         [
           'collection_missing',
@@ -945,11 +1287,11 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         ...result,
         summary: {
           ...result.summary,
-          failed: Math.max(1, result.summary.failed),
+          failed: run.stopRequested ? result.summary.failed : Math.max(1, result.summary.failed),
           elapsedMs: previousElapsed + Date.now() - started,
         },
         automation: { ...result.automation, status: code },
-        errorDetails: [
+        errorDetails: run.stopRequested ? [] : [
           {
             code,
             data:
@@ -968,6 +1310,11 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
 
     try {
       if (run.discarded) return;
+      if (run.stopRequested) {
+        result.automation.status = 'stopped';
+        result.uncertainRequest = result.recovery?.inFlight;
+        delete result.recovery;
+      }
       // Final write follows all acknowledged progress writes.
       run.status = 'running';
       result.environmentID = schedule.environmentID;
@@ -976,7 +1323,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
       run.status = (result.summary as { failed?: number })?.failed
         ? 'failed'
         : 'completed';
-      workbenchEvents.publish(ownerUid, 'automation');
+      workbenchEvents.publish(ownerUid, 'automation', id);
       void this.webhooks
         ?.notify(
           ownerUid,
@@ -984,7 +1331,10 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
             ...result,
             id,
             name,
-            createdAt: resumed?.createdAt ?? new Date(started).toISOString(),
+            createdAt:
+              manual?.createdAt ??
+              resumed?.createdAt ??
+              new Date(started).toISOString(),
             automation: { ...result.automation, totalRequests: run.total },
           },
           webhook,
@@ -998,21 +1348,25 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
       this.activeRuns.delete(id);
       if (['running', 'pausing', 'paused'].includes(run.status))
         run.status = 'failed';
-      workbenchEvents.publish(ownerUid, 'automation');
-      const where = {
-        id: `${schedule.planID}:schedule`,
-        ownerUid,
-        kind: scheduleKind,
-      };
-      const row = await this.prisma.workbenchConfig.findFirst({ where });
-      if (row) {
-        const current = decode<Schedule>(row.value);
-        if (current.leaseUntil === schedule.leaseUntil) {
-          delete current.leaseUntil;
-          await this.prisma.workbenchConfig.updateMany({
-            where: { ...where, revision: row.revision },
-            data: { value: encode(current), revision: { increment: 1 } },
-          });
+      workbenchEvents.publish(ownerUid, 'automation', id);
+      if (trigger === 'manual') {
+        if (!this.closing) setImmediate(() => void this.tick()).unref();
+      } else {
+        const where = {
+          id: `${schedule.planID}:schedule`,
+          ownerUid,
+          kind: scheduleKind,
+        };
+        const row = await this.prisma.workbenchConfig.findFirst({ where });
+        if (row) {
+          const current = decode<Schedule>(row.value);
+          if (current.leaseUntil === schedule.leaseUntil) {
+            delete current.leaseUntil;
+            await this.prisma.workbenchConfig.updateMany({
+              where: { ...where, revision: row.revision },
+              data: { value: encode(current), revision: { increment: 1 } },
+            });
+          }
         }
       }
     }
@@ -1029,6 +1383,7 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
     runID?: string,
     onStatus?: (status: 'running' | 'pausing' | 'paused') => Promise<void>,
   ): Promise<Record<string, unknown>> {
+    if (runID && this.activeRuns.get(runID)?.stopRequested) throw new Error('stopped');
     if (this.closing) throw new Error('runner_error');
     // 执行进程只接收这轮的数据，脚本和 CLI 不能读取后端进程的凭证或向服务日志输出请求。
     const worker = new Worker(join(__dirname, 'automation.worker.js'), {
@@ -1074,8 +1429,8 @@ export class WorkbenchAutomationService implements OnModuleDestroy {
         armTimer();
         if (runID)
           this.runActions.set(runID, (action) => {
-            if (action === 'discard') {
-              reject(new Error('discarded'));
+            if (action === 'discard' || action === 'stop') {
+              reject(new Error(action === 'stop' ? 'stopped' : 'discarded'));
               return;
             }
             if (action === 'pause' && !paused) {

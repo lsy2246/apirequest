@@ -1,4 +1,4 @@
-import { reactive, ref } from "vue";
+import { reactive } from "vue";
 import { parseWorkbenchEvent, readWorkbenchEvents, type WorkbenchEvent } from "~/helpers/workbench-realtime";
 
 export type LiveSource = "capture" | "backend"
@@ -7,8 +7,8 @@ type Subscriber = { source: LiveSource; topics: string[]; receive: () => void }
 type Connection = { controller: AbortController; close?: () => void }
 const subscribers = new Set<Subscriber>()
 const connections = new Map<string, Connection>()
+let pageSuspended = false
 export const liveStatus = reactive<Record<string, Status>>({})
-export const captureAuthenticationRequired = ref(false)
 
 const native = () =>
   !!import.meta.env.VITE_WORKBENCH_NATIVE ||
@@ -43,7 +43,7 @@ function stop(key: string) {
 }
 
 function connect(key: string, source: LiveSource) {
-  if (connections.has(key)) return
+  if (pageSuspended || connections.has(key)) return
   if (key !== "desktop" && !navigator.onLine) {
     liveStatus[key] = "offline"
     return
@@ -98,8 +98,6 @@ function connect(key: string, source: LiveSource) {
               : { "X-Workbench-Local": "1" },
           })
         const response = await send()
-        if (capture && response.status === 401)
-          captureAuthenticationRequired.value = true
         if (
           !response.ok ||
           !response.body ||
@@ -175,12 +173,26 @@ const online = () => {
   for (const subscriber of subscribers)
     connect(liveSourceKey(subscriber.source), subscriber.source)
 }
+const suspendPage = () => {
+  pageSuspended = true
+  for (const key of connections.keys()) stop(key)
+}
+const resumePage = () => {
+  pageSuspended = false
+  online()
+}
 window.addEventListener("offline", offline)
 window.addEventListener("online", online)
+// A document kept in the back/forward cache retains its subscriptions. Release
+// streaming HTTP connections before it is frozen, then resync when restored.
+window.addEventListener("pagehide", suspendPage)
+window.addEventListener("pageshow", resumePage)
 
 if (import.meta.hot)
   import.meta.hot.dispose(() => {
     window.removeEventListener("offline", offline)
     window.removeEventListener("online", online)
+    window.removeEventListener("pagehide", suspendPage)
+    window.removeEventListener("pageshow", resumePage)
     for (const key of connections.keys()) stop(key)
   })

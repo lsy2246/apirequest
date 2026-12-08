@@ -1,0 +1,62 @@
+<div data-workbench-startup>
+  <aside class="workbench-nav">
+    <nav aria-label="{{nav-label}}">{{nav-links}}</nav>
+  </aside>
+  <div data-startup-home aria-hidden="true">
+    <div data-startup-collection></div>
+    <div data-startup-editor></div>
+  </div>
+  <div class="startup-error">
+    <p data-startup-message role="alert" hidden>工作区启动失败。</p>
+    <button data-startup-retry type="button" onclick="location.reload()" hidden>重新加载</button>
+    <noscript>请启用 JavaScript 后重新打开工作区。</noscript>
+  </div>
+</div>
+<script>
+  (() => {
+    const startup = document.querySelector("[data-workbench-startup]")
+    const nav = startup.querySelector("nav")
+    const links = new Map(Array.from(nav.children, link => [link.pathname, link]))
+    const home = startup.querySelector("[data-startup-home]")
+    const showHome = location.pathname === "/" || location.pathname === "/load-test"
+    home.hidden = !showHome
+    let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+    try {
+      const saved = JSON.parse(localStorage.getItem("workbench-navigation-layout"))
+      if (["light", "dark", "black"].includes(saved?.theme)) theme = saved.theme
+      if (Array.isArray(saved?.links) && saved.links.some(item => item?.to === "/settings")) {
+        const ordered = new Set()
+        for (const item of saved.links) {
+          const link = links.get(item?.to)
+          if (!link || typeof item.text !== "string") continue
+          link.lastElementChild.textContent = item.text
+          ordered.add(link)
+        }
+        if (ordered.has(links.get("/settings"))) nav.replaceChildren(...ordered)
+      }
+      const storedSize = localStorage.getItem("workbench-collection-pane-size")
+      const size = Number(storedSize)
+      if (storedSize !== null && size >= 0 && size < 100) {
+        home.style.setProperty("--collection-size", `${size}%`)
+        startup.querySelector("[data-startup-collection]").hidden = size === 0
+      }
+    } catch {
+      // The startup layout can use the defaults without browser storage.
+    }
+    startup.dataset.theme = theme
+    document.documentElement.classList.add(theme)
+    const selected = Array.from(nav.children).find(link => {
+      return link.pathname === "/" ? showHome : location.pathname.startsWith(link.pathname)
+    })
+    selected?.classList.add("selected")
+    selected?.setAttribute("aria-current", "page")
+    const firstLabel = (selected || nav.firstElementChild)?.lastElementChild
+    firstLabel?.setAttribute("elementtiming", "workbench-first-layout")
+    setTimeout(() => {
+      if (startup.isConnected) startup.dispatchEvent(new Event("workbench-startup-error"))
+    }, 15000)
+    startup.addEventListener("workbench-startup-error", () => {
+      for (const item of startup.querySelectorAll("[data-startup-message], [data-startup-retry]")) item.hidden = false
+    }, { once: true })
+  })()
+</script>

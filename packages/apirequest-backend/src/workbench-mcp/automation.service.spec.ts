@@ -300,7 +300,7 @@ describe('durable automation execution', () => {
           Object.assign(rows.get(where.id), data);
           return { count: 1 };
         }),
-        findFirst: jest.fn(async () => null),
+        findFirst: jest.fn(async ({ where }) => rows.get(where.id) ?? null),
       },
       userEnvironment: { findFirst: jest.fn(async () => null) },
       userCollection: { findFirst: jest.fn(async () => null) },
@@ -362,18 +362,16 @@ describe('durable automation execution', () => {
         ]),
       },
     });
-    const run = jest
-      .spyOn(service as any, 'run')
-      .mockResolvedValue({
-        steps: [],
-        summary: { completed: 0, failed: 0, elapsedMs: 1 },
-        automation: {
-          status: 'completed',
-          passedTests: 0,
-          failedTests: 0,
-          totalTests: 0,
-        },
-      });
+    const run = jest.spyOn(service as any, 'run').mockResolvedValue({
+      steps: [],
+      summary: { completed: 0, failed: 0, elapsedMs: 1 },
+      automation: {
+        status: 'completed',
+        passedTests: 0,
+        failedTests: 0,
+        totalTests: 0,
+      },
+    });
     await (service as any).execute(
       'owner',
       { planID: 'plan', environmentID: null },
@@ -459,11 +457,15 @@ describe('durable automation execution', () => {
     expect(saved.errorDetails[0].data.message).toBe('timeout');
     expect(service.runs('owner')).toHaveLength(0);
   });
-  it('returns all reports and marks abandoned runs interrupted without deleting their details', async () => {
+  it('lists only summaries and serves an interrupted report with its original detail by ID', async () => {
     const { service, prisma, rows } = executionFixture();
     for (let i = 0; i < 35; i++)
       rows.set(String(i), {
         id: String(i),
+        runSummary: JSON.stringify({
+          id: String(i),
+          automation: { status: i === 0 ? 'paused' : 'completed' },
+        }),
         value: JSON.stringify({
           id: String(i),
           automation: { status: i === 0 ? 'paused' : 'completed' },
@@ -475,8 +477,13 @@ describe('durable automation execution', () => {
     expect(prisma.workbenchConfig.findMany).toHaveBeenCalledWith({
       where: { ownerUid: 'owner', kind: 'automation_report' },
       orderBy: { createdOn: 'desc' },
+      select: { id: true, runSummary: true },
     });
     expect(reports[0]).toMatchObject({
+      automation: { status: 'interrupted' },
+    });
+    expect(reports[0]).not.toHaveProperty('steps');
+    expect(await service.report('owner', '0', false)).toMatchObject({
       automation: { status: 'interrupted' },
       steps: [{ errors: ['original'] }],
     });

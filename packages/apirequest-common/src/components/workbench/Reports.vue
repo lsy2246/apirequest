@@ -11,11 +11,19 @@
     <p v-if="deleteError" role="alert" class="px-5 py-3 text-red-500">
       {{ deleteError }}
     </p>
-    <WorkbenchState
-      v-if="loading && !filtered.length"
-      kind="loading"
-      :title="t('state.loading')"
-    />
+    <template v-if="initialLoading && !filtered.length">
+      <div
+        v-if="kind === 'automation'"
+        class="flex min-h-16 items-center gap-5 px-5 py-4"
+        role="status"
+        aria-busy="true"
+      >
+        <span class="sr-only">{{ t("state.loading") }}</span>
+        <span aria-hidden="true" class="h-3 w-32 rounded bg-primaryLight" />
+        <span aria-hidden="true" class="h-3 w-16 rounded bg-primaryLight" />
+      </div>
+      <WorkbenchState v-else kind="loading" :title="t('state.loading')" />
+    </template>
     <WorkbenchState
       v-else-if="error && !filtered.length"
       kind="error"
@@ -106,7 +114,7 @@
           :icon="IconDownload"
           :title="t('workbench.export_report')"
           :aria-label="t('workbench.export_report')"
-          @click="downloadWorkbenchReport(report)"
+          @click="downloadReport(report)"
         />
         <HoppButtonSecondary
           class="report-delete"
@@ -175,10 +183,9 @@ import { operationStatusClass } from "~/helpers/ui-states"
 import AutomationRunControls from "./AutomationRunControls.vue"
 import { reportFailureCount } from "~/helpers/runner/outcome"
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
-import WorkbenchReportDetails from "./ReportDetails.vue"
 import WorkbenchState from "~/components/workbench/State.vue"
 import { useRouter } from "vue-router"
-import { computed, onBeforeUnmount, ref } from "vue"
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from "vue"
 import { useI18n } from "~/composables/i18n"
 import {
   downloadWorkbenchReport,
@@ -192,22 +199,41 @@ import {
 import IconDownload from "~icons/lucide/download"
 import IconTrash from "~icons/lucide/trash-2"
 import IconChart from "~icons/lucide/chart-no-axes-combined"
-const props = defineProps<{ kind?: "load" | "automation" }>()
+const WorkbenchReportDetails = defineAsyncComponent(() => import("./ReportDetails.vue"))
+const props = defineProps<{
+  kind?: "load" | "automation"
+  initialRequest?: Promise<WorkbenchReport[]>
+}>()
+let initialRequest = props.initialRequest
+const emit = defineEmits<{
+  (e: "summaries", reports: WorkbenchReport[]): void
+  (e: "loaded"): void
+}>()
 const t = useI18n()
 const router = useRouter()
-const openReport = (report: WorkbenchReport) => {
+const openReport = async (report: WorkbenchReport) => {
   if (report.kind === "automation")
     void router.push({
       path: "/automation",
       query: { report: report.id },
     })
-  else selectedReport.value = report
+  else try {
+    selectedReport.value = report.backendStored
+      ? await workbenchMcpAPI<WorkbenchReport>(`execution/load/${encodeURIComponent(report.id)}`, undefined, controller.signal)
+      : report
+  } catch (failure) {
+    if (!controller.signal.aborted) error.value = (failure as Error).message
+  }
 }
 const { reports, storageError, remove } = useWorkbenchReports()
 const isActive = (report: WorkbenchReport) =>
-  ["running", "pausing"].includes(report.automation?.status ?? "")
+  ["queued", "preparing", "running", "pausing"].includes(
+    report.automation?.status ?? report.status ?? ""
+  )
 const reportStatusLabel = (report: WorkbenchReport) => {
-  const status = report.automation?.status ?? "completed"
+  const status = report.automation?.status ?? report.status ?? "completed"
+  if (status === "queued" || status === "preparing")
+    return t(`workbench.manual_run_${status}`)
   if (status === "interrupted" && !report.canResume && !report.recovery)
     return t("workbench.recovery_unavailable")
   if (
@@ -236,6 +262,7 @@ const requestDelete = (report: WorkbenchReport) => {
 const deletedScheduledIDs = new Set<string>()
 const scheduledReports = ref<WorkbenchReport[]>([])
 const loading = ref(false)
+const initialLoading = ref(!!props.kind && workbenchSchedulesAvailable())
 const error = ref("")
 const filtered = computed(() =>
   [
@@ -262,6 +289,21 @@ const filtered = computed(() =>
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 )
 const controller = new AbortController()
+const downloadReport = async (report: WorkbenchReport) => {
+  try {
+    const detail =
+      report.backendStored && !report.steps && !report.load
+        ? await workbenchMcpAPI<WorkbenchReport>(
+            `${report.kind === "load" ? "execution/load" : "automation/reports"}/${encodeURIComponent(report.id)}`,
+            undefined,
+            controller.signal
+          )
+        : report
+    downloadWorkbenchReport(detail)
+  } catch (failure) {
+    if (!controller.signal.aborted) error.value = (failure as Error).message
+  }
+}
 const deleteReport = async () => {
   const report = deleteTarget.value
   if (!report || deleting.value || isActive(report)) return
@@ -272,13 +314,14 @@ const deleteReport = async () => {
   try {
     if (report.trigger === "schedule" || report.backendStored) {
       await workbenchMcpAPI(
-        `automation/reports/${encodeURIComponent(report.id)}/delete`,
+        `${report.kind === "load" ? "execution/load" : "automation/reports"}/${encodeURIComponent(report.id)}/delete`,
         {}
       )
       deletedScheduledIDs.add(report.id)
       scheduledReports.value = scheduledReports.value.filter(
         (item) => item.id !== report.id
       )
+      if (props.kind !== "load") emit("summaries", scheduledReports.value)
       await remove(report.id)
     } else {
       await remove(report.id)
@@ -301,23 +344,32 @@ const deleteReport = async () => {
 const refreshScheduled = async () => {
   if (loading.value || controller.signal.aborted) return
   loading.value = true
+  const prepared = initialRequest
+  initialRequest = undefined
   try {
-    scheduledReports.value = (
-      await workbenchMcpAPI<WorkbenchReport[]>(
-        "automation/reports",
+    const reports = await (prepared ??
+      workbenchMcpAPI<WorkbenchReport[]>(
+        props.kind === "load" ? "execution/load" : "automation/reports",
         undefined,
         controller.signal
-      )
-    ).filter((report) => !deletedScheduledIDs.has(report.id))
+      ))
+    if (controller.signal.aborted) return
+    scheduledReports.value = reports.filter((report) => !deletedScheduledIDs.has(report.id))
+    if (props.kind !== "load") emit("summaries", scheduledReports.value)
     error.value = ""
   } catch (failure) {
     if (!controller.signal.aborted) error.value = (failure as Error).message
   } finally {
     loading.value = false
+    if (!controller.signal.aborted && initialLoading.value) {
+      initialLoading.value = false
+      emit("loaded")
+    }
   }
 }
 useWorkbenchLiveQuery(["automation"], refreshScheduled, {
-  available: props.kind === "automation" && workbenchSchedulesAvailable(),
+  available: !!props.kind && workbenchSchedulesAvailable(),
+  immediate: true,
 })
 onBeforeUnmount(() => {
   controller.abort()

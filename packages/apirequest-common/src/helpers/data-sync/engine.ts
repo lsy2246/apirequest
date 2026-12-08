@@ -1,3 +1,4 @@
+import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { shallowRef, ref } from "vue"
 import { readLocal, writeLocal } from "~/helpers/native-workbench-config"
 import { snapshot, importEntries } from "./workspace"
@@ -66,6 +67,12 @@ export async function loadSyncState() {
   return loading
 }
 export async function saveSyncState(state: State) {
+  if (import.meta.env.VITE_WORKBENCH_WEB) {
+    await workbenchMcpAPI("data/sync/settings", {
+      auto: state.auto, connection: connection(state), selected: state.selected,
+      baseline: state.baseline[connectionKey(state)], lastSync: state.lastSync,
+    })
+  }
   await writeLocal("workbench.data-sync.v1", JSON.parse(JSON.stringify(state)))
   syncState.value = JSON.parse(JSON.stringify(state))
 }
@@ -80,6 +87,7 @@ export const connectionKey = (s: State) =>
     connection(s).account,
   ])
 export type Preview = {
+  backendToken?: string
   rows: SyncRow[]
   remote: Remote
   pack: ConfigPackage
@@ -89,6 +97,21 @@ export type Preview = {
   options: string
 }
 export async function prepareSync(state: State): Promise<Preview> {
+  if (import.meta.env.VITE_WORKBENCH_WEB && state.selected.length &&
+    state.selected.every((module) => !["settings", "capture"].includes(module))) {
+    const prepared = await workbenchMcpAPI<{ token: string; rows: SyncRow[]; local: Entry[] }>(
+      "data/sync/preview", {
+        auto: state.auto, connection: connection(state), selected: state.selected,
+        baseline: state.baseline[connectionKey(state)], lastSync: state.lastSync,
+      }
+    )
+    return {
+      backendToken: prepared.token, rows: prepared.rows, local: prepared.local,
+      remote: { text: null, version: null }, pack: makePackage([]),
+      selected: prepared.rows.map((row) => row.id), key: connectionKey(state),
+      options: canonical(normalizeModules(state.selected)),
+    }
+  }
   const local = await snapshot(
       false,
       true,
@@ -123,6 +146,17 @@ export async function commitSync(state: State, preview: Preview) {
     preview.options !== canonical(normalizeModules(state.selected))
   )
     throw new Error("同步设置已变化，请重新预览")
+  if (preview.backendToken) {
+    const status = await workbenchMcpAPI<{ lastSync?: string }>("data/sync/commit", {
+      token: preview.backendToken,
+      choices: preview.rows.filter((row) => row.choice).map(({ id, choice }) => ({ id, choice })),
+    })
+    state.lastSync = status.lastSync
+    await writeLocal("workbench.data-sync.v1", JSON.parse(JSON.stringify(state)))
+    syncState.value = JSON.parse(JSON.stringify(state))
+    syncMessage.value = "同步完成"
+    return
+  }
   const current = await snapshot(
       false,
       true,
@@ -192,6 +226,22 @@ export async function commitSync(state: State, preview: Preview) {
 }
 let timer: ReturnType<typeof setInterval> | undefined
 export function startAutoSync() {
+  if (import.meta.env.VITE_WORKBENCH_WEB) {
+    const abort = new AbortController()
+    const refresh = async () => {
+      if (!syncState.value.auto || abort.signal.aborted) return
+      try {
+        const status = await workbenchMcpAPI<{ lastSync?: string; error?: string }>(
+          "data/sync/status", undefined, abort.signal
+        )
+        if (status.lastSync) syncState.value = { ...syncState.value, lastSync: status.lastSync }
+        if (status.error) syncMessage.value = status.error
+        else if (status.lastSync) syncMessage.value = `同步完成 · ${new Date(status.lastSync).toLocaleTimeString()}`
+      } catch {}
+    }
+    const poll = setInterval(() => void refresh(), 10000)
+    return () => { abort.abort(); clearInterval(poll) }
+  }
   if (timer) return () => {}
   const run = async () => {
     if (

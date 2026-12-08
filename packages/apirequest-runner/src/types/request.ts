@@ -51,6 +51,7 @@ export type ProcessRequestParams = {
   path: string;
   delay: number;
   haltOnPreRequestError?: boolean;
+  resolveSecretsFromProcess?: boolean;
   signal?: AbortSignal;
 
   collectionVariables?: HoppCollectionVariable[];

@@ -16,3 +16,7 @@ export * from "./automation"
 export * from "./request-case"
 export * from "./case-execution"
 export * from "./automation-webhook"
+
+export * from "./load-test"
+export * from "./workbench-cloud"
+export * as workbenchSyncModel from "./workbench-sync-model"

@@ -1,3 +1,4 @@
+import type { ConsoleEntry } from "faraday-cage/modules"
 import { HoppRESTRequest } from "@apirequest/data"
 import * as E from "fp-ts/Either"
 import * as TE from "fp-ts/TaskEither"
@@ -24,6 +25,7 @@ const executeTestOnCage = async (
   response: TestResponse,
   hoppFetchHook?: HoppFetchHook
 ): Promise<E.Either<string, TestResult> | "retry"> => {
+  const consoleEntries: ConsoleEntry[] = []
   const testRunStack: TestDescriptor[] = [
     { descriptor: "root", expectResults: [], children: [] },
   ]
@@ -40,6 +42,9 @@ const executeTestOnCage = async (
 
   const result = await cage.runCode(testScript, [
     ...defaultModules({
+      handleConsoleEntry: (entry) => {
+        if (consoleEntries.length < 500) consoleEntries.push(entry)
+      },
       hoppFetchHook,
     }),
     postRequestModule(
@@ -133,6 +138,7 @@ const executeTestOnCage = async (
   return E.right({
     tests: safeTestResults,
     envs: safeEnvs,
+    ...(consoleEntries.length ? { consoleEntries: cloneDeep(consoleEntries) } : {}),
   })
 }
 

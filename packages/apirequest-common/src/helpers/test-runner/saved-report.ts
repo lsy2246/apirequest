@@ -7,6 +7,7 @@ import type {
 } from "~/helpers/tab/document"
 import type { TestRunnerRequest } from "~/services/test-runner/test-runner.service"
 import type { HoppTab } from "~/services/tab"
+import { isEqual } from "lodash-es"
 import { emptyRunnerTestResult } from "./report"
 import { redactReportEnvironmentValues } from "./redact-report"
 
@@ -28,11 +29,32 @@ const collection = (
 
 /** Rebuild only recorded results; this document is never executed or registered as an editor tab. */
 export function savedReportTab(
-  report: WorkbenchReport
+  report: WorkbenchReport,
+  previous?: { report: WorkbenchReport; tab: HoppTab<HoppTestRunnerDocument> }
 ): HoppTab<HoppTestRunnerDocument> {
   report = redactReportEnvironmentValues(report)
+  const prior = previous?.report.id === report.id ? previous : undefined
+  const priorIterations = new Map(
+    prior?.tab.document.iterationResults?.map((item) => [item.iteration, item])
+  )
+  const priorRequests = new Map<string, TestRunnerRequest>()
+  for (const item of priorIterations.values())
+    for (const entry of item.resultCollection?.requests ?? []) {
+      const request = entry as TestRunnerRequest
+      priorRequests.set(request.runnerRequestID, request)
+    }
   const groups = new Map<number, TestRunnerRequest[]>()
+  const requestsByID = new Map<string, TestRunnerRequest>()
   for (const [index, step] of (report.steps ?? []).entries()) {
+    const iteration = step.iteration ?? 1
+    const requestID = `saved-${index}`
+    const existing = priorRequests.get(requestID)
+    if (!groups.has(iteration)) groups.set(iteration, [])
+    if (existing && isEqual(step, prior?.report.steps?.[index])) {
+      groups.get(iteration)!.push(existing)
+      requestsByID.set(requestID, existing)
+      continue
+    }
     const requestName = step.requestName ?? step.name
     const path = step.name.endsWith(`/${requestName}`)
       ? step.name.slice(0, -requestName.length - 1)
@@ -80,7 +102,7 @@ export function savedReportTab(
     const result: TestRunnerRequest = {
       ...request,
       type: "test-response",
-      runnerRequestID: `saved-${index}`,
+      runnerRequestID: requestID,
       passedTests:
         step.passedTests ??
         step.assertions?.reduce((sum, test) => sum + test.passed, 0) ??
@@ -124,15 +146,22 @@ export function savedReportTab(
         statusCode: step.statusCode,
       },
     }
-    const iteration = step.iteration ?? 1
-    if (!groups.has(iteration)) groups.set(iteration, [])
     groups.get(iteration)!.push(result)
+    requestsByID.set(requestID, result)
   }
   const iterations: TestRunnerIterationResult[] = [...groups].map(
-    ([iteration, requests]) => ({
-      iteration,
-      resultCollection: collection(report.name, requests),
-      meta: {
+    ([iteration, requests]) => {
+      const existing = priorIterations.get(iteration)
+      if (
+        existing?.resultCollection?.name === report.name &&
+        existing.resultCollection.requests.length === requests.length &&
+        existing.resultCollection.requests.every(
+          (request, index) => request === requests[index]
+        )
+      )
+        return existing
+
+      const meta = {
         totalRequests: requests.length,
         completedRequests: requests.length,
         totalTime: requests.reduce(
@@ -151,11 +180,24 @@ export function savedReportTab(
           (sum, request) => sum + request.passedTests + request.failedTests,
           0
         ),
-      },
-    })
+      }
+      if (existing?.resultCollection?.name === report.name) {
+        // Keep the mounted tree and its selection while new rows are appended.
+        existing.resultCollection.requests = requests
+        existing.meta = meta
+        return existing
+      }
+      return {
+        iteration,
+        resultCollection: collection(report.name, requests),
+        meta,
+      }
+    }
   )
   const first = iterations[0]?.resultCollection?.requests[0] as
     TestRunnerRequest | undefined
+  const selectedID = prior?.tab.document.request?.runnerRequestID
+  const selected = selectedID ? requestsByID.get(selectedID) : undefined
   return {
     id: `report-${report.id}`,
     document: {
@@ -194,11 +236,16 @@ export function savedReportTab(
       },
       iterationResults: iterations,
       resultCollection: iterations[0]?.resultCollection,
-      request: first ?? null,
-      selectedRequestPath: first
-        ? `${iterations[0].iteration}::request-folder-0/0`
-        : undefined,
-      selectedIteration: 0,
+      request: selected ?? first ?? null,
+      selectedRequestPath: selected
+        ? prior?.tab.document.selectedRequestPath
+        : first
+          ? `${iterations[0].iteration}::request-folder-0/0`
+          : undefined,
+      selectedIteration: Math.min(
+        prior?.tab.document.selectedIteration ?? 0,
+        Math.max(0, iterations.length - 1)
+      ),
       testRunnerMeta: {
         totalRequests:
           report.automation?.totalRequests ?? report.summary.completed,

@@ -20,7 +20,9 @@ import { useStreamStatic } from "~/composables/stream"
 import { activeActions$, invokeAction } from "~/helpers/actions"
 import { map } from "rxjs/operators"
 import { HoppRequestDocument } from "~/helpers/tab/document"
+import { ensureWebHistoryEntries } from "~/helpers/refresh-history"
 import { isHistoryStoreEnabled } from "~/lib/sync/history/status"
+import { platform } from "~/platform"
 
 /**
  * This searcher is responsible for searching through the history.
@@ -80,6 +82,9 @@ export class HistorySpotlightSearcherService
   createSearchSession(
     query: Readonly<Ref<string>>
   ): [Ref<SpotlightSearcherSessionState>, () => void] {
+    if (platform.auth.localSessionState?.value === "ready") {
+      void ensureWebHistoryEntries?.()
+    }
     const loading = ref(false)
     const results = ref<SpotlightSearcherResult[]>([])
 

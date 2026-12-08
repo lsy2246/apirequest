@@ -1,8 +1,8 @@
 import { getDefaultGQLRequest } from "@apirequest/data"
 import { type HoppWSRequest } from "~/helpers/types/websocket"
 import { Container } from "dioc"
-import { computed, ref, readonly, type Ref } from "vue"
-import { cloneDeep } from "lodash-es"
+import { computed, ref, readonly, reactive, watch, type Ref } from "vue"
+import { cloneDeep, isEqual } from "lodash-es"
 import type { HoppGQLRequest, HoppRESTRequest } from "@apirequest/data"
 import { getDefaultRESTRequest } from "~/helpers/rest/default"
 import { HoppTabSaveContext, HoppTabDocument } from "~/helpers/tab/document"
@@ -34,6 +34,10 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
     type: "personal",
   })
   public readonly attachedWorkspace = readonly(this._attachedWorkspace)
+  private readonly initialDocument: HoppTabDocument
+  public readonly tabLoadErrors = reactive(new Map<string, string>())
+  private loadStoredTab?: (tabID: string) => Promise<PersistableTabState<HoppTabDocument>["orderedDocs"][number]>
+  private readonly loadingTabs = new Map<string, Promise<void>>()
   // TODO: Moving this to `onServiceInit` breaks `persistableTabState`
   // Figure out how to fix this
   constructor(c: Container) {
@@ -47,7 +51,39 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
         optionTabPreference: "params",
       },
     })
+    this.initialDocument = cloneDeep(this.tabMap.get("test")!.document)
     this.watchCurrentTabID()
+    watch(this.currentTabID, (id) => { void this.ensureTabLoaded(id) })
+  }
+  public setTabLoader(load: NonNullable<WorkspaceTabsService["loadStoredTab"]>) {
+    this.loadStoredTab = load
+  }
+  public ensureTabLoaded(tabID: string): Promise<void> {
+    const tab = this.tabMap.get(tabID)
+    if (tab?.document.type !== "deferred" || !this.loadStoredTab) return Promise.resolve()
+    const pending = this.loadingTabs.get(tabID)
+    if (pending) return pending
+    this.tabLoadErrors.delete(tabID)
+    const loading = this.loadStoredTab(tabID).then((entry) => {
+      // A user may close or replace the tab while its contents are being read.
+      // The recently closed object is hydrated too, so reopening preserves it.
+      if (tab.document.type !== "deferred") return
+      if (entry.doc.type !== "test-runner" && entry.doc.type !== "websocket") {
+        entry.doc.saveContext = tab.document.saveContext
+        entry.doc.isDirty = tab.document.isDirty
+        if (Object.hasOwn(tab.document, "inheritedProperties"))
+          entry.doc.inheritedProperties = tab.document.inheritedProperties
+      }
+      tab.document = entry.doc
+      tab.protocolDrafts = entry.protocolDrafts
+    }).catch((error) => {
+      this.tabLoadErrors.set(tabID, String(error))
+    }).finally(() => this.loadingTabs.delete(tabID))
+    this.loadingTabs.set(tabID, loading)
+    return loading
+  }
+  public getRetainedTabs() {
+    return this.recentlyClosedTabs.map(({ tab }) => tab)
   }
   /**
    * Attach the given workspace to this tab service. Called by the workspace
@@ -99,7 +135,8 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
   public focusRequestProtocol(protocol: "rest" | "graphql") {
     const type = protocol === "rest" ? "request" : "gql-request"
     const existing = this.getTabs().findLast(
-      ({ document }) => document.type === type
+      ({ document }) => document.type === type ||
+        (document.type === "deferred" && document.originalType === type)
     )
     if (existing) this.setActiveTab(existing.id)
     else if (type === "request") {
@@ -120,7 +157,8 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
     const draft = request ?? { endpoint: "", protocols: [] }
     if (!request) {
       const existing = this.getTabs().find(
-        ({ document }) => document.type === "websocket"
+        ({ document }) => document.type === "websocket" ||
+          (document.type === "deferred" && document.originalType === "websocket")
       )
       if (existing) {
         this.setActiveTab(existing.id)
@@ -142,8 +180,15 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
    * Iterates via `tabMap` so writes go through the reactive proxy.
    */
   public override loadTabsFromPersistedState(
-    data: PersistableTabState<HoppTabDocument>
-  ): void {
+    data: PersistableTabState<HoppTabDocument>,
+    preserveOpenTabs = false
+  ): boolean {
+    const currentTabID = this.currentTabID.value
+    const opened = preserveOpenTabs
+      ? this.getActiveTabs().value.filter((tab) =>
+          tab.id !== "test" || tab.protocolDrafts || !isEqual(tab.document, this.initialDocument)
+        )
+      : []
     super.loadTabsFromPersistedState(data)
     const workspace = this._attachedWorkspace.value
     for (const id of this.tabMap.keys()) {
@@ -158,6 +203,16 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
         if (stored) stored.protocolDrafts = entry.protocolDrafts
       }
     }
+    if (!opened.length) return false
+
+    // Actions on a page without an editor can create a tab before the first
+    // navigation to the editor. Preserve those tabs and their live documents.
+    for (const tab of opened) {
+      this.tabMap.set(tab.id, tab)
+      if (!this.tabOrdering.value.includes(tab.id)) this.tabOrdering.value.push(tab.id)
+    }
+    if (opened.some((tab) => tab.id === currentTabID)) this.setActiveTab(currentTabID)
+    return true
   }
   /**
    * Read the protocol drafts for a given tab. Returns `undefined` if no drafts
@@ -214,12 +269,14 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
   // override persistableTabState to remove response from the document
   public override persistableTabState = computed(() => ({
     lastActiveTabID: this.currentTabID.value,
-    orderedDocs: this.tabOrdering.value.map((tabID) => {
-      const tab = this.tabMap.get(tabID)! // tab ordering is guaranteed to have value for this key
+    orderedDocs: this.tabOrdering.value.map((tabID) => this.persistableTab(this.tabMap.get(tabID)!)),
+  }))
+  public persistableTab(tab: HoppTab<HoppTabDocument>) {
       // Persist the opposite-protocol shadow draft (if any) so the unsaved
       // pre-switch request survives a page refresh like the document does
       const protocolDrafts = tab.protocolDrafts
       if (
+        tab.document.type === "deferred" ||
         tab.document.type === "example-response" ||
         tab.document.type === "gql-example-response" ||
         tab.document.type === "websocket"
@@ -231,10 +288,8 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
         }
       }
       if (tab.document.type === "test-runner") {
-        // Run results are deliberately not persisted: the collection schema
-        // strips `response`/`testResults`/counters so restored rows come back
-        // empty anyway, and per-iteration trees can blow the localStorage
-        // quota. The whole run is dropped; the tab restores ready to run.
+        // Browser storage saves runner contents independently. Retain completed
+        // results when editing or switching tabs after a restored run.
         return {
           tabID: tab.id,
           doc: {
@@ -252,22 +307,6 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
               : tab.document.status,
             request: null,
             response: null,
-            // Drop the run outright rather than half of it: an iteration
-            // list without its result trees restores a summary over an
-            // empty table.
-            resultCollection: undefined,
-            iterationResults: undefined,
-            selectedIteration: 0,
-            // Meaningless without the result rows it points into.
-            selectedRequestPath: undefined,
-            testRunnerMeta: {
-              totalRequests: 0,
-              completedRequests: 0,
-              totalTests: 0,
-              passedTests: 0,
-              failedTests: 0,
-              totalTime: 0,
-            },
           },
           protocolDrafts,
         }
@@ -303,8 +342,7 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
         },
         protocolDrafts,
       }
-    }),
-  }))
+  }
   protected async loadPersistedState(): Promise<PersistableTabState<HoppTabDocument> | null> {
     const persistenceService = getService(PersistenceService)
     const savedState = await persistenceService.getNullable<
@@ -332,7 +370,7 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
       tabCtx.requestRefID ||
       (tab.document.type === "request"
         ? tab.document.request._ref_id || tab.document.request.id
-        : undefined)
+        : tab.document.type === "deferred" ? tab.document.requestRefID : undefined)
     // A lookup that names its request is authoritative — a tab with a
     // different or missing identity is not that request, even at matching
     // coordinates, which may have been reused since the tab was bound.
@@ -360,6 +398,15 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
       if (this.matchesSaveContext(tab, ctx)) return this.getTabRef(tab.id)
     }
     return null
+  }
+  public async getLoadedTabRefWithSaveContext(ctx: HoppTabSaveContext) {
+    const tab = this.getTabRefWithSaveContext(ctx)
+    if (!tab) return null
+    const id = tab.value.id
+    await this.ensureTabLoaded(id)
+    if (!this.tabMap.has(id)) return null
+    if (tab.value.document.type === "deferred") throw new Error("标签内容读取失败，请重试")
+    return tab
   }
   public getDirtyTabsCount() {
     let count = 0

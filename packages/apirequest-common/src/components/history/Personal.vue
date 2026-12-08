@@ -46,7 +46,7 @@
             :disabled="
               history.length === 0 ||
               !isHistoryStoreEnabled ||
-              isFetchingHistoryStoreStatus
+              isFetchingHistoryStoreStatus || clearing
             "
             :icon="IconTrash2"
             :title="t('action.clear_all')"
@@ -56,7 +56,7 @@
       </div>
     </div>
     <WorkbenchState
-      v-if="isFetchingHistoryStoreStatus || loadingPage"
+      v-if="(isFetchingHistoryStoreStatus || loadingPage) && history.length === 0"
       kind="loading"
       :title="t('state.loading')"
     />
@@ -73,14 +73,14 @@
       />
     </WorkbenchState>
     <p
-      v-else-if="!isHistoryStoreEnabled"
+      v-else-if="!isFetchingHistoryStoreStatus && !isHistoryStoreEnabled"
       role="status"
       class="p-4 text-secondaryLight"
     >
       {{ t("history.disabled") }}
     </p>
     <div
-      v-if="!isFetchingHistoryStoreStatus && history.length > 0"
+      v-if="history.length > 0"
       class="flex flex-col"
     >
       <details
@@ -122,6 +122,8 @@
           v-for="(entry, index) in filteredHistoryGroup"
           :key="entry.entry.id ?? `entry-${index}`"
           class="flex min-w-0 items-start"
+          :inert="clearing || busyEntries.has(entry.entry.id ?? '')"
+          :aria-busy="busyEntries.has(entry.entry.id ?? '')"
         >
           <HistoryRestCard
             v-if="isRESTEntry(entry.entry)"
@@ -190,7 +192,7 @@
       </template>
     </WorkbenchState>
     <div
-      v-if="platform.localDesktop && (hasNextPage || currentPage > 0)"
+      v-if="paginatedHistory && (hasNextPage || currentPage > 0)"
       class="flex items-center justify-center gap-3 p-3"
     >
       <HoppButtonSecondary
@@ -224,9 +226,12 @@
 
 <script setup lang="ts">
 import { relativeTime } from "~/helpers/ui-states"
+import { takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 import { useFullI18n } from "~/composables/i18n"
 import { toRaw } from "vue"
-import { refreshWebHistory } from "~/helpers/refresh-history"
+import {
+  refreshWebHistory,
+} from "~/helpers/refresh-history"
 import WorkbenchState from "~/components/workbench/State.vue"
 import IconSearch from "~icons/lucide/search"
 import IconFilter from "~icons/lucide/filter"
@@ -251,9 +256,11 @@ import {
 import { useNow, watchDebounced } from "@vueuse/core"
 import { combineLatest, map } from "rxjs"
 import * as A from "fp-ts/Array"
+import * as E from "fp-ts/Either"
+import { ReqType } from "~/helpers/backend/enums"
 import { pipe } from "fp-ts/function"
 import { escapeRegExp, filter, groupBy, isEqual } from "lodash-es"
-import { computed, ref, Ref, watch } from "vue"
+import { computed, onUnmounted, ref, Ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {
   clearGraphqlHistory,
@@ -267,10 +274,12 @@ import {
   toggleGraphqlHistoryEntryStar,
   toggleRESTHistoryEntryStar,
 } from "~/newstore/history"
+import { queryWebHistory, readWebHistoryEntry } from "~/helpers/workbench-history-results"
 
 import { useService } from "dioc/vue"
 import { defineActionHandler, invokeAction } from "~/helpers/actions"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
+import { InitializationService } from "~/services/initialization.service"
 import { isRESTRequest } from "~/helpers/request-type"
 import { platform } from "~/platform"
 import {
@@ -314,10 +323,25 @@ const mergedHistory$ = combineLatest([restHistory$, graphqlHistory$]).pipe(
 )
 
 const recentHistory = useReadonlyStream<HistoryEntry[]>(mergedHistory$, [])
-const pageEntries = ref<HistoryEntry[]>([])
-const history = computed(() =>
-  platform.localDesktop ? pageEntries.value : recentHistory.value
-)
+const initialPage = takeWorkbenchPageData("/history")
+const pageEntries = ref<HistoryEntry[]>(initialPage?.entries ?? [])
+const webHistoryDetails = new Map<string, Promise<HistoryEntry>>()
+const webHistory = computed(() => !platform.localDesktop && platform.auth.localSessionState?.value === "ready")
+const paginatedHistory = computed(() => !!platform.localDesktop || webHistory.value)
+const history = computed(() => paginatedHistory.value ? pageEntries.value : recentHistory.value)
+const busyEntries = ref(new Set<string>())
+const clearing = ref(false)
+
+function detailEntry(entry: HistoryEntry): Promise<HistoryEntry> {
+  if (!entry.id || !webHistory.value) return Promise.resolve(entry)
+  const id = entry.id
+  let pending = webHistoryDetails.get(id)
+  if (!pending) {
+    pending = readWebHistoryEntry(id).finally(() => webHistoryDetails.delete(id))
+    webHistoryDetails.set(id, pending)
+  }
+  return pending
+}
 
 const deepCheckForRegex = (value: unknown, regExp: RegExp): boolean => {
   if (value === null || value === undefined) return false
@@ -346,7 +370,7 @@ const filteredHistory = computed(() =>
       } => {
         return (
           !!input.updatedOn &&
-          (platform.localDesktop ||
+          (paginatedHistory.value ||
             filterText.value.length === 0 ||
             deepCheckForRegex(
               input,
@@ -375,23 +399,32 @@ const filterSelection = ref<FilterMode>("ALL")
 
 const cursors = ref<(HistoryCursor | undefined)[]>([undefined])
 const currentPage = computed(() => cursors.value.length - 1)
-const nextCursor = ref<HistoryCursor | null>(null)
+const nextCursor = ref<HistoryCursor | null>(initialPage?.next ?? null)
 const hasNextPage = computed(() => nextCursor.value !== null)
 const loadingPage = ref(false)
 const pageError = ref(false)
 let pageRequest = 0
+let pageAbort: AbortController | undefined
+onUnmounted(() => {
+  pageRequest++
+  pageAbort?.abort()
+})
 
 async function loadPage() {
   const request = ++pageRequest
+  pageAbort?.abort()
+  pageAbort = new AbortController()
   loadingPage.value = true
   pageError.value = false
   try {
-    const page = await queryNativeHistory({
-      protocol: null,
+    const query = {
       before: cursors.value.at(-1),
       search: filterText.value,
       starred: filterSelection.value === "STARRED",
-    })
+    }
+    const page = webHistory.value
+      ? await queryWebHistory(query, pageAbort.signal)
+      : await queryNativeHistory({ ...query, protocol: null })
     if (request !== pageRequest) return
     if (page.entries.length === 0 && currentPage.value > 0) {
       cursors.value.pop()
@@ -408,8 +441,10 @@ async function loadPage() {
 }
 
 async function retryHistory() {
-  if (import.meta.env.VITE_WORKBENCH_NATIVE || platform.localDesktop)
+  if (paginatedHistory.value) {
+    if (hasErrorFetchingHistoryStoreStatus.value && webHistory.value) await refreshWebHistory?.(false)
     return loadPage()
+  }
   return refreshWebHistory?.()
 }
 
@@ -425,22 +460,26 @@ function goForward() {
   void loadPage()
 }
 
-if (platform.localDesktop) {
-  watchDebounced(
-    filterText,
-    () => {
-      cursors.value = [undefined]
-      void loadPage()
-    },
-    { debounce: 180 }
-  )
-  watch(filterSelection, () => {
-    cursors.value = [undefined]
-    void loadPage()
-  })
-  watch(nativeHistoryRevision, loadPage)
+watchDebounced(filterText, () => {
+  if (!paginatedHistory.value) return
+  cursors.value = [undefined]
   void loadPage()
-}
+}, { debounce: 180 })
+watch(filterSelection, () => {
+  if (!paginatedHistory.value) return
+  cursors.value = [undefined]
+  void loadPage()
+})
+watch(paginatedHistory, (enabled, previous) => {
+  if (enabled && !(previous === undefined && initialPage)) void loadPage()
+}, { immediate: true })
+watch(nativeHistoryRevision, () => {
+  if (platform.localDesktop) void loadPage()
+})
+// Subscriptions also cover requests executed in another browser tab.
+watchDebounced(recentHistory, () => {
+  if (webHistory.value && !clearing.value && busyEntries.value.size === 0) void loadPage()
+}, { debounce: 100 })
 
 const groups = computed(() => [
   { value: "TIME" as const, label: t("group.time") },
@@ -471,18 +510,50 @@ const getAppropriateURL = (entry: HistoryEntry) =>
     ? (entry.request as HoppRESTRequest).endpoint
     : (entry.request as HoppGQLRequest).url
 
-const clearHistory = () => {
-  clearRESTHistory()
-  clearGraphqlHistory()
-  toast.success(`${t("state.history_deleted")}`)
+async function clearHistory() {
+  if (clearing.value) return
+  confirmRemove.value = false
+  if (!webHistory.value) {
+    clearRESTHistory()
+    clearGraphqlHistory()
+    toast.success(t("state.history_deleted"))
+    return
+  }
+  clearing.value = true
+  try {
+    const { deleteAllUserHistory } = await import("~/lib/sync/history/api")
+    const results = await Promise.all([deleteAllUserHistory(ReqType.Rest), deleteAllUserHistory(ReqType.Gql)])
+    if (results.some(E.isLeft)) throw new Error("History could not be cleared")
+    toast.success(t("state.history_deleted"))
+  } catch {
+    toast.error(t("error.something_went_wrong"))
+  } finally {
+    clearing.value = false
+    cursors.value = [undefined]
+    await loadPage()
+  }
 }
 
 const tabs = useService(WorkspaceTabsService)
+const initialization = useService(InitializationService)
 const router = useRouter()
 
-function openHistory(entry: HistoryEntry) {
-  useHistory(entry)
-  void router.push("/")
+async function openHistory(entry: HistoryEntry) {
+  const id = entry.id ?? ""
+  if (busyEntries.value.has(id)) return
+  busyEntries.value.add(id)
+  try {
+    const [fullEntry] = await Promise.all([
+      detailEntry(entry),
+      import.meta.env.VITE_WORKBENCH_WEB ? initialization.ensureWorkspaceTabs() : undefined,
+    ])
+    useHistory(fullEntry)
+    await router.push("/")
+  } catch {
+    toast.error(t("history.load_failed"))
+  } finally {
+    busyEntries.value.delete(id)
+  }
 }
 
 // Compare the signature fields of two requests. We deliberately exclude:
@@ -581,44 +652,70 @@ const useHistory = (entry: HistoryEntry) => {
   })
 }
 
-const deleteBatchHistoryEntry = (entries: TimedHistoryEntry[]) => {
-  entries.forEach(({ entry }) => {
-    if (isRESTRequest(entry.request)) {
-      deleteRESTHistoryEntry(entry as RESTHistoryEntry)
+async function mutateWebEntry(entry: HistoryEntry, action: "removeRequestFromHistory" | "toggleHistoryStarStatus") {
+  if (!entry.id || busyEntries.value.has(entry.id) || clearing.value) return
+  busyEntries.value.add(entry.id)
+  try {
+    const api = await import("~/lib/sync/history/api")
+    const result = await api[action](entry.id)
+    if (E.isLeft(result)) throw new Error("History change failed")
+    if (action === "removeRequestFromHistory") {
+      pageEntries.value = pageEntries.value.filter((row) => row.id !== entry.id)
     } else {
-      deleteGraphqlHistoryEntry(entry as GQLHistoryEntry)
+      entry.star = !entry.star
     }
-  })
-  toast.success(`${t("state.deleted")}`)
-}
-
-const deleteHistory = (entry: HistoryEntry) => {
-  if (isRESTRequest(entry.request)) {
-    deleteRESTHistoryEntry(entry as RESTHistoryEntry)
-  } else {
-    deleteGraphqlHistoryEntry(entry as GQLHistoryEntry)
-  }
-  toast.success(`${t("state.deleted")}`)
-}
-
-const addToCollection = (entry: HistoryEntry) => {
-  // Only REST entries support add-to-collection from history today — the GQL
-  // card doesn't emit `add-to-collection`, so this is a no-op for GQL even
-  // in unified-workspace mode. Wiring GQL save-as is its own follow-up.
-  if (isRESTRequest(entry.request)) {
-    invokeAction("request.save-as", {
-      requestType: "rest",
-      request: entry.request as HoppRESTRequest,
-    })
+  } catch {
+    toast.error(t("error.something_went_wrong"))
+  } finally {
+    busyEntries.value.delete(entry.id)
   }
 }
 
-const toggleStar = (entry: HistoryEntry) => {
-  if (isRESTRequest(entry.request)) {
-    toggleRESTHistoryEntryStar(entry as RESTHistoryEntry)
-  } else {
-    toggleGraphqlHistoryEntryStar(entry as GQLHistoryEntry)
+async function deleteBatchHistoryEntry(entries: TimedHistoryEntry[]) {
+  if (webHistory.value) {
+    for (const { entry } of entries) await mutateWebEntry(entry, "removeRequestFromHistory")
+    await loadPage()
+    return
   }
+  entries.forEach(({ entry }) => deleteHistory(entry))
+}
+
+async function deleteHistory(entry: HistoryEntry) {
+  if (webHistory.value) {
+    await mutateWebEntry(entry, "removeRequestFromHistory")
+    await loadPage()
+    return
+  }
+  if (isRESTRequest(entry.request)) deleteRESTHistoryEntry(entry as RESTHistoryEntry)
+  else deleteGraphqlHistoryEntry(entry as GQLHistoryEntry)
+  toast.success(t("state.deleted"))
+}
+
+async function addToCollection(entry: HistoryEntry) {
+  const id = entry.id ?? ""
+  if (busyEntries.value.has(id)) return
+  busyEntries.value.add(id)
+  try {
+    const fullEntry = await detailEntry(entry)
+    if (isRESTRequest(fullEntry.request)) {
+      await initialization.ensureWorkspaceCollections()
+      invokeAction("request.save-as", { requestType: "rest", request: fullEntry.request })
+    }
+  } catch {
+    toast.error(t("history.load_failed"))
+  } finally {
+    busyEntries.value.delete(id)
+  }
+}
+
+async function toggleStar(entry: HistoryEntry) {
+  if (webHistory.value) {
+    await mutateWebEntry(entry, "toggleHistoryStarStatus")
+    await loadPage()
+    return
+  }
+  if (isRESTRequest(entry.request)) toggleRESTHistoryEntryStar(entry as RESTHistoryEntry)
+  else toggleGraphqlHistoryEntryStar(entry as GQLHistoryEntry)
 }
 
 defineActionHandler("history.clear", () => {

@@ -5,7 +5,7 @@ import type { RemoteCollectionIndex } from "../remote-collections"
 
 const mocks = vi.hoisted(() => ({
   state: { value: { state: [] as HoppCollection[] } },
-  get: vi.fn(), post: vi.fn(), read: vi.fn(), write: vi.fn(), set: vi.fn(),
+  get: vi.fn(), post: vi.fn(), read: vi.fn(), write: vi.fn(), warm: vi.fn(), set: vi.fn(),
 }))
 vi.mock("axios", () => ({ default: { get: mocks.get, post: mocks.post, isAxiosError: (value: unknown) => !!(value as { response?: unknown })?.response } }))
 vi.mock("~/platform", () => ({ platform: { auth: { localSessionState: { value: "ready" } } } }))
@@ -14,7 +14,11 @@ vi.mock("~/newstore/collections", () => ({
   restCollectionStore: { get value() { return mocks.state.value }, subject$: { subscribe: vi.fn() } },
   setRESTCollections: (tree: HoppCollection[]) => { mocks.state.value.state = tree; mocks.set(tree) },
 }))
-vi.mock("../remote-collection-cache", () => ({ readCollectionCache: mocks.read, writeCollectionCache: mocks.write }))
+vi.mock("../remote-collection-cache", () => ({
+  readCollectionCache: mocks.read,
+  warmCollectionCache: mocks.warm,
+  writeCollectionCache: mocks.write,
+}))
 vi.mock("../service-capacity", () => ({ readServiceCapacity: vi.fn().mockResolvedValue({ values: { workspaceReads: 0, rateWindowSeconds: 10 } }) }))
 
 const snapshot = (): RemoteCollectionIndex => ({
@@ -38,6 +42,7 @@ let remote: typeof import("../remote-collections")
 beforeEach(async () => {
   vi.resetModules()
   vi.clearAllMocks()
+  localStorage.clear()
   mocks.state.value.state = []
   mocks.read.mockResolvedValue(undefined)
   mocks.write.mockResolvedValue(undefined)
@@ -50,6 +55,85 @@ const install = () => {
 }
 
 describe("remote collection detail loading", () => {
+  it("loads titles for all folders in one index without loading request details", async () => {
+    mocks.get.mockResolvedValueOnce({ status: 200, data: snapshot() })
+
+    await remote.initRemoteCollectionIndex()
+    await remote.ensureRemoteFolder("folder")
+
+    const [root] = mocks.state.value.state
+    expect(root.requests.map(({ name }) => name)).toEqual(["Two"])
+    expect(root.folders[0].requests.map(({ name }) => name)).toEqual(["One"])
+    expect(isCollectionRequestSummary(root.folders[0].requests[0])).toBe(true)
+    expect(mocks.get.mock.calls[0][1]?.params).toBeUndefined()
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+    expect(mocks.warm).toHaveBeenCalledOnce()
+
+    remote.rememberRemoteRequestFolder("one")
+    const cached = JSON.parse(localStorage.getItem("workbench-navigation-titles")!)
+    expect(cached.snapshot.requests).toEqual([
+      expect.objectContaining({ id: "one", endpoint: null }),
+    ])
+    expect(cached.snapshot.loadedFolders).toEqual(["folder"])
+  })
+
+  it("restores only navigation titles and reads the selected detail while the index validates", async () => {
+    const opening = { ...snapshot(), revision: "lazy-index-1", lazyRequests: true }
+    const index = { ...opening, requests: [] }
+    localStorage.setItem("workbench-navigation-titles", JSON.stringify({
+      folderID: "folder",
+      snapshot: { ...opening, requests: [opening.requests[0]], loadedFolders: ["folder"] },
+    }))
+    let completeIndex!: (result: unknown) => void
+    mocks.get
+      .mockReturnValueOnce(new Promise((resolve) => { completeIndex = resolve }))
+      .mockResolvedValueOnce({ data: detail() })
+
+    const ready = remote.initRemoteCollectionIndex()
+    const preview = remote.remoteNavigationPreview.value!
+    const title = remote.buildRemoteCollectionTree(preview)[0].folders[0].requests[0]
+    expect(title).toMatchObject({ name: "One", method: "POST", endpoint: "" })
+    expect(mocks.state.value.state).toEqual([])
+
+    const selected = remote.ensureRemoteRequest(title, () => ready)
+    expect(mocks.get.mock.calls.map(([url]) => url.split("/").at(-1))).toEqual(["index", "one"])
+    expect(remote.remoteRequestLoading.has("one")).toBe(true)
+    completeIndex({ status: 200, data: index })
+    await ready
+    expect(await selected).toHaveProperty("body.body", '{"preserved":true}')
+    expect(remote.remoteNavigationPreview.value).toBeUndefined()
+    const stored = localStorage.getItem("workbench-navigation-titles")
+    expect(stored).not.toContain("https://example.test")
+    expect(stored).not.toContain("inherited")
+    expect(stored).not.toContain("preserved")
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+  })
+
+  it("refreshes the current directory before replacing titles when the revision changes", async () => {
+    const previous = { ...snapshot(), revision: "lazy-index-1", lazyRequests: true }
+    localStorage.setItem("workbench-navigation-titles", JSON.stringify({
+      folderID: "folder",
+      snapshot: { ...previous, requests: [previous.requests[0]], loadedFolders: ["folder"] },
+    }))
+    let completePage!: (result: unknown) => void
+    mocks.get
+      .mockResolvedValueOnce({ status: 200, data: { ...previous, revision: "lazy-index-2", requests: [] } })
+      .mockReturnValueOnce(new Promise((resolve) => { completePage = resolve }))
+
+    const ready = remote.initRemoteCollectionIndex()
+    await vi.waitFor(() => expect(mocks.get.mock.calls[1]?.[0]).toMatch(/folders\/folder\/requests$/))
+    expect(remote.remoteNavigationPreview.value?.requests[0].title).toBe("One")
+    completePage({ data: {
+      revision: "lazy-index-2",
+      requests: [{ ...previous.requests[0], title: "Renamed" }],
+      nextCursor: null,
+    } })
+    await ready
+    expect(remote.remoteNavigationPreview.value).toBeUndefined()
+    expect(mocks.state.value.state[0].folders[0].requests[0].name).toBe("Renamed")
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+  })
+
   it("builds searchable REST/GQL navigation without fabricating editable request bodies", () => {
     const tree = install()
     expect(tree[0]._ref_id).toBe("root-ref")

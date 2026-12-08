@@ -1,3 +1,6 @@
+import { backendRelayResponse, executeBackendRequest, executionTests } from "~/helpers/backend-request"
+import type { WorkbenchRelayRequest } from "~/helpers/relay-request"
+import { createExecutionSocket } from "~/helpers/realtime/backend-socket"
 import { settingsStore } from "~/newstore/settings"
 import { isHistoryStoreEnabled } from "~/lib/sync/history/status"
 import { captureGraphqlHistoryResult } from "~/helpers/workbench-history-results"
@@ -181,7 +184,7 @@ type TabConnectionContext = {
   state: ConnectionState
   schema: GraphQLSchema | null
   error: ConnectionError | null
-  socket: WebSocket | undefined
+  socket: ReturnType<typeof createExecutionSocket> | undefined
   /**
    * Direct reactive field (not a nested Map) so shallowReactive on the
    * context picks up assignments. A previous design wrapped this in a Map
@@ -536,6 +539,7 @@ export class GQLTabConnectionService extends Service {
         if (!currentCtx.schema) return
         if (currentCtx.state !== "CONNECTED") currentCtx.state = "CONNECTED"
         hasConnected = true
+        if (import.meta.env.VITE_WORKBENCH_WEB) return
         const timer = setTimeout(() => {
           poll()
         }, GQL_SCHEMA_POLL_INTERVAL)
@@ -922,6 +926,55 @@ export class GQLTabConnectionService extends Service {
       preRequestScript: request.preRequestScript ?? "",
       testScript: request.testScript ?? "",
     }
+    if (import.meta.env.VITE_WORKBENCH_WEB && operationType !== "subscription" &&
+      [request.preRequestScript, request.testScript, ...inheritedPreScripts, ...inheritedTestScripts].some(hasActualScript)) {
+      try {
+        const original = makeGQLRequest({ ...request, url, query, variables })
+        const draft = {
+          ...original,
+          auth: original.auth.authType === "inherit" ? inheritedAuth ?? original.auth : original.auth,
+          headers: [...inheritedHeaders, ...original.headers],
+        }
+        const result = await executeBackendRequest({
+          draft, operationName, envs: initialEnvState.initialEnvs,
+          ancestorPre: inheritedPreScripts, ancestorPost: inheritedTestScripts,
+          variables: transformInheritedCollectionVariablesToAggregateEnv(inheritedVariables ?? []),
+          history: !options.isolatedEnvs && settingsStore.value.RECORD_HISTORY && isHistoryStoreEnabled.value
+            ? { protocol: "GQL", request: original, requestID: request.id ?? request._ref_id }
+            : undefined,
+        })
+        if ("scriptError" in result) {
+          messageEvent.value = { type: "error", operationType, error: { type: "script_error", message: result.scriptError } }
+          this.setTabTestResults(tabId, emptyTestResults(true))
+          return { testResults: emptyTestResults(true), preScriptFailed: true }
+        }
+        const relay = backendRelayResponse(result)
+        const parsed = await GQLResponse.toResponse(relay, options)
+        if (parsed.type === "error") throw new Error(parsed.error.message)
+        const tested = executionTests(result)
+        if (!options.isolatedEnvs && hasEnvironmentChanges(initialEnvState.initialEnvsForComparison, tested.envs))
+          updateEnvsAfterTestScript(tested.envs, initialEnvState.initialEnvironmentIndex, initialEnvState.initialEnvName,
+            initialEnvState.initialEnvsForComparison, initialEnvState.initialEnvID)
+        const testResults = {
+          ...translateToSandboxTestResults(tested, initialEnvState.initialGlobalEnvs, initialEnvState.initialSelectedEnvs),
+          scriptError: result.tests?._tag === "Left",
+        }
+        this.setTabTestResults(tabId, testResults)
+        messageEvent.value = {
+          ...parsed,
+          document: { type: "success", statusCode: relay.status, statusText: relay.statusText,
+            meta: { responseSize: relay.body.body.byteLength, responseDuration: result.duration } },
+        }
+        return { data: parsed.data, testResults }
+      } catch (error) {
+        this.setTabTestResults(tabId, emptyTestResults(true))
+        messageEvent.value = {
+          type: "error", operationType,
+          error: { type: "network_error", message: (error as Error).message },
+        }
+        return {}
+      }
+    }
     // The test stage below only carries the post-script sandbox result —
     // merge pre-script console output like the collection runner does
     let preScriptConsoleEntries: SandboxTestResult["consoleEntries"] = []
@@ -976,7 +1029,7 @@ export class GQLTabConnectionService extends Service {
         collectionVariables: inheritedVarsEnv,
       })
     ) as Environment["variables"]
-    const effective = getEffectiveHoppGQLRequest(request, envVars, {
+    const effective = getEffectiveHoppGQLRequest(scriptedHeaders ? { ...request, headers: scriptedHeaders } : request, envVars, {
       inheritedHeaders,
       inheritedAuth,
       url,
@@ -1090,7 +1143,7 @@ export class GQLTabConnectionService extends Service {
       return {}
     }
     try {
-      const kernelRequest: RelayRequest = await GQLRequest.toRequest(gqlRequest)
+      const kernelRequest: WorkbenchRelayRequest = await GQLRequest.toRequest(gqlRequest)
       if (operationName) {
         if (kernelRequest.content?.kind === "json") {
           const jsonContent = kernelRequest.content.content as any
@@ -1103,6 +1156,14 @@ export class GQLTabConnectionService extends Service {
         kernelRequest.meta = {
           ...kernelRequest.meta,
           options: { ...kernelRequest.meta?.options, cookies: false },
+        }
+      }
+      if (import.meta.env.VITE_WORKBENCH_WEB && !options.isolatedEnvs &&
+        settingsStore.value.RECORD_HISTORY && isHistoryStoreEnabled.value) {
+        kernelRequest.history = {
+          protocol: "GQL",
+          request: makeGQLRequest({ ...request, url, query, variables }),
+          requestID: request.id ?? request._ref_id,
         }
       }
       const { response } = this.interceptorService.execute(kernelRequest)
@@ -1143,7 +1204,7 @@ export class GQLTabConnectionService extends Service {
         options
       )
       if (parsedResponse.type === "error") {
-        if (!options.isolatedEnvs) {
+        if (!import.meta.env.VITE_WORKBENCH_WEB && !options.isolatedEnvs) {
           this.addQueryToHistory(
             options,
             "",
@@ -1168,7 +1229,7 @@ export class GQLTabConnectionService extends Service {
         },
       }
       // Skipped for isolated runs
-      if (!options.isolatedEnvs) {
+      if (!import.meta.env.VITE_WORKBENCH_WEB && !options.isolatedEnvs) {
         this.addQueryToHistory(
           options,
           parsedResponse.data,
@@ -1282,8 +1343,12 @@ export class GQLTabConnectionService extends Service {
         parsedVariables = undefined
       }
     }
-    const socket = new WebSocket(wsUrl, "graphql-transport-ws")
     const subId = `${++this.subIdCounter}`
+    const init = JSON.stringify({ type: GQL_WS_MSG.CONNECTION_INIT, payload: headers ?? {} })
+    const subscribe = JSON.stringify({
+      type: GQL_WS_MSG.SUBSCRIBE, id: subId, payload: { query, operationName, variables: parsedVariables },
+    })
+    const socket = createExecutionSocket(wsUrl, ["graphql-transport-ws"], { init, subscribe })
     ctx.socket = socket
     ctx.activeSubId = subId
     ctx.subscriptionState = "SUBSCRIBING"
@@ -1316,15 +1381,7 @@ export class GQLTabConnectionService extends Service {
     socket.onopen = () => {
       if (!isCurrentSubscription()) return
       ctx.wsProtocol = "graphql-transport-ws"
-      // Per spec, only connection_init goes out now. The subscribe/start
-      // frame is held until the server returns connection_ack — sending it
-      // early can be rejected with close code 4401 by strict servers.
-      socket.send(
-        JSON.stringify({
-          type: GQL_WS_MSG.CONNECTION_INIT,
-          payload: headers ?? {},
-        })
-      )
+      if (!import.meta.env.VITE_WORKBENCH_WEB) socket.send(init)
     }
     socket.onmessage = (event) => {
       if (!isCurrentSubscription()) return
@@ -1345,19 +1402,13 @@ export class GQLTabConnectionService extends Service {
           }
           ctx.subscriptionState = "SUBSCRIBED"
 
-          socket.send(
-            JSON.stringify({
-              type: GQL_WS_MSG.SUBSCRIBE,
-              id: subId,
-              payload: { query, operationName, variables: parsedVariables },
-            })
-          )
+          if (!import.meta.env.VITE_WORKBENCH_WEB) socket.send(subscribe)
           break
         }
         case GQL_WS_MSG.PING: {
           // Modern protocol heartbeat — must respond with pong or the server
           // closes the connection after its keep-alive window.
-          socket.send(JSON.stringify({ type: GQL_WS_MSG.PONG }))
+          if (!import.meta.env.VITE_WORKBENCH_WEB) socket.send(JSON.stringify({ type: GQL_WS_MSG.PONG }))
           break
         }
         case GQL_WS_MSG.PONG:

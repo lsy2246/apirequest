@@ -50,6 +50,55 @@ describe('server request cases', () => {
     );
   });
 
+  it('covers nested folders in a single recursive catalog read', async () => {
+    index.index.mockResolvedValueOnce({
+      schemaVersion: 1,
+      collections: [
+        { id: 'folder', parentID: null },
+        { id: 'child', parentID: 'folder' },
+        { id: 'grandchild', parentID: 'child' },
+        { id: 'other', parentID: null },
+      ],
+      requests: [],
+      lazyRequests: true,
+      revision: 'lazy-revision',
+    });
+    prisma.userRequestSummary.findMany.mockResolvedValueOnce([
+      { id: 'root-request' },
+      { id: 'nested-request' },
+      { id: 'empty-request' },
+    ]).mockResolvedValueOnce([
+      { id: 'root-request', collectionID: 'folder', gql: false },
+      { id: 'nested-request', collectionID: 'grandchild', gql: false },
+    ]);
+    prisma.workbenchRequestCases.findMany.mockResolvedValueOnce([
+      { requestID: 'root-request', summary: [{ id: 'root-case', name: 'Root' }], revision: 1 },
+      { requestID: 'nested-request', summary: [{ id: 'nested-case', name: 'Nested' }], revision: 2 },
+    ]);
+
+    const catalog = await service.catalog('owner', [], {
+      type: 'folder', collectionID: 'folder', recursive: true,
+    });
+    expect(index.index).toHaveBeenCalledTimes(1);
+    expect(prisma.userRequestSummary.findMany).toHaveBeenNthCalledWith(1, {
+      where: { userUid: 'owner', collectionID: { in: ['folder', 'child', 'grandchild'] }, gql: false },
+      select: { id: true },
+    });
+    expect(catalog.coverage).toEqual({
+      folderIDs: ['folder', 'child', 'grandchild'],
+      requestIDs: ['root-request', 'nested-request', 'empty-request'],
+    });
+    expect(Object.keys(catalog.cases)).toEqual(['root-request', 'nested-request']);
+    expect(catalog.revisions).toEqual({ 'root-request': 1, 'nested-request': 2 });
+  });
+
+  it('rejects a recursive catalog read outside the workspace', async () => {
+    await expect(service.catalog('owner', [], {
+      type: 'folder', collectionID: 'missing', recursive: true,
+    })).rejects.toThrow('Collection not found');
+    expect(prisma.userRequestSummary.findMany).not.toHaveBeenCalled();
+  });
+
   it('writes validated cases against the server revision', async () => {
     prisma.workbenchRequestCases.updateMany.mockResolvedValue({ count: 1 });
     const saved = await service.replace('owner', 'request-1', {
@@ -83,84 +132,80 @@ describe('server request cases', () => {
   });
 });
 
-describe('saved plan case snapshots', () => {
-  it('keeps a saved case when the reusable case table is empty', async () => {
-    const old = {
-      ...newRequestCase(),
-      id: 'saved-case',
-      name: 'Saved version',
+describe('saved plan case selections', () => {
+  const plan = {
+    collectionID: 'folder',
+    environmentID: null,
+    rule: null,
+  };
+  const selection = {
+    selectedRequestIDs: ['request-1'],
+    selectedCaseIDs: ['case-1'],
+  };
+  const entry = { ...newRequestCase(), id: 'case-1', name: 'First' };
+
+  function fixture() {
+    const prisma = {
+      userRequest: { count: jest.fn().mockResolvedValue(1) },
+      workbenchConfig: {
+        create: jest.fn(async ({ data }: { data: { value: string } }) => data),
+      },
+      $transaction: jest.fn((writes: Promise<unknown>[]) =>
+        Promise.all(writes),
+      ),
     };
-    const prisma = { userRequest: { count: jest.fn().mockResolvedValue(1) } };
-    const cases = {
-      batchSnapshot: jest.fn().mockResolvedValue({ cases: {}, revisions: {} }),
+    const domain = {
+      get: jest.fn().mockResolvedValue({ id: 'folder', title: 'Folder' }),
     };
+    const cases = { batchSnapshot: jest.fn() };
     const service = new WorkbenchAutomationService(
       prisma as any,
-      {} as any,
+      domain as any,
       {} as any,
       undefined,
       cases as any,
     );
-    const previous = {
-      iterations: 1,
-      delay: 0,
-      stopOnError: false,
-      persistResponses: true,
-      keepVariableValues: false,
-      executeScripts: true,
-      selectedRequestIDs: ['request-1'],
-      selectedCaseIDs: ['saved-case'],
-      requestCases: { 'request-1': [old] },
-    };
-    const config = await (service as any).planConfig(
-      'owner',
-      previous,
-      previous,
-    );
-    expect(config.requestCases['request-1']).toEqual([old]);
+    return { service, prisma, cases };
+  }
+
+  it('rejects a missing reusable case even when the submitted plan includes its snapshot', async () => {
+    const { service, prisma, cases } = fixture();
+    cases.batchSnapshot.mockResolvedValue({ cases: {}, revisions: {} });
     await expect(
-      (service as any).planConfig('owner', previous, previous, true),
+      service.save('owner', {
+        ...plan,
+        config: { ...selection, requestCases: { 'request-1': [entry] } },
+        caseRevisions: { 'request-1': 0 },
+      }),
     ).rejects.toThrow('Selected case no longer exists');
+    expect(prisma.workbenchConfig.create).not.toHaveBeenCalled();
   });
 
-  it('rejects a new plan selection if the reusable case changed after display', async () => {
-    const current = {
-      ...newRequestCase(),
-      id: 'current-case',
-      name: 'Current',
-    };
-    const prisma = { userRequest: { count: jest.fn().mockResolvedValue(1) } };
-    const cases = {
-      batchSnapshot: jest.fn().mockResolvedValue({
-        cases: { 'request-1': [current] },
-        revisions: { 'request-1': 2 },
-      }),
-    };
-    const service = new WorkbenchAutomationService(
-      prisma as any,
-      {} as any,
-      {} as any,
-      undefined,
-      cases as any,
-    );
-    const selected = {
-      selectedRequestIDs: ['request-1'],
-      selectedCaseIDs: ['current-case'],
-    };
+  it('requires the current revision before saving the case IDs', async () => {
+    const { service, prisma, cases } = fixture();
+    cases.batchSnapshot.mockResolvedValue({
+      cases: { 'request-1': [entry] },
+      revisions: { 'request-1': 2 },
+    });
+    const config = { ...selection, requestCases: { 'request-1': [entry] } };
     await expect(
-      (service as any).planConfig('owner', selected, undefined, false, {
-        'request-1': 1,
+      service.save('owner', {
+        ...plan,
+        config,
+        caseRevisions: { 'request-1': 1 },
       }),
     ).rejects.toThrow('Request cases changed');
-    const config = await (service as any).planConfig(
-      'owner',
-      selected,
-      undefined,
-      false,
-      {
-        'request-1': 2,
-      },
-    );
-    expect(config.requestCases['request-1']).toEqual([current]);
+    expect(prisma.workbenchConfig.create).not.toHaveBeenCalled();
+
+    await service.save('owner', {
+      ...plan,
+      config,
+      caseRevisions: { 'request-1': 2 },
+    });
+    const saved = JSON.parse(
+      prisma.workbenchConfig.create.mock.calls[0][0].data.value,
+    ).config;
+    expect(saved).toMatchObject(selection);
+    expect(saved).not.toHaveProperty('requestCases');
   });
 });

@@ -17,7 +17,6 @@
       <span v-if="state?.mode" class="text-tiny text-secondaryLight">
         {{ t(`workbench_capture.mode_${state.mode}`) }}
       </span>
-      <slot name="access" />
       <span
         role="status"
         class="text-tiny"
@@ -291,7 +290,7 @@
                 />
               </div>
               <p
-                v-if="initialLoading || pageLoading"
+                v-if="initialLoading || (pageLoading && !page.entries.length)"
                 role="status"
                 aria-busy="true"
                 class="flex items-center gap-2 px-3 py-2 text-secondaryLight"
@@ -312,7 +311,8 @@
                 {{ t("workbench.load_failed") }}
                 <HoppButtonSecondary
                   :label="t('action.retry')"
-                  @click="loadPage"
+                  :disabled="pageLoading"
+                  @click="loadPage()"
                 />
               </div>
               <div
@@ -783,7 +783,7 @@ import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
 import { useClipboard } from "~/composables/clipboard"
 import { requestAsCurl } from "~/helpers/request-as-curl"
 import {
-  captureAPI as baseCaptureAPI,
+  captureWorkbenchAPI as captureAPI,
   captureHar,
   captureToRequest,
   savedCaptures,
@@ -798,6 +798,8 @@ import {
   type CaptureState,
   type CaptureRule,
   type CaptureFrame,
+  type CaptureWorkbenchData,
+  type CaptureSessionStatus,
 } from "~/helpers/workbench-capture"
 import DetailToolbar from "~/components/capture/DetailToolbar.vue"
 import ColumnMenu from "~/components/capture/ColumnMenu.vue"
@@ -816,28 +818,18 @@ import IconChevron from "~icons/lucide/chevron-down"
 import ConsoleValue from "~/components/console/Value.vue"
 
 const available = true
-const captureAPI = <T,>(path = "", body?: object, signal?: AbortSignal) =>
-  ["/certificate", "/archive_export"].includes(path)
-    ? baseCaptureAPI<T>(path, body, signal)
-    : baseCaptureAPI<T>(
-        "/capture_api",
-        {
-          action: path.replace(/^\//, "") || "status",
-          input: body ?? {},
-        },
-        signal
-      )
+const props = defineProps<{ initialData?: CaptureWorkbenchData }>()
 const { copy: copyToClipboard } = useClipboard()
 const t = useI18n(),
   toast = useToast(),
   router = useRouter(),
   workspaceTabs = useService(WorkspaceTabsService)
-const initialLoading = ref(true),
+const initialLoading = ref(!props.initialData),
   pageLoading = ref(false),
   pageError = ref(false)
 const detailLoading = ref(false),
   detailError = ref(false)
-const state = ref<CaptureState>(),
+const state = ref<CaptureState | undefined>(props.initialData?.state),
   detail = ref<CaptureEntry>(),
   selectedID = ref("")
 const active = computed(() => !!state.value && state.value.state !== "stopped")
@@ -859,9 +851,9 @@ watch(tool, async (value, previous) => {
 const saved = ref<CaptureArchive[]>([]),
   archiveID = ref(""),
   sessionName = ref(""),
-  rules = ref<CaptureRule[]>([])
-const rulesRevision = ref(0)
-const archiveStatus = ref<{ dropped: number }>(),
+  rules = ref<CaptureRule[]>((props.initialData?.config.rules ?? []).map((rule) => ({ ...newCaptureRule(), ...rule })))
+const rulesRevision = ref(props.initialData?.config.revision ?? 0)
+const archiveStatus = ref(props.initialData?.config.archive ?? props.initialData?.state.archiveStatus),
   deleteCandidate = ref<CaptureArchive>()
 const renameCandidate = ref<CaptureArchive>(),
   renameName = ref("")
@@ -872,7 +864,7 @@ const selectedHosts = ref<string[]>([]),
   selectedClients = ref<string[]>([]),
   selectedApplications = ref<string[]>([])
 const filter = ref(""),
-  error = ref(""),
+  error = ref(props.initialData?.config.replayError ?? ""),
   busy = ref(false),
   bottom = useStorage("capture.detail-bottom", true)
 const displayMenu = ref<HTMLDetailsElement>()
@@ -918,7 +910,7 @@ const sortBy = ref<Column | "sequence" | "startedAt">("sequence"),
   offset = ref(0),
   pageBoundary = ref<number>(),
   pageSize = 200,
-  page = ref<CapturePage>({ entries: [], total: 0, hosts: [], clients: [] })
+  page = ref<CapturePage>(props.initialData?.page ?? { entries: [], total: 0, hosts: [], clients: [] })
 const pane = ref<
     "request" | "response" | "frames" | "timing" | "compare" | "rule_trace"
   >("request"),
@@ -1113,9 +1105,11 @@ async function withControl(callback: () => Promise<unknown>) {
     busy.value = false
   }
 }
-async function loadPage() {
+async function loadPage(background = false) {
+  if (background && (pageLoading.value || filterTimer)) return
   const id = storedSession.value
   if (!id) {
+    if (background) return
     ++pageRevision
     pageLoading.value = false
     pageError.value = false
@@ -1123,8 +1117,7 @@ async function loadPage() {
     return
   }
   const current = ++pageRevision
-  pageLoading.value = true
-  pageError.value = false
+  if (!background) pageLoading.value = true
   try {
     const result = await command<CapturePage>("archive_page", {
       session: id,
@@ -1138,8 +1131,10 @@ async function loadPage() {
       filters: columnFilters.value,
       sort: { field: sortBy.value, descending: sortDescending.value },
     })
-    if (current === pageRevision && id === storedSession.value)
+    if (current === pageRevision && id === storedSession.value) {
       page.value = result
+      pageError.value = false
+    }
   } catch {
     if (!disposed && current === pageRevision && id === storedSession.value)
       pageError.value = true
@@ -1161,19 +1156,20 @@ watch(
     offset.value = 0
     pageBoundary.value = undefined
     clearTimeout(filterTimer)
+    filterTimer = undefined
     if (storedSession.value)
-      filterTimer = setTimeout(() => void loadPage(), 180)
+      filterTimer = setTimeout(() => {
+        filterTimer = undefined
+        void loadPage()
+      }, 180)
   }
 )
 async function readConfig() {
-  const config = await command<{
-    rules: CaptureRule[]
-    revision?: number
-    archive?: { dropped: number }
-  }>("session_status")
+  const config = await command<CaptureSessionStatus>("session_status")
   rulesRevision.value = config.revision ?? 0
   rules.value = config.rules.map((rule) => ({ ...newCaptureRule(), ...rule }))
   archiveStatus.value = config.archive
+  if (config.replayError) error.value = config.replayError
 }
 async function refresh() {
   const current = ++revision
@@ -1195,21 +1191,13 @@ async function refresh() {
     error.value = ""
   }
   if (latest.archiveStatus) archiveStatus.value = latest.archiveStatus
-  if (!state.value || started || !rulesRevision.value) await readConfig()
-  if (latest.state === "running") {
-    const result = await command<{
-      archive?: { dropped: number }
-      replayError?: string
-    }>("session_status")
-    archiveStatus.value = result.archive
-    if (result.replayError) error.value = result.replayError
-  }
+  if (started || !rulesRevision.value || latest.state === "running") await readConfig()
   batchIDs.value = batchIDs.value.filter(
     (id) =>
       latest.state === "running" &&
       page.value.entries.some((entry) => entry.id === id && entry.replayable)
   )
-  if (!archiveID.value) await loadPage()
+  if (!archiveID.value) await loadPage(!changedSession)
   if (!archiveID.value && selectedID.value) {
     const id = selectedID.value
     const entry = await readEntry(id).catch(() => undefined)
@@ -1516,7 +1504,7 @@ async function downloadBody() {
     } else download(filename, body.value?.text ?? "", type)
   })
 }
-useWorkbenchLiveQuery(["capture"], refreshLive, { blocked: busy })
+useWorkbenchLiveQuery(["capture"], refreshLive, { blocked: busy, skipInitial: !!props.initialData })
 onBeforeUnmount(() => {
   disposed = true
   controller.abort()

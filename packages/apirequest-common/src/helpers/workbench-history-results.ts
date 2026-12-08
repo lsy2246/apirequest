@@ -1,4 +1,6 @@
 import type { RelayResponse } from "@apirequest/kernel"
+import { getDefaultGQLRequest, getDefaultRESTRequest, parseGQLRequest, parseRESTRequest } from "@apirequest/data"
+import type { GQLHistoryEntry, RESTHistoryEntry } from "~/newstore/history"
 import { platform } from "~/platform"
 import {
   archiveNativeHistory,
@@ -120,6 +122,80 @@ export async function historyResultAPI<T>(path: string, options?: RequestInit) {
   if (!response.ok)
     throw new Error(`History results request failed (${response.status})`)
   return (await response.json()) as T
+}
+
+export type HistoryEntry = RESTHistoryEntry | GQLHistoryEntry
+export type HistoryPageCursor = { id: string; executedAt: number }
+export type HistorySummary = {
+  id: string
+  reqType: "REST" | "GQL"
+  executedOn: string
+  isStarred: boolean
+  endpoint: string
+  method: string
+  queryPreview: string
+  statusCode: string | null
+  duration: string | null
+}
+
+function summaryEntry(row: HistorySummary): HistoryEntry {
+  const common = { v: 1, id: row.id, star: row.isStarred, updatedOn: new Date(row.executedOn) }
+  if (row.reqType === "GQL") {
+    return {
+      ...common,
+      response: "",
+      request: { ...getDefaultGQLRequest(), url: row.endpoint, query: row.queryPreview },
+    }
+  }
+  return {
+    ...common,
+    responseMeta: {
+      statusCode: row.statusCode === null ? null : Number(row.statusCode),
+      duration: row.duration === null ? null : Number(row.duration),
+    },
+    request: { ...getDefaultRESTRequest(), endpoint: row.endpoint, method: row.method || "GET" },
+  }
+}
+
+export async function queryWebHistory(query: {
+  before?: HistoryPageCursor
+  search: string
+  starred: boolean
+}, signal?: AbortSignal) {
+  const params = new URLSearchParams({ search: query.search, starred: query.starred ? "1" : "0" })
+  if (query.before) {
+    params.set("beforeID", query.before.id)
+    params.set("beforeTime", new Date(query.before.executedAt).toISOString())
+  }
+  const page = await historyResultAPI<{ entries: HistorySummary[]; next: HistoryPageCursor | null }>(
+    `entries?${params}`, { signal }
+  )
+  return { entries: page.entries.map(summaryEntry), next: page.next }
+}
+
+export async function readWebHistoryEntry(id: string): Promise<HistoryEntry> {
+  const row = await historyResultAPI<{
+    id: string
+    reqType: "REST" | "GQL"
+    request: unknown
+    responseMetadata: unknown
+    executedOn: string
+    isStarred: boolean
+  }>(`entries/${encodeURIComponent(id)}`)
+  const common = { v: 1, id: row.id, star: row.isStarred, updatedOn: new Date(row.executedOn) }
+  if (row.reqType === "GQL") {
+    return {
+      ...common,
+      response: typeof row.responseMetadata === "string" ? row.responseMetadata : JSON.stringify(row.responseMetadata),
+      request: parseGQLRequest(row.request),
+    }
+  }
+  const metadata = row.responseMetadata as RESTHistoryEntry["responseMeta"] | null
+  return {
+    ...common,
+    responseMeta: { statusCode: metadata?.statusCode ?? null, duration: metadata?.duration ?? null },
+    request: parseRESTRequest(row.request),
+  }
 }
 
 let pendingStorage: Promise<void> | undefined

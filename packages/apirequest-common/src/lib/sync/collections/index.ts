@@ -379,6 +379,9 @@ export function applyLocalWorkspaceSnapshot(
       "type" in doc &&
       (doc.type === "example-response" || doc.type === "gql-example-response")
         ? doc.response.name
+        : doc.type === "deferred" &&
+            (doc.originalType === "example-response" || doc.originalType === "gql-example-response")
+          ? doc.name
         : undefined
     // At startup even the previous tree can be empty. A partial index cannot
     // prove deletion, including when the request moved to an unloaded folder.
@@ -406,6 +409,7 @@ export function applyLocalWorkspaceSnapshot(
       location.folderPath,
       protocol
     )
+    if (doc.type === "deferred" && !doc.isDirty && !exampleName) doc.name = next.name
     if (doc.isDirty || !tabRequest || isCollectionRequestSummary(next)) continue
     const updated = cloneDeep(next)
     if (!("type" in doc) || doc.type === "gql-request") {

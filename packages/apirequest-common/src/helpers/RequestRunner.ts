@@ -1,3 +1,6 @@
+import { decodeExecutionBody, executeBackendRequest, executionTests } from "~/helpers/backend-request"
+import { isHistoryStoreEnabled } from "~/lib/sync/history/status"
+import { settingsStore } from "~/newstore/settings"
 import { emptyRunnerTestResult } from "./test-runner/report"
 import {
   Cookie,
@@ -19,11 +22,11 @@ import * as E from "fp-ts/Either"
 import * as O from "fp-ts/Option"
 import { flow, pipe } from "fp-ts/function"
 import { cloneDeep, isEqual } from "lodash-es"
-import { Observable, Subject } from "rxjs"
+import { BehaviorSubject, Observable, Subject } from "rxjs"
 import { filter } from "rxjs/operators"
 import { Ref } from "vue"
 import { map } from "fp-ts/Either"
-import { runPreRequestScript, runTestScript } from "@apirequest/js-sandbox/web"
+import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { getService } from "~/modules/dioc"
 import {
   combineScriptsWithIIFE,
@@ -361,17 +364,16 @@ export const delegatePreRequestScriptRunner = (
       })
     )
   }
-  const hoppFetchHook = createHoppFetchHook(
-    kernelInterceptorService,
-    undefined,
-    signal
+  if (import.meta.env.VITE_WORKBENCH_WEB) {
+    return workbenchMcpAPI<E.Either<string, SandboxPreRequestResult>>(
+      "execution/scripts", { stage: "before", script: combinedScript, envs, request, cookies }, signal
+    ).catch((error: Error) => E.left(error.message))
+  }
+  return import("@apirequest/js-sandbox/web").then(({ runPreRequestScript }) =>
+    runPreRequestScript(combinedScript, {
+      envs, request, cookies, hoppFetchHook: createHoppFetchHook(kernelInterceptorService, undefined, signal),
+    })
   )
-  return runPreRequestScript(combinedScript, {
-    envs,
-    request,
-    cookies,
-    hoppFetchHook,
-  })
 }
 export const runPostRequestScript = (
   envs: TestResult["envs"],
@@ -398,18 +400,16 @@ export const runPostRequestScript = (
       } satisfies SandboxTestResult)
     )
   }
-  const hoppFetchHook = createHoppFetchHook(
-    kernelInterceptorService,
-    undefined,
-    signal
+  if (import.meta.env.VITE_WORKBENCH_WEB) {
+    return workbenchMcpAPI<E.Either<string, SandboxTestResult>>(
+      "execution/scripts", { stage: "after", script: combinedScript, envs, request, response, cookies }, signal
+    ).catch((error: Error) => E.left(error.message))
+  }
+  return import("@apirequest/js-sandbox/web").then(({ runTestScript }) =>
+    runTestScript(combinedScript, {
+      envs, request, response, cookies, hoppFetchHook: createHoppFetchHook(kernelInterceptorService, undefined, signal),
+    })
   )
-  return runTestScript(combinedScript, {
-    envs,
-    request,
-    response,
-    cookies,
-    hoppFetchHook,
-  })
 }
 /**
  * Executes the tab's REST request end-to-end: pre-request script, env/auth
@@ -436,6 +436,62 @@ export function runRESTRequest$(
     E.Left<Error | "cancellation"> | E.Right<Observable<HoppRESTResponse>>
   >,
 ] {
+  if (import.meta.env.VITE_WORKBENCH_WEB) {
+    const { request, inheritedProperties } = tab.value.document
+    const inherited = inheritedProperties?.scripts ?? []
+    if ([request.preRequestScript, request.testScript, ...inherited.flatMap((script) => [
+      script.preRequestScript, script.testScript,
+    ])].some(hasActualScript)) {
+      const abort = new AbortController()
+      const snapshot = cloneDeep(request)
+      const isolated = runOptions?.isolatedEnvs
+      const environment = isolated ? emptyInitialEnvironmentState() : captureInitialEnvironmentState()
+      const result = new BehaviorSubject<HoppRESTResponse>({ type: "loading", req: snapshot })
+      const draft = {
+        ...snapshot,
+        auth: snapshot.auth.authType === "inherit"
+          ? (inheritedProperties?.auth.inheritedAuth ?? { authType: "none" as const, authActive: false }) as HoppRESTRequest["auth"]
+          : snapshot.auth,
+        headers: [...(inheritedProperties?.headers.map(({ inheritedHeader }) => inheritedHeader) ?? []), ...snapshot.headers] as HoppRESTRequest["headers"],
+      }
+      void executeBackendRequest({
+        draft,
+        envs: environment.initialEnvs,
+        ancestorPre: inherited.map((script) => script.preRequestScript),
+        ancestorPost: inherited.map((script) => script.testScript),
+        variables: transformInheritedCollectionVariablesToAggregateEnv(inheritedProperties?.variables ?? []),
+        history: !isolated && settingsStore.value.RECORD_HISTORY && isHistoryStoreEnabled.value
+          ? { protocol: "REST", request: snapshot, requestID: snapshot.id ?? snapshot._ref_id }
+          : undefined,
+      }, abort.signal).then((response) => {
+        if (abort.signal.aborted) return
+        if ("scriptError" in response) {
+          result.next({ type: "script_fail", error: new Error(response.scriptError) })
+          return
+        }
+        const tests = executionTests(response)
+        if (!isolated && hasEnvironmentChanges(environment.initialEnvsForComparison, tests.envs)) {
+          updateEnvsAfterTestScript(tests.envs, environment.initialEnvironmentIndex, environment.initialEnvName,
+            environment.initialEnvsForComparison, environment.initialEnvID)
+        }
+        if (response.requestVariables && tab.value.document.request === request)
+          tab.value.document.request.requestVariables = response.requestVariables
+        tab.value.document.testResults = {
+          ...translateToSandboxTestResults(tests, environment.initialGlobalEnvs, environment.initialSelectedEnvs),
+          scriptError: response.tests?._tag === "Left",
+        }
+        const bytes = decodeExecutionBody(response.body)
+        result.next({
+          type: "success", req: snapshot, headers: response.headers, body: bytes.buffer,
+          statusCode: response.status, statusText: response.statusText,
+          meta: { responseDuration: response.duration, responseSize: bytes.length },
+        })
+      }).catch((error) => {
+        if (!abort.signal.aborted) result.next({ type: "network_fail", req: snapshot, error })
+      }).finally(() => result.complete())
+      return [() => abort.abort(), Promise.resolve(E.right(result))]
+    }
+  }
   const historyRequest = tab.value.document.request
   const historyRequestId = tab.value.document.saveContext
     ? (historyRequest.id ?? historyRequest._ref_id)
@@ -553,7 +609,13 @@ export function runRESTRequest$(
     const [stream, cancelRun] = await createRESTNetworkRequestStream(
       effectiveRequest,
       // Isolated runs also opt out of the interceptor-level cookie jar
-      { noCookieJar: runOptions?.isolatedEnvs }
+      {
+        noCookieJar: runOptions?.isolatedEnvs,
+        history: import.meta.env.VITE_WORKBENCH_WEB && !runOptions?.isolatedEnvs &&
+          settingsStore.value.RECORD_HISTORY && isHistoryStoreEnabled.value
+          ? { protocol: "REST", request: historyRequest, requestID: historyRequestId }
+          : undefined,
+      }
     )
     cancelFunc = cancelRun
     const subscription = stream
@@ -561,7 +623,7 @@ export function runRESTRequest$(
       .subscribe(async (res) => {
         if (res.type === "success" || res.type === "fail") {
           // Sole subscriber persists history — skip for isolated runs
-          if (!runOptions?.isolatedEnvs) {
+          if (!import.meta.env.VITE_WORKBENCH_WEB && !runOptions?.isolatedEnvs) {
             executedResponses$.next({ ...res, historyRequestId })
           }
           const postRequestScriptResult = await runPostRequestScript(

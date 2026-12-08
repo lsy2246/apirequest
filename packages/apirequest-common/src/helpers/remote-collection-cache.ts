@@ -15,6 +15,10 @@ function open() {
   return database
 }
 
+export function warmCollectionCache() {
+  void open()
+}
+
 export async function readCollectionCache<T>(store: "index", key: string): Promise<T | undefined> {
   const db = await open()
   if (!db) return undefined

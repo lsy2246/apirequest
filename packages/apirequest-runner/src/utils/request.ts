@@ -266,7 +266,7 @@ export const processRequest =
     };
 
     // Fetch values for secret environment variables from system environment
-    const processedEnvs = processEnvs(envs);
+    const processedEnvs = params.resolveSecretsFromProcess === false ? envs : processEnvs(envs);
 
     // Default envs to the pre-script state so downstream consumers
     // (test-runner, effectiveRequest builder) receive a well-shaped

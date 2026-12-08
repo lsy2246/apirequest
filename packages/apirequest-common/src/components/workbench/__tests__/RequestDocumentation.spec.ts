@@ -44,6 +44,16 @@ vi.mock("~/helpers/utils/EffectiveURL", () => ({
     effectiveFinalURL: request.endpoint,
   }),
 }))
+vi.mock("~/components/collections/documentation/sections/CurlView.vue", async () => {
+  const { defineComponent, h } = await import("vue")
+  return {
+    __esModule: true,
+    default: defineComponent({
+      props: ["request"],
+      setup: (props) => () => h("pre", { class: "curl" }, props.request.endpoint),
+    }),
+  }
+})
 
 let app: App | undefined
 afterEach(() => {
@@ -73,14 +83,6 @@ describe("request documentation in the editor", () => {
     })
     app.component("CollectionsDocumentationRequestPreview", RequestPreview)
     app.component("CollectionsDocumentationMarkdownEditor", MarkdownEditor)
-    app.component(
-      "CollectionsDocumentationSectionsCurlView",
-      defineComponent({
-        props: ["request"],
-        setup: (props) => () =>
-          h("pre", { class: "curl" }, props.request.endpoint),
-      })
-    )
     app.component(
       "HoppButtonSecondary",
       defineComponent({
@@ -127,10 +129,11 @@ describe("request documentation in the editor", () => {
       endpoint: "https://example.com/new-users",
       method: "POST",
     })
-    await nextTick()
-    expect(target.querySelector(".curl")!.textContent).toBe(
-      "https://example.com/new-users"
-    )
+    await vi.waitFor(() => {
+      expect(target.querySelector(".curl")?.textContent).toBe(
+        "https://example.com/new-users"
+      )
+    })
     expect(target.querySelector(".markdown-content")!.textContent).toContain(
       "Updated documentation"
     )

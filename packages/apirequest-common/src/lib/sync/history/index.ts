@@ -47,7 +47,12 @@ function initHistorySync() {
 
   gqlHistorySyncer.startStoreSync()
 
-  currentUser$.subscribe(() => void refreshHistory())
+  const localWorkspace = platform.auth.localSessionState?.value === "ready"
+  currentUser$.subscribe(() => {
+    if (!localWorkspace || !historyRequested) {
+      void refreshHistory(!localWorkspace)
+    }
+  })
 
   authEvents$.subscribe((event) => {
     if (event.event == "login" || event.event == "token_refresh") {
@@ -171,8 +176,14 @@ async function loadHistoryEntries(revision: number) {
 }
 
 let refreshRevision = 0
+let historyRequested = false
 
-export async function refreshHistory() {
+export async function ensureHistoryEntries() {
+  if (!historyRequested) await refreshHistory()
+}
+
+export async function refreshHistory(loadEntries = true) {
+  if (loadEntries) historyRequested = true
   const revision = ++refreshRevision
   isFetchingHistoryStoreStatus.value = true
   hasErrorFetchingHistoryStoreStatus.value = false
@@ -185,10 +196,14 @@ export async function refreshHistory() {
         : true
     if (revision !== refreshRevision) return
     isHistoryStoreEnabled.value = enabled
-    if (currentUser && enabled) await loadHistoryEntries(revision)
+    if (currentUser && enabled && loadEntries) {
+      await loadHistoryEntries(revision)
+    }
   } catch {
-    if (revision === refreshRevision)
+    if (revision === refreshRevision) {
+      if (loadEntries) historyRequested = false
       hasErrorFetchingHistoryStoreStatus.value = true
+    }
   } finally {
     if (revision === refreshRevision) isFetchingHistoryStoreStatus.value = false
   }
@@ -339,7 +354,10 @@ function setupUserHistoryStoreStatusChangedSubscription() {
 
   return subscribeToHistoryStoreStatus((enabled) => {
     isHistoryStoreEnabled.value = enabled
-    if (enabled) void refreshHistory()
+    if (enabled &&
+        (historyRequested || platform.auth.localSessionState?.value !== "ready")) {
+      void refreshHistory()
+    }
   })
 }
 

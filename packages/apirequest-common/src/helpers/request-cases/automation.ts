@@ -5,6 +5,7 @@ import type { CaseRunResult } from "./execute"
 import { emptyRunnerTestResult } from "~/helpers/test-runner/report"
 
 export type RequestCaseSummary = Pick<RequestCase, "id" | "name" | "timeoutMs">
+export type AutomationCaseGroup = { kind: "folder" | "request"; id: string }
 
 export function casesForRequest<T extends RequestCaseSummary>(
   request: { id?: string; _ref_id?: string },

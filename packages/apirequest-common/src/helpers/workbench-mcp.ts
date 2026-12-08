@@ -2,7 +2,7 @@ import type { AutomationConfig } from "@apirequest/data"
 import { serviceLimitMessage } from "./service-limit-error"
 import { platform } from "~/platform"
 
-export type McpProposal = {
+export type McpProposalSummary = {
   id: string
   status: string
   createdAt: number
@@ -12,6 +12,11 @@ export type McpProposal = {
     entity: string
     operation: string
     reason: string
+  }
+}
+
+export type McpProposal = McpProposalSummary & {
+  change: McpProposalSummary["change"] & {
     id?: string
     data?: unknown
   }
@@ -20,6 +25,11 @@ export type McpProposal = {
   after: unknown
   result?: unknown
   error?: string
+}
+
+export type McpProposalPage = {
+  items: McpProposalSummary[]
+  nextCursor: string | null
 }
 export type SavedWorkbenchPlan = {
   id: string

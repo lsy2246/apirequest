@@ -1,3 +1,4 @@
+import type { ConsoleEntry } from "faraday-cage/modules"
 import { Cookie, HoppRESTRequest } from "@apirequest/data"
 import * as E from "fp-ts/Either"
 import * as TE from "fp-ts/lib/TaskEither"
@@ -19,6 +20,7 @@ const executePreRequestOnCage = async (
   cookies: Cookie[] | null,
   hoppFetchHook?: HoppFetchHook
 ): Promise<E.Either<string, SandboxPreRequestResult> | "retry"> => {
+  const consoleEntries: ConsoleEntry[] = []
   let finalEnvs = envs
   let finalRequest = request
   let finalCookies = cookies
@@ -31,6 +33,9 @@ const executePreRequestOnCage = async (
 
   const result = await cage.runCode(preRequestScript, [
     ...defaultModules({
+      handleConsoleEntry: (entry) => {
+        if (consoleEntries.length < 500) consoleEntries.push(entry)
+      },
       hoppFetchHook,
     }),
 
@@ -94,6 +99,7 @@ const executePreRequestOnCage = async (
     updatedEnvs: finalEnvs,
     updatedRequest: finalRequest,
     updatedCookies: finalCookies,
+    ...(consoleEntries.length ? { consoleEntries: cloneDeep(consoleEntries) } : {}),
   })
 }
 

@@ -23,6 +23,8 @@
           "
         />
         <CollectionsNewMenu
+          :inert="navigationPreview || undefined"
+          :class="{ 'opacity-50': navigationPreview }"
           compact
           :folder-only="saveRequest"
           @new-folder="emit('display-modal-add')"
@@ -41,7 +43,7 @@
             :title="t('collection.locate_request')"
             :aria-label="t('collection.locate_request')"
             :icon="IconLocateFixed"
-            :disabled="!locatableRequest || locatingRequest"
+            :disabled="navigationPreview || !locatableRequest || locatingRequest"
             class="!px-2 !py-1"
             @click="locateCurrentRequest(false)"
           />
@@ -76,7 +78,8 @@
           </tippy>
         </template>
         <HoppButtonSecondary
-          v-if="filteredCollections && filteredCollections.length > 1"
+          v-if="filteredCollections.length > 1"
+          :disabled="navigationPreview"
           v-tippy="{ theme: 'tooltip' }"
           :title="t('action.sort')"
           :aria-label="t('action.sort')"
@@ -108,12 +111,14 @@
           <CollectionsCollection
             v-if="node.data.type === 'collections'"
             :data-collection-folder-path="node.id"
+            :navigation-only="navigationPreview"
             :id="node.id"
             v-tree-expansion="{
               command: expansionCommand,
               path: node.id,
               folderID: folderIdentity(node.data.data.data),
               savedOpen: savedFolderExpansion(node.data.data.data),
+              preview: navigationPreview,
               isOpen,
               toggleChildren,
             }"
@@ -230,12 +235,14 @@
           <CollectionsCollection
             v-if="node.data.type === 'folders'"
             :data-collection-folder-path="node.id"
+            :navigation-only="navigationPreview"
             :id="node.id"
             v-tree-expansion="{
               command: expansionCommand,
               path: node.id,
               folderID: folderIdentity(node.data.data.data),
               savedOpen: savedFolderExpansion(node.data.data.data),
+              preview: navigationPreview,
               isOpen,
               toggleChildren,
             }"
@@ -355,7 +362,7 @@
           />
           <CollectionsRequest
             v-if="node.data.type === 'requests' && node.id !== LAZY_ROOT_ANCHOR"
-            :partial-folder="isUnloadedFolder(node.data.data.parentIndex)"
+            :partial-folder="navigationPreview || isUnloadedFolder(node.data.data.parentIndex)"
             :data-collection-request-path="`${node.data.data.parentIndex}/${pathToIndex(node.id)}`"
             :request="node.data.data.data"
             :request-i-d="`${node.data.data.parentIndex}/${pathToIndex(node.id)}`"
@@ -486,10 +493,31 @@
               })
             "
           />
+          <button
+            v-if="node.data.type === 'folder-page'"
+            type="button"
+            class="px-4 py-2 text-tiny text-accent"
+            :disabled="remoteFolderLoading.has(node.data.folderID)"
+            :title="remoteFolderErrors.get(node.data.folderID)"
+            @click="loadFolderPage(node.data.folderID)"
+          >
+            {{
+              remoteFolderLoading.has(node.data.folderID)
+                ? t('state.loading')
+                : remoteFolderErrors.has(node.data.folderID) ? t('action.retry') : t('workbench_mcp.load_more')
+            }}
+          </button>
         </template>
         <template #emptyNode="{ node }">
+          <p
+            v-if="navigationPending || (navigationPreview && node !== null)"
+            class="px-4 py-2 text-tiny text-secondaryLight"
+            role="status"
+          >
+            {{ t('state.loading') }}
+          </p>
           <HoppSmartPlaceholder
-            v-if="filterText.length !== 0 && node === null"
+            v-else-if="filterText.length !== 0 && node === null"
             :text="`${t('state.nothing_found')} ‟${filterText}”`"
           >
             <template #icon>
@@ -556,7 +584,7 @@ import IconLocateFixed from "~icons/lucide/locate-fixed"
 import { HoppCollection, HoppRESTRequest, HoppGQLRequest, isGQLRequest } from "@apirequest/data"
 import { computed, nextTick, onBeforeUnmount, type ObjectDirective, PropType, ref, Ref, shallowRef, toRef, watch } from "vue"
 import { ChildrenResult, SmartTreeAdapter } from "@apirequest/ui/helpers"
-import { ensureRemoteRequestLocation, ensureRemoteFolder, isRemoteFolderLoaded, remoteCollectionIndexError, remoteFolderErrors, remoteFolderHasMore, remoteFolderLoading, refreshRemoteCollectionIndex, remoteRequestLocation, searchRemoteRequests, usesLazyRemoteCollections, type RemoteCollectionIndex } from "~/helpers/remote-collections"
+import { ensureRemoteRequestLocation, ensureRemoteFolder, isRemoteFolderLoaded, rememberRemoteNavigationFolder, remoteCollectionIndexError, remoteCollectionIndexLoaded, remoteFolderErrors, remoteFolderHasMore, remoteFolderLoading, refreshRemoteCollectionIndex, remoteRequestLocation, searchRemoteRequests, usesLazyRemoteCollections, usesRemoteCollectionIndex, type RemoteCollectionIndex } from "~/helpers/remote-collections"
 import { useI18n } from "@composables/i18n"
 import { useColorMode } from "@composables/theming"
 import { useSetting } from "@composables/settings"
@@ -641,12 +669,16 @@ const props = defineProps({
     default: false,
     required: false,
   },
+  navigationPreview: Boolean,
   picked: {
     type: Object as PropType<Picked | null>,
     default: null,
     required: false,
   },
 })
+const navigationPending = computed(() =>
+  usesRemoteCollectionIndex() && !remoteCollectionIndexLoaded.value && !remoteCollectionIndexError.value
+)
 
 type ResponsePayload = {
   folderPath: string
@@ -905,6 +937,7 @@ type TreeExpansion = {
   path: string
   folderID?: string
   savedOpen?: boolean
+  preview: boolean
   isOpen: boolean
   toggleChildren: () => void
 }
@@ -942,9 +975,16 @@ function toggleFolder(
   if (!props.saveRequest && id) {
     folderExpansion.value = { ...folderExpansion.value, [id]: !isOpen }
   }
-  if (!isOpen && id && usesLazyRemoteCollections())
-    void ensureRemoteFolder(id, true).catch(console.error)
+  if (!isOpen && id && !props.saveRequest) rememberRemoteNavigationFolder(id)
+  if (!isOpen && id && usesLazyRemoteCollections() && !remoteFolderHasMore(id))
+    loadFolderPage(id)
   toggleChildren()
+}
+
+function loadFolderPage(id: string, signal?: AbortSignal) {
+  void ensureRemoteFolder(id, false, signal).catch(() => {
+    // The tree keeps existing titles visible and offers a retry on this folder.
+  })
 }
 
 function savedFolderExpansion(folder: HoppCollection) {
@@ -992,10 +1032,8 @@ function applyTreeExpansion(
       ? command.open
       : (savedOpen ?? (identityChanged ? false : undefined))
   if (target !== undefined && target !== isOpen) {
-    if (target && folderID && usesLazyRemoteCollections())
-      void ensureRemoteFolder(folderID, true, expansionController.signal).catch((error) => {
-        if (!expansionController.signal.aborted) console.error(error)
-      })
+    if (target && folderID && usesLazyRemoteCollections() && !remoteFolderHasMore(folderID))
+      loadFolderPage(folderID, expansionController.signal)
     toggleChildren()
   }
 }
@@ -1007,6 +1045,10 @@ const vTreeExpansion: ObjectDirective<HTMLElement, TreeExpansion> = {
   },
   updated(_element, { value, oldValue }) {
     const identityChanged = value.folderID !== oldValue?.folderID
+    if (!value.preview && value.isOpen && value.folderID && usesLazyRemoteCollections() &&
+        !isRemoteFolderLoaded(value.folderID) && !remoteFolderHasMore(value.folderID) &&
+        !remoteFolderErrors.has(value.folderID) && !remoteFolderLoading.has(value.folderID))
+      loadFolderPage(value.folderID, expansionController.signal)
     if (
       identityChanged ||
       (value.command && value.command !== oldValue?.command)
@@ -1288,7 +1330,10 @@ const debouncedSorting = useDebounceFn(() => {
   })
 }, 250)
 
-type MyCollectionNode = Collection | Folder | Requests
+type MyCollectionNode = Collection | Folder | Requests | {
+  type: "folder-page"
+  folderID: string
+}
 
 function isUnloadedFolder(path: string): boolean {
   const folder = navigateToFolderWithIndexPath(props.filteredCollections, path.split("/").map(Number))
@@ -1299,7 +1344,8 @@ class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
   constructor(
     public data: Ref<HoppCollection[]>,
     public allCollections: Ref<HoppCollection[]>,
-    public filterText: Ref<string>
+    public filterText: Ref<string>,
+    public preview: Ref<boolean>
   ) {}
 
   getChildren(
@@ -1308,9 +1354,9 @@ class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
   ): Ref<ChildrenResult<MyCollectionNode>> {
     return computed(() => {
       // 树会自动展开唯一的根节点；请求是叶子，不能把请求 ID 当作目录路径。
-      if (type === "requests") return { status: "loaded", data: [] }
+      if (type === "requests" || type === "folder-page") return { status: "loaded", data: [] }
       if (id === null) {
-        const lazy = usesLazyRemoteCollections()
+        const lazy = this.preview.value || usesLazyRemoteCollections()
         const folders = this.data.value.flatMap((item, index) =>
           (isRootRequestCollection(item) && !lazy)
             ? []
@@ -1367,13 +1413,10 @@ class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
       const item = navigateToFolderWithIndexPath(this.data.value, indexPath)
 
       if (item) {
-        if (item.id && usesLazyRemoteCollections() && !isRemoteFolderLoaded(item.id)) {
-          if (remoteFolderErrors.has(item.id) && !remoteFolderHasMore(item.id))
-            return { status: "loaded", data: [] }
-          if (!remoteFolderHasMore(item.id)) {
-            return { status: "loading" }
-          }
-        }
+        const folderID = item.id
+        const pending = folderID && usesLazyRemoteCollections() && !isRemoteFolderLoaded(folderID)
+        if (pending && !remoteFolderHasMore(folderID) && !remoteFolderErrors.has(folderID) &&
+            !item.folders.length && !item.requests.length) return { status: "loading" }
         const data: Array<{ id: string; data: MyCollectionNode }> = [
           ...item.folders.map((folder, index) => ({
             id: `${id}/${index}`,
@@ -1404,6 +1447,9 @@ class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
             },
           })),
         ]
+        if (pending && (remoteFolderHasMore(folderID) || remoteFolderErrors.has(folderID))) {
+          data.push({ id: `${id}/more`, data: { type: "folder-page", folderID } })
+        }
 
         return {
           status: "loaded",
@@ -1422,11 +1468,11 @@ const searchMatches = ref<RemoteCollectionIndex["requests"]>([])
 const openingMatch = ref<string | null>(null)
 const searchError = ref("")
 let searchGeneration = 0
-watch(() => props.filterText, async (text) => {
+watch([() => props.filterText, () => props.navigationPreview], async ([text, preview]) => {
   const generation = ++searchGeneration
   searchMatches.value = []
   searchError.value = ""
-  if (!text.trim() || !usesLazyRemoteCollections()) return
+  if (preview || !text.trim() || !usesLazyRemoteCollections()) return
   await new Promise((resolve) => setTimeout(resolve, 180))
   if (generation !== searchGeneration) return
   try {
@@ -1461,12 +1507,13 @@ async function openSearchMatch(row: RemoteCollectionIndex["requests"][number]) {
 }
 
 const lazySingleRoot = computed(() =>
-  usesLazyRemoteCollections() && props.filteredCollections.length === 1)
+  (props.navigationPreview || usesLazyRemoteCollections()) && props.filteredCollections.length === 1)
 
 const myAdapter: SmartTreeAdapter<MyCollectionNode> = new MyCollectionsAdapter(
   refFilterCollection,
   toRef(props, "allCollections"),
-  toRef(props, "filterText")
+  toRef(props, "filterText"),
+  toRef(props, "navigationPreview")
 )
 </script>
 

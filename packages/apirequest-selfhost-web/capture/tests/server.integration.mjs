@@ -7,13 +7,11 @@ import { once } from "node:events"
 import { createServer, request as httpRequest } from "node:http"
 import { runCaptureServer } from "../../capture-dist/server.mjs"
 const root = await mkdtemp(join(tmpdir(), "capture-server-"))
-const secret = "synthetic-capture-owner-secret-for-test"
 const executable = process.argv[2]
 assert.ok(executable, "需要 mitmdump 路径")
 const origin = "http://localhost:31998"
 Object.assign(process.env, {
   APIREQUEST_CAPTURE_ORIGIN: origin,
-  APIREQUEST_CAPTURE_OWNER_SECRET: secret,
   APIREQUEST_CAPTURE_CA_DIR: root,
   APIREQUEST_CAPTURE_EXECUTABLE: executable,
   APIREQUEST_CAPTURE_CONTROL_PORT: "0",
@@ -24,7 +22,7 @@ await once(fixture, "listening")
 const service = runCaptureServer()
 await once(service.server, "listening")
 const address = service.server.address()
-async function api(path, body, cookie, extra = {}) {
+async function api(path, body, extra = {}) {
   return new Promise((resolve, reject) => {
     const request = httpRequest(
       {
@@ -37,7 +35,6 @@ async function api(path, body, cookie, extra = {}) {
           Origin: origin,
           "X-Workbench-Capture": "1",
           "Content-Type": "application/json",
-          ...(cookie ? { Cookie: cookie } : {}),
           ...extra,
         },
       },
@@ -60,14 +57,10 @@ async function api(path, body, cookie, extra = {}) {
   })
 }
 try {
-  assert.equal((await api("capture_api", { action: "status" })).status, 401)
-  const first = await api("auth", { password: secret })
-  const second = await api("auth", { password: secret })
-  const a = first.headers["set-cookie"][0].split(";")[0],
-    b = second.headers["set-cookie"][0].split(";")[0]
-  const call = async (action, input = {}, cookie = a) => {
-    const response = await api("capture_api", { action, input }, cookie)
+  const call = async (action, input = {}) => {
+    const response = await api("capture_api", { action, input })
     assert.equal(response.status, 200, response.data.error)
+    assert.equal(response.headers["set-cookie"], undefined)
     return response.data
   }
   let state = await call("status")
@@ -80,10 +73,10 @@ try {
     systemProxy: false,
     service: "",
   })
-  assert.equal((await call("status", {}, b)).revision, state.revision)
+  assert.equal((await call("status")).revision, state.revision)
   assert.equal(
     (
-      await api("capture_api", { action: "status" }, a, {
+      await api("capture_api", { action: "status" }, {
         Origin: "https://evil.example",
       })
     ).status,
@@ -96,14 +89,13 @@ try {
         {
           action: "capture_settings",
           input: { revision: 0, mode: "system", systemProxy: false },
-        },
-        a
+        }
       )
     ).status,
     409
   )
   assert.equal(
-    (await api("capture_api", { action: "device_save", input: {} }, a)).status,
+    (await api("capture_api", { action: "device_save", input: {} })).status,
     400
   )
   assert.equal(
@@ -117,20 +109,19 @@ try {
             mode: "wireguard",
             systemProxy: false,
           },
-        },
-        a
+        }
       )
     ).status,
     400
   )
   assert.equal(
-    (await api("capture_api", { action: "certificate_install", input: {} }, a))
+    (await api("capture_api", { action: "certificate_install", input: {} }))
       .status,
     400
   )
-  assert.equal((await api("system_enable", {}, a)).status, 403)
+  assert.equal((await api("system_enable", {})).status, 403)
   console.log(
-    "PASS production authentication, shared single capture settings, CSRF rejection, revision conflicts and removed device/tunnel actions"
+    "PASS loopback access without a management session, shared single capture settings, CSRF rejection, revision conflicts and removed device/tunnel actions"
   )
 } finally {
   await service.close()

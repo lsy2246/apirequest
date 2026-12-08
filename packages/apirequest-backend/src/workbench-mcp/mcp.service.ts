@@ -2,6 +2,8 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  NotFoundException,
+  OnApplicationBootstrap,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -26,6 +28,55 @@ import {
 import { McpDomainService } from './domain.service';
 import { workbenchEvents } from '../workbench-events';
 import { capacityLimit } from 'src/capacity/capacity.service';
+import type { Prisma } from 'src/generated/prisma/client';
+
+const proposalPageSize = 20;
+type ProposalAccess = { enabled: boolean; expiresAt: number; epoch: string };
+
+function activeAccess(access: ProposalAccess | undefined, now: number) {
+  return !!access?.enabled && access.expiresAt >= now;
+}
+
+function effectiveStatus(
+  status: string,
+  epoch: string,
+  expiresAt: number,
+  access: ProposalAccess | undefined,
+  now: number,
+) {
+  if (status !== 'pending') return status;
+  if (!activeAccess(access, now) || epoch !== access?.epoch) return 'revoked';
+  return expiresAt < now ? 'expired' : 'pending';
+}
+
+function pendingFilter(access: ProposalAccess, now: number) {
+  return {
+    proposalStatus: 'pending',
+    proposalEpoch: access.epoch,
+    proposalExpiresAt: { gte: new Date(now) },
+  };
+}
+
+function proposalMetadata(value: any) {
+  const { entity, operation, reason } = value.change;
+  const preview = redact(reason);
+  return {
+    proposalStatus: value.status as string,
+    proposalEpoch: value.epoch as string,
+    proposalExpiresAt: new Date(value.expiresAt),
+    proposalSummary: encrypt(
+      JSON.stringify({
+        change: {
+          entity,
+          operation,
+          reason: preview.length > 240 ? `${preview.slice(0, 240)}…` : preview,
+        },
+        automatic: value.automatic,
+        createdAt: value.createdAt,
+      }),
+    ),
+  };
+}
 
 export const MCP_GUIDE = {
   name: 'apirequest-workbench',
@@ -157,12 +208,34 @@ export const MCP_GUIDE = {
 };
 
 @Injectable()
-export class WorkbenchMcpService {
+export class WorkbenchMcpService implements OnApplicationBootstrap {
   constructor(
     private readonly prisma: PrismaService,
     private readonly domain: McpDomainService,
     private readonly config: ConfigService,
   ) {}
+
+  async onApplicationBootstrap() {
+    // Existing approvals are encrypted with the application key. Populate their
+    // summary columns once before accepting requests, in bounded batches.
+    for (;;) {
+      const rows = await this.prisma.workbenchConfig.findMany({
+        where: { kind: 'mcp-proposal', proposalStatus: null },
+        select: { id: true, value: true },
+        take: 10,
+      });
+      if (!rows.length) return;
+      await this.prisma.$transaction(
+        rows.map(({ id, value }) =>
+          this.prisma.workbenchConfig.updateMany({
+            where: { id, proposalStatus: null },
+            data: proposalMetadata(JSON.parse(decrypt(value))),
+          }),
+        ),
+      );
+    }
+  }
+
   private tail = Promise.resolve();
   // 单进程串行化审批和令牌轮换；落库的 applying 状态在崩溃后不会自动重试业务操作。
   private async serial<T>(action: () => Promise<T>): Promise<T> {
@@ -199,10 +272,11 @@ export class WorkbenchMcpService {
   }
   private async save(id: string, uid: string, kind: string, value: any) {
     const encrypted = encrypt(JSON.stringify(value));
+    const summary = kind === 'mcp-proposal' ? proposalMetadata(value) : {};
     await this.prisma.workbenchConfig.upsert({
       where: { id },
-      create: { id, ownerUid: uid, kind, value: encrypted },
-      update: { value: encrypted, revision: { increment: 1 } },
+      create: { id, ownerUid: uid, kind, value: encrypted, ...summary },
+      update: { value: encrypted, revision: { increment: 1 }, ...summary },
     });
     workbenchEvents.publish(uid, 'ai');
     if (kind === 'mcp-proposal' && value.status === 'applied') {
@@ -210,22 +284,111 @@ export class WorkbenchMcpService {
     }
   }
   async state(uid: string) {
-    const access = await this.load(this.accessID(uid), uid, 'mcp-access');
-    const rows = await this.prisma.workbenchConfig.findMany({
-      where: { ownerUid: uid, kind: 'mcp-proposal' },
-      orderBy: { createdOn: 'desc' },
-      take: 100,
-    });
+    const [saved, approvalRequired] = await Promise.all([
+      this.load(this.accessID(uid), uid, 'mcp-access'),
+      this.approvalRequired(uid),
+    ]);
+    const access: ProposalAccess | undefined = saved?.value;
+    const now = Date.now();
+    const enabled = activeAccess(access, now);
+    const pending =
+      enabled && access
+        ? await this.prisma.workbenchConfig.aggregate({
+            where: {
+              ownerUid: uid,
+              kind: 'mcp-proposal',
+              ...pendingFilter(access, now),
+            },
+            _count: true,
+            _min: { proposalExpiresAt: true },
+          })
+        : null;
     return {
-      enabled:
-        access?.value.enabled === true && access.value.expiresAt >= Date.now(),
-      expiresAt: access?.value.expiresAt ?? null,
-      approvalRequired: await this.approvalRequired(uid),
-      proposals: rows.map((row) =>
-        this.publicProposal(JSON.parse(decrypt(row.value)), access?.value),
-      ),
+      enabled,
+      expiresAt: access?.expiresAt ?? null,
+      approvalRequired,
+      pendingCount: pending?._count ?? 0,
+      nextPendingExpiry: pending?._min.proposalExpiresAt?.getTime() ?? null,
       guide: MCP_GUIDE,
     };
+  }
+
+  async listProposals(
+    uid: string,
+    view: 'pending' | 'changes',
+    cursor?: string,
+  ) {
+    const where: Prisma.WorkbenchConfigWhereInput = {
+      ownerUid: uid,
+      kind: 'mcp-proposal',
+    };
+    if (cursor !== undefined) {
+      const [timestamp, id, ...extra] = cursor.split('~');
+      const createdOn = new Date(timestamp);
+      if (
+        !id ||
+        !/^mcp-proposal-[a-f0-9]{64}$/.test(id) ||
+        extra.length ||
+        !Number.isFinite(createdOn.getTime()) ||
+        createdOn.toISOString() !== timestamp
+      )
+        throw new BadRequestException('Invalid proposal cursor');
+      where.AND = [
+        {
+          OR: [{ createdOn: { lt: createdOn } }, { createdOn, id: { lt: id } }],
+        },
+      ];
+    }
+    const saved = await this.load(this.accessID(uid), uid, 'mcp-access');
+    const access: ProposalAccess | undefined = saved?.value;
+    const now = Date.now();
+    const current =
+      access && activeAccess(access, now) ? pendingFilter(access, now) : null;
+    if (view === 'pending' && !current) return { items: [], nextCursor: null };
+    if (current && view === 'pending') Object.assign(where, current);
+    if (current && view === 'changes') where.NOT = current;
+    const rows = await this.prisma.workbenchConfig.findMany({
+      where,
+      orderBy: [{ createdOn: 'desc' }, { id: 'desc' }],
+      take: proposalPageSize + 1,
+      select: {
+        id: true,
+        createdOn: true,
+        proposalStatus: true,
+        proposalEpoch: true,
+        proposalExpiresAt: true,
+        proposalSummary: true,
+      },
+    });
+    const page = rows.slice(0, proposalPageSize);
+    const last = page.at(-1);
+    return {
+      items: page.map((row) => ({
+        ...JSON.parse(decrypt(row.proposalSummary!)),
+        id: row.id,
+        status: effectiveStatus(
+          row.proposalStatus!,
+          row.proposalEpoch!,
+          row.proposalExpiresAt!.getTime(),
+          access,
+          now,
+        ),
+        expiresAt: row.proposalExpiresAt!.getTime(),
+      })),
+      nextCursor:
+        rows.length > proposalPageSize && last
+          ? `${last.createdOn.toISOString()}~${last.id}`
+          : null,
+    };
+  }
+
+  async proposal(uid: string, id: string) {
+    const [saved, access] = await Promise.all([
+      this.load(id, uid, 'mcp-proposal'),
+      this.load(this.accessID(uid), uid, 'mcp-access'),
+    ]);
+    if (!saved) throw new NotFoundException('Proposal not found');
+    return this.publicProposal(saved.value, access?.value);
   }
   async setAccess(uid: string, enabled: boolean) {
     return this.serial(async () => {
@@ -289,19 +452,15 @@ export class WorkbenchMcpService {
     return { data: redact(value), revision: revision(value) };
   }
   private publicProposal(value: any, access?: any) {
-    const status =
-      value.status === 'pending'
-        ? !access?.enabled ||
-          access.expiresAt < Date.now() ||
-          value.epoch !== access.epoch
-          ? 'revoked'
-          : value.expiresAt < Date.now()
-            ? 'expired'
-            : 'pending'
-        : value.status;
     return {
       id: value.id,
-      status,
+      status: effectiveStatus(
+        value.status,
+        value.epoch,
+        value.expiresAt,
+        access,
+        Date.now(),
+      ),
       change: redact(value.change),
       before: value.before,
       after: redact(
@@ -381,7 +540,15 @@ export class WorkbenchMcpService {
       const access = (
         await this.load(this.accessID(user.uid), user.uid, 'mcp-access')
       )?.value;
-      if (this.publicProposal(value, access).status !== 'pending')
+      if (
+        effectiveStatus(
+          value.status,
+          value.epoch,
+          value.expiresAt,
+          access,
+          Date.now(),
+        ) !== 'pending'
+      )
         throw new ConflictException('Proposal is no longer pending');
       if (!approve) {
         value.status = 'rejected';

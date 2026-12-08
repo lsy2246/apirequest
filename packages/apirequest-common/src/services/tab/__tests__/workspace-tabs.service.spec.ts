@@ -315,3 +315,36 @@ describe("WorkspaceTabsService", () => {
     })
   })
 })
+
+
+describe("restoring tabs after a page without an editor", () => {
+  const saved = () => ({
+    lastActiveTabID: "test",
+    orderedDocs: [{ tabID: "test", doc: {
+      type: "request" as const,
+      request: { ...getDefaultRESTRequest(), endpoint: "https://saved.example", preRequestScript: "saved script" },
+      isDirty: true,
+    } }],
+  })
+  it("restores the saved draft instead of merging the initial placeholder over it", () => {
+    const service = makeService()
+    expect(service.loadTabsFromPersistedState(saved(), true)).toBe(false)
+    expect(service.persistableTabState.value).toMatchObject(saved())
+  })
+  it("keeps a request opened by another page and restores the previous drafts beside it", () => {
+    const service = makeService()
+    const tab = service.createNewTab({ type: "request", request: { ...getDefaultRESTRequest(), endpoint: "https://history.example" }, isDirty: false })
+    expect(service.loadTabsFromPersistedState(saved(), true)).toBe(true)
+    expect(service.currentTabID.value).toBe(tab.id)
+    expect(service.persistableTabState.value.orderedDocs).toHaveLength(2)
+    expect(service.persistableTabState.value.orderedDocs[0]).toMatchObject(saved().orderedDocs[0])
+  })
+  it("preserves a real edit made to the initial tab before restoration", () => {
+    const service = makeService()
+    const document = service.getTabRef("test").value.document
+    if (document.type !== "request") throw new Error("Expected request")
+    document.request.endpoint = "https://edited.example"
+    service.loadTabsFromPersistedState(saved(), true)
+    expect(service.getTabRef("test").value.document).toBe(document)
+  })
+})

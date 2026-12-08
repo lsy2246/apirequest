@@ -105,12 +105,13 @@
 </template>
 
 <script setup lang="ts">
+import { InitializationService } from "~/services/initialization.service"
 import { useI18n } from "@composables/i18n";
 import { useReadonlyStream, useStreamSubscriber } from "@composables/stream";
 import { useToast } from "@composables/toast";
 import { useVModel } from "@vueuse/core";
 import * as E from "fp-ts/Either";
-import { computed, nextTick, ref, onUnmounted, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref, onUnmounted, watch } from "vue";
 import { defineActionHandler, invokeAction } from "~/helpers/actions";
 
 import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
@@ -135,6 +136,11 @@ import { getMethodLabelColor } from "~/helpers/rest/labelColoring";
 import { WorkspaceService } from "~/services/workspace.service";
 import { KernelInterceptorService } from "~/services/kernel-interceptor.service";
 import { handleTokenValidation } from "~/helpers/handleTokenValidation";
+
+const HttpCodegenModal = defineAsyncComponent(
+  () => import("~/components/http/CodegenModal.vue")
+)
+
 const t = useI18n()
 const interceptorService = useService(KernelInterceptorService)
 const methods = [
@@ -231,8 +237,18 @@ const inspectionService = useService(InspectionService)
 const tabs = useService(WorkspaceTabsService)
 const workspaceService = useService(WorkspaceService)
 let requestSequence = 0
+const initialization = useService(InitializationService)
 const newSendRequest = async () => {
   if (isTabResponseLoading.value) return
+  if (import.meta.env.VITE_WORKBENCH_WEB) {
+    try {
+      await initialization.waitForRequestContext()
+    } catch {
+      toast.error(t("workbench.local_unavailable"))
+      return
+    }
+    if (isTabResponseLoading.value) return
+  }
   if (newEndpoint.value === "" || /^\s+$/.test(newEndpoint.value)) {
     toast.error(`${t("empty.endpoint")}`)
     return

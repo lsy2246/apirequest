@@ -373,8 +373,19 @@ export class MockRuleService {
     };
   }
 
+  private async requireRuleServer(id: string, uid: string) {
+    const row = await this.prisma.mockServer.findFirst({
+      where: {
+        id, workspaceID: uid, workspaceType: 'USER', deletedAt: null, collectionID: '',
+        ruleSet: { not: Prisma.AnyNull },
+      },
+      select: { id: true },
+    });
+    if (!row) throw new NotFoundException('Mock service not found');
+  }
+
   async logs(id: string, uid: string, skip = 0) {
-    await this.state(id, uid);
+    await this.requireRuleServer(id, uid);
     return this.prisma.$queryRaw<any[]>`
       SELECT id, "requestMethod", "requestPath", "responseStatus", "responseTime", "executedAt",
         ("mockMatch" - 'rawRequestBase64' - 'trace') AS "mockMatch"
@@ -384,7 +395,7 @@ export class MockRuleService {
   }
 
   async log(id: string, uid: string, logID: string) {
-    await this.state(id, uid);
+    await this.requireRuleServer(id, uid);
     const log = await this.prisma.mockServerLog.findFirst({
       where: { id: logID, mockServerID: id },
     });

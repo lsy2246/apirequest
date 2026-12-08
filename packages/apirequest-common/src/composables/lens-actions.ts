@@ -3,7 +3,6 @@ import { useClipboard } from "./clipboard"
 import { refAutoReset } from "@vueuse/core"
 import { computed, ComputedRef, ref, Ref, watch } from "vue"
 
-import jsonToLanguage from "~/helpers/utils/json-to-language"
 import { platform } from "~/platform"
 import IconCheck from "~icons/lucide/check"
 import IconCopy from "~icons/lucide/copy"
@@ -21,7 +20,7 @@ export function useCopyInterface(responseBodyText: Ref<string>) {
   const { copy } = useClipboard()
   const copyInterface = async (targetLanguage: string) => {
     try {
-      const res = await jsonToLanguage(targetLanguage, responseBodyText.value)
+      const res = await (await import("~/helpers/utils/json-to-language")).default(targetLanguage, responseBodyText.value)
       if (await copy(res.lines.join("\n"))) copyInterfaceIcon.value = IconCheck
     } catch {
       toast.error(t("error.copy_failed"))

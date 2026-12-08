@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import * as E from "fp-ts/Either"
-import { refreshHistory } from ".."
+import { ensureHistoryEntries, refreshHistory } from ".."
 import {
   hasErrorFetchingHistoryStoreStatus,
   isFetchingHistoryStoreStatus,
@@ -39,6 +39,16 @@ beforeEach(() => {
 })
 
 describe("history refresh", () => {
+  it("checks recording status at startup and fetches entries on first use", async () => {
+    await refreshHistory(false)
+    expect(isHistoryStoreEnabled.value).toBe(true)
+    expect(mocks.entries).not.toHaveBeenCalled()
+
+    await ensureHistoryEntries()
+    await ensureHistoryEntries()
+    expect(mocks.entries).toHaveBeenCalledOnce()
+  })
+
   it("reports unavailable status as an error and retries without losing existing entries", async () => {
     isHistoryStoreEnabled.value = true
     mocks.status.mockRejectedValueOnce(new Error("Offline"))

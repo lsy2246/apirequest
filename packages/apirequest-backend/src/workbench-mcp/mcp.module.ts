@@ -8,6 +8,9 @@ import { PublishedDocsModule } from 'src/published-docs/published-docs.module';
 import { McpDomainService } from './domain.service';
 import { WorkbenchMcpService } from './mcp.service';
 import { WorkbenchAutomationService } from './automation.service';
+import { WorkbenchCloudSync } from './workbench-cloud-sync';
+import { WorkbenchLoadTests } from './workbench-load-tests';
+import { WorkbenchSockets } from './workbench-sockets';
 import { WorkbenchMcpController } from './mcp.controller';
 import { WorkbenchDataSyncService } from './data-sync.service';
 import { WorkspaceIndexService } from './workspace-index.service';
@@ -23,6 +26,9 @@ import { WorkbenchRequestCasesService } from './request-cases.service';
     PublishedDocsModule,
   ],
   providers: [
+    WorkbenchSockets,
+    WorkbenchLoadTests,
+    WorkbenchCloudSync,
     WorkspaceIndexService,
     WorkbenchDataSyncService,
     McpDomainService,

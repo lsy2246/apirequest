@@ -268,6 +268,13 @@
 </template>
 
 <script setup lang="ts">
+import { restCollectionStore } from "~/newstore/collections"
+import { getRESTCollectionInheritedProps } from "~/newstore/collections"
+import { useRouter } from "vue-router"
+import { makeCollection } from "@apirequest/data"
+import { combineScriptsWithIIFE } from "@apirequest/js-sandbox/scripting"
+import { workbenchSchedulesAvailable } from "~/helpers/workbench-mcp"
+import { submitBackendRun } from "~/helpers/test-runner/backend-run"
 import AutomationRunControls from "~/components/workbench/AutomationRunControls.vue"
 import { useI18n } from "@composables/i18n"
 import { HoppCollection } from "@apirequest/data"
@@ -419,7 +426,43 @@ const showResult = computed(() => {
     tab.value.document.status === "error"
   )
 })
+const runnerRouter = useRouter()
+const submittingBackendRun = ref(false)
 const runTests = async () => {
+  if (workbenchSchedulesAvailable()) {
+    if (submittingBackendRun.value) return
+    submittingBackendRun.value = true
+    try {
+      const document = tab.value.document
+      const { ensureRemoteCollection } = await import("~/helpers/remote-collections")
+      const collection = await ensureRemoteCollection(document.collection)
+      const inherited = getRESTCollectionInheritedProps(
+        document.collectionID, restCollectionStore.value.state, document.collectionType
+      )
+      const root = makeCollection({
+        name: collection.name,
+        id: collection.id,
+        description: null,
+        requests: [],
+        auth: inherited?.auth ?? collection.auth,
+        headers: inherited?.headers ?? collection.headers,
+        variables: inherited?.ancestorVariables ?? [],
+        preRequestScript: combineScriptsWithIIFE(inherited?.ancestorPreRequestScripts ?? []),
+        testScript: combineScriptsWithIIFE(inherited?.ancestorTestScripts ?? []),
+        folders: [collection],
+      })
+      const submitted = await submitBackendRun(root, {
+        ...document.config,
+        selectedRequestIDs: document.selectedRequestRefIds,
+      })
+      await runnerRouter.push({ path: "/automation", query: { run: submitted.id } })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("workbench.report_save_failed"))
+    } finally {
+      submittingBackendRun.value = false
+    }
+    return
+  }
   await startRunnerTab(tab.value).catch(() =>
     toast.error(t("workbench.report_save_failed"))
   )

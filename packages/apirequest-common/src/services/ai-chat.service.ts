@@ -3234,7 +3234,7 @@ export class AIChatService extends Service {
         updated += 1
         // A tab already showing this request would otherwise keep (and later
         // re-save) the stale version.
-        this.refreshBoundTabs(
+        await this.refreshBoundTabs(
           {
             originLocation: "user-collection",
             folderPath: path,
@@ -3259,12 +3259,13 @@ export class AIChatService extends Service {
    * Shows an updated request in the tab bound to it. A tab with unsaved edits
    * is left alone: overwriting it would silently discard them.
    */
-  private refreshBoundTabs(
+  private async refreshBoundTabs(
     saveContext: HoppTabSaveContext,
     request: HoppRESTRequest,
     keptTabs: string[]
   ) {
     for (const tab of this.tabService.getTabsRefWithSaveContext(saveContext)) {
+      await this.tabService.ensureTabLoaded(tab.value.id)
       const document = tab.value.document
       if (document.type !== "request") continue
       if (document.isDirty) {
@@ -3965,11 +3966,12 @@ export class AIChatService extends Service {
    * Mirrors a saved request's new description onto any open tab bound to it
    * (as the Documentation modal does), without changing the tab's dirty state.
    */
-  private syncOpenTabDescription(
+  private async syncOpenTabDescription(
     saveContext: HoppTabSaveContext,
     description: string
   ) {
     for (const tab of this.tabService.getTabsRefWithSaveContext(saveContext)) {
+      await this.tabService.ensureTabLoaded(tab.value.id)
       const document = tab.value.document
       if (document.type !== "request" && document.type !== "gql-request") {
         continue
@@ -4025,7 +4027,7 @@ export class AIChatService extends Service {
             ...await ensureRemoteRequest(stored),
             description,
           })
-          this.syncOpenTabDescription(ctx, description)
+          await this.syncOpenTabDescription(ctx, description)
           return `📝 ${verb} the request's documentation (saved).`
         }
       }
@@ -4052,7 +4054,7 @@ export class AIChatService extends Service {
     const request = await ensureRemoteRequest(lookup.found.request)
     // Replaced wholesale by the store — always send the full request.
     editRESTRequest(folderPath, requestIndex, { ...request, description })
-    this.syncOpenTabDescription(
+    await this.syncOpenTabDescription(
       {
         originLocation: "user-collection",
         folderPath,

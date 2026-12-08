@@ -1,7 +1,7 @@
 <template>
   <div class="api-workbench flex h-screen w-screen">
     <WorkbenchDataSyncAuto
-      v-if="!localConnectionBlocked && isLocalWorkbench()"
+      v-if="!webBuild && !localConnectionBlocked && isLocalWorkbench()"
     />
     <Splitpanes class="no-splitter" :dbl-click-splitter="false" horizontal>
       <Pane v-if="bannerContent" style="height: auto">
@@ -53,12 +53,13 @@
                   </div>
                   <RouterView
                     v-else
-                    v-slot="{ Component }"
+                    v-slot="{ Component, route }"
                     class="flex min-w-0 flex-1"
                   >
-                    <Transition name="fade" mode="out-in" appear>
-                      <component :is="Component" />
-                    </Transition>
+                    <KeepAlive :max="6">
+                      <component v-if="retainedPages.has(route.path)" :is="Component" :key="route.path" />
+                    </KeepAlive>
+                    <component v-if="!retainedPages.has(route.path)" :is="Component" />
                   </RouterView>
                   <!-- 环境编辑动作由同一个实例处理，切换页面时仍可从请求中打开编辑弹窗。 -->
                   <Teleport
@@ -86,7 +87,11 @@
       </Pane>
     </Splitpanes>
     <AppActionHandler />
-    <AppSpotlight :show="showSearch" @hide-modal="showSearch = false" />
+    <AppSpotlight
+      v-if="searchOpened"
+      :show="showSearch"
+      @hide-modal="showSearch = false"
+    />
 
     <!-- Let additional stuff be registered -->
     <template
@@ -99,7 +104,8 @@
 </template>
 
 <script setup lang="ts">
-import WorkbenchDataSyncAuto from "~/components/workbench/DataSyncAuto.vue";
+import { defineAsyncComponent } from "vue"
+
 import { useSetting } from "@composables/settings";
 import { breakpointsTailwind, useBreakpoints } from "@vueuse/core";
 import { useService } from "dioc/vue";
@@ -121,6 +127,7 @@ import { SpotlightService } from "~/services/spotlight";
 import { UIExtensionService } from "~/services/ui-extension.service";
 
 const router = useRouter()
+const retainedPages = new Set(["/", "/history", "/ai-access", "/automation", "/mock", "/capture"])
 const environmentManagerTarget = shallowRef<HTMLElement | null>(null)
 provide(environmentManagerTargetKey, environmentManagerTarget)
 // 顶栏移除后，实例公告仍由布局持有，避免丢失独立于导航的通知。
@@ -136,6 +143,7 @@ const localConnectionBlocked = computed(
 )
 
 const showSearch = ref(false)
+const searchOpened = ref(false)
 
 const expandNavigation = useSetting("EXPAND_NAVIGATION")
 const columnLayout = useSetting("COLUMN_LAYOUT")
@@ -153,6 +161,12 @@ const rootExtensionComponents = uiExtensionService.rootUIExtensionComponents
 const HAS_OPENED_SPOTLIGHT = useSetting("HAS_OPENED_SPOTLIGHT")
 
 // Fixed per platform; a platform that can't chat skips the assistant entirely.
+const webBuild = import.meta.env.VITE_WORKBENCH_WEB
+const AppSpotlight = defineAsyncComponent(
+  () => import("~/components/app/spotlight/index.vue")
+)
+const WorkbenchDataSyncAuto = defineAsyncComponent(() => import("~/components/workbench/DataSyncAuto.vue"))
+const AichatAssistant = defineAsyncComponent(() => import("~/components/aichat/Assistant.vue"))
 const hasAIChat = !!platform.experiments?.aiExperiments?.chat
 
 onBeforeMount(() => {
@@ -183,6 +197,7 @@ defineActionHandler("modals.search.toggle", (_, trigger) => {
   })
 
   showSearch.value = !showSearch.value
+  if (showSearch.value) searchOpened.value = true
   !HAS_OPENED_SPOTLIGHT.value && toggleSetting("HAS_OPENED_SPOTLIGHT")
 })
 

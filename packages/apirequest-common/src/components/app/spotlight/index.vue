@@ -89,7 +89,7 @@
 import { useI18n } from "@composables/i18n";
 import { useService } from "dioc/vue";
 import { isEqual } from "lodash-es";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { platform } from "~/platform";
 import { HoppSpotlightSessionEventData } from "~/platform/analytics";
 import { SpotlightSearchState, SpotlightSearcherResult, SpotlightService } from "~/services/spotlight";
@@ -159,8 +159,10 @@ watch(
       stopSearchSession.value = undefined
       searchSession.value = undefined
     }
-  }
+  },
+  { immediate: true }
 )
+onBeforeUnmount(() => stopSearchSession.value?.())
 
 function runAction(searcherID: string, result: SpotlightSearcherResult) {
   spotlightService.selectSearchResult(searcherID, result)
@@ -267,8 +269,10 @@ function newUseArrowKeysForNavigation() {
       } else {
         window.removeEventListener("keydown", handleKeyPress)
       }
-    }
+    },
+    { immediate: true }
   )
+  onBeforeUnmount(() => window.removeEventListener("keydown", handleKeyPress))
 
   return { selectedEntry }
 }

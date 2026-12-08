@@ -61,6 +61,11 @@ function fixture(required?: boolean) {
   const prisma = {
     workbenchConfig: {
       findFirst: jest.fn(async ({ where }) => rows.get(where.id) ?? null),
+      findMany: jest.fn(async (): Promise<any[]> => []),
+      aggregate: jest.fn(async () => ({
+        _count: 0,
+        _min: { proposalExpiresAt: null as Date | null },
+      })),
       count: jest.fn(
         async () =>
           [...rows.values()].filter((row) => row.kind === 'mcp-proposal')
@@ -68,7 +73,7 @@ function fixture(required?: boolean) {
       ),
       upsert: jest.fn(async ({ where, create, update }) => {
         const previous = rows.get(where.id);
-        const row = previous ? { ...previous, value: update.value } : create;
+        const row = previous ? { ...previous, ...update } : create;
         rows.set(where.id, structuredClone(row));
         return row;
       }),
@@ -101,7 +106,7 @@ function fixture(required?: boolean) {
       uid,
       epoch,
     );
-  return { service, domain, rows, propose };
+  return { service, domain, rows, propose, prisma };
 }
 
 describe('workbench approval policy', () => {
@@ -178,5 +183,56 @@ describe('workbench approval policy', () => {
     });
     await expect(propose(cases[2])).rejects.toThrow('MCP access is disabled');
     expect(domain.execute).not.toHaveBeenCalled();
+  });
+});
+
+describe('AI Access reads', () => {
+  it('counts current pending proposals without fetching proposal values', async () => {
+    const { service, prisma } = fixture();
+    const expiresAt = new Date(Date.now() + 30_000);
+    prisma.workbenchConfig.aggregate.mockResolvedValueOnce({
+      _count: 1,
+      _min: { proposalExpiresAt: expiresAt },
+    });
+    expect(await service.state(uid)).toMatchObject({
+      enabled: true,
+      pendingCount: 1,
+      nextPendingExpiry: expiresAt.getTime(),
+    });
+    expect(prisma.workbenchConfig.findMany).not.toHaveBeenCalled();
+    expect(prisma.workbenchConfig.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          proposalStatus: 'pending',
+          proposalEpoch: epoch,
+        }),
+      }),
+    );
+  });
+
+  it('returns summaries for a bounded history page and reads full data only by ID', async () => {
+    const { service, prisma, propose, rows } = fixture(false);
+    const applied = await propose(cases[4]);
+    const row = rows.get(applied.id);
+    prisma.workbenchConfig.findMany.mockResolvedValueOnce([
+      { ...row, createdOn: new Date() },
+    ]);
+    const history = await service.listProposals(uid, 'changes');
+    expect(history).toMatchObject({
+      items: [{ id: applied.id, status: 'applied' }],
+      nextCursor: null,
+    });
+    expect(history.items[0]).not.toHaveProperty('after');
+    expect(history.items[0].change).not.toHaveProperty('data');
+    expect(prisma.workbenchConfig.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        take: 21,
+        select: expect.not.objectContaining({ value: true }),
+      }),
+    );
+    expect(await service.proposal(uid, applied.id)).toMatchObject({
+      id: applied.id,
+      after: { title: 'Collection' },
+    });
   });
 });

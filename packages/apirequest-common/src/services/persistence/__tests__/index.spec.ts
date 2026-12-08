@@ -155,6 +155,46 @@ describe("workspace tab refresh persistence", () => {
     flush(new Event("pagehide"))
     expect(Store.set).not.toHaveBeenCalled()
   })
+  it("skips traversal of a restored background runner and persists subsequent edits", async () => {
+    const saved = { lastActiveTabID: "a", orderedDocs: [
+      { tabID: "a", doc: { type: "request", request: getDefaultRESTRequest(), isDirty: false } },
+      { tabID: "b", doc: {
+        type: "test-runner", collectionType: "my-collections", collection: fixture(),
+        request: null, response: null, isDirty: false, status: "stopped",
+        config: { delay: 0, iterations: 1, keepVariableValues: false, persistResponses: false, stopOnError: false },
+        testRunnerMeta: { totalRequests: 0, completedRequests: 0, totalTests: 0, passedTests: 0, failedTests: 0, totalTime: 0 },
+      } },
+    ] }
+    vi.mocked(Store.get).mockResolvedValue(E.right(saved))
+    const state = ref(saved)
+    const requests = vi.fn(() => [getDefaultRESTRequest()])
+    const persistence = service()
+    persistence.workspaceTabsService = {
+      persistableTabState: state,
+      loadTabsFromPersistedState(restored: typeof saved) {
+        Object.defineProperty(restored.orderedDocs[1].doc.collection!, "requests", { get: requests })
+        state.value = restored
+      },
+    }
+    const listen = vi.spyOn(window, "addEventListener")
+    await persistence.setupWorkspaceTabsPersistence()
+    listeners.push(listen.mock.calls.find(([name]) => name === "pagehide")![1] as EventListener)
+    listen.mockRestore()
+    expect(requests).not.toHaveBeenCalled()
+
+    state.value.lastActiveTabID = "b"
+    await nextTick()
+    expect(requests).toHaveBeenCalled()
+    vi.mocked(Store.set).mockClear()
+    const collection = state.value.orderedDocs[1].doc.collection!
+    collection.name = "Edited after opening"
+    await vi.advanceTimersByTimeAsync(600)
+    expect(Store.set).toHaveBeenCalledWith(STORE_NAMESPACE, STORE_KEYS.REST_TABS,
+      expect.objectContaining({ orderedDocs: [
+        expect.objectContaining({ tabID: "a" }),
+        expect.objectContaining({ tabID: "b", doc: expect.objectContaining({ collection }) }),
+      ] }))
+  })
   it("keeps a dirty request with a retired editor panel and saves the next selection", async () => {
     const doc = { type: "request", request: getDefaultRESTRequest(), isDirty: true }
     const saved = { lastActiveTabID: "b", orderedDocs: [
