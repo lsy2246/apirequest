@@ -6,13 +6,16 @@ import type { CaptureFirstPageData } from "~/helpers/workbench-capture"
 const mocks = vi.hoisted(() => ({
   prepared: undefined as CaptureFirstPageData | undefined,
   load: vi.fn(),
+  query: {} as Record<string, string>,
 }))
+vi.mock("vue-router", () => ({ useRoute: () => ({ query: mocks.query }) }))
 vi.mock("~/helpers/workbench-page-data", () => ({ takeWorkbenchPageData: () => mocks.prepared }))
 vi.mock("~/helpers/workbench-capture", () => ({ loadCaptureFirstPage: mocks.load }))
 vi.mock("~/composables/i18n", () => ({ useI18n: () => (key: string) => key }))
 vi.mock("~/composables/workbenchLive", () => ({ provideWorkbenchLive: vi.fn() }))
 vi.mock("~/components/capture/Workbench.vue", () => ({ default: {
-  props: ["initialData"], template: '<section data-workbench>{{ initialData.page.total }}</section>',
+  props: ["initialData", "initialTool"],
+  template: '<section data-workbench :data-tool="initialTool">{{ initialData.page.total }}</section>',
 } }))
 let app: App | undefined
 let root: HTMLElement
@@ -29,6 +32,7 @@ function mount() {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.prepared = undefined
+  mocks.query = {}
 })
 afterEach(() => app?.unmount())
 
@@ -37,6 +41,14 @@ it("mounts the prepared workbench immediately and avoids a duplicate initial rea
   mount()
   expect(root.querySelector("[data-workbench]")?.textContent).toContain("3")
   expect(root.textContent).not.toContain("system_loading")
+  expect(mocks.load).not.toHaveBeenCalled()
+})
+
+it.each(["system", "rules"])("opens the linked capture tool %s with the prepared page", (tool) => {
+  mocks.query = { tool }
+  mocks.prepared = ready
+  mount()
+  expect(root.querySelector("[data-workbench]")?.getAttribute("data-tool")).toBe(tool)
   expect(mocks.load).not.toHaveBeenCalled()
 })
 

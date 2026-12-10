@@ -364,7 +364,7 @@ export default defineConfig({
           urlPattern: ({ request, url }) => request.mode === "navigate" &&
             !/^\/(?:v1|graphql|mock|health|assets)(?:\/|$)/.test(url.pathname),
           handler: "NetworkFirst",
-          options: { cacheName: "apirequest-pages", fetchOptions: { cache: "no-store" } },
+          options: { cacheName: "apirequest-pages" },
         }],
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 15728640, // 15 MB
@@ -441,11 +441,36 @@ export default defineConfig({
               pageAssets[page === "index" ? "/" : `/${page}`] = [...assets]
             }
           }
+          const publishedDocsApi = JSON.stringify(ENV.VITE_BACKEND_API_URL ?? "")
+            .replace(/</g, "\\u003c")
           const preloadPage = `<script>(() => {
             const pages = ${JSON.stringify(pageAssets)}
             let path = location.pathname.replace(/\\/$/, "") || "/"
             if (path === "/load-test") path = "/"
-            if (/^\\/view\\/[^/]+\\/[^/]+$/.test(path)) path = "/view/_id/_version"
+            const publishedDoc = /^\\/view\\/([^/]+)\\/([^/]+)$/.exec(path)
+            if (publishedDoc) {
+              path = "/view/_id/_version"
+              document.documentElement.setAttribute("data-workbench-document", "")
+              document.title = "API Request • 接口文档"
+              try {
+                const api = globalThis.import_meta_env?.VITE_BACKEND_API_URL ?? ${publishedDocsApi}
+                const slug = encodeURIComponent(decodeURIComponent(publishedDoc[1]))
+                const version = encodeURIComponent(decodeURIComponent(publishedDoc[2]))
+                const base = new URL(api.replace(/\\/$/, "") + "/published-docs/" + slug + "/" + version, location.href).href
+                const preload = suffix => {
+                  const url = base + suffix
+                  const response = fetch(url)
+                  response.catch(() => {})
+                  return { url, response }
+                }
+                const sections = new URLSearchParams(location.search).getAll("section")
+                window.__WORKBENCH_PUBLISHED_DOCUMENT__ = {
+                  outline: preload("/outline"),
+                  section: sections.length === 1 && sections[0]
+                    ? preload("/sections/" + encodeURIComponent(sections[0])) : undefined,
+                }
+              } catch {}
+            }
             for (const file of pages[path] || pages["/_"] || []) {
               const link = document.createElement("link")
               link.rel = "modulepreload"

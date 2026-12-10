@@ -37,3 +37,28 @@ it('paginates past 100 load reports even when their creation times are the same'
     take: 101,
   });
 });
+
+it('reads an MCP report page directly at its requested offset', async () => {
+  const rows = ['102', '101', '100'].map((suffix) => {
+    const id = `load:${suffix}`;
+    return { id, value: JSON.stringify({ id, status: 'completed', load: {} }) };
+  });
+  const findMany = jest.fn().mockResolvedValue(rows);
+  const service = new WorkbenchLoadTests(
+    { workbenchConfig: { findMany } } as any,
+    {} as any,
+    {} as any,
+  );
+
+  const page = await service.listByOffset('owner', 2, 100);
+  expect(page.items).toEqual(rows.slice(0, 2).map(({ id }) => ({
+    id, status: 'completed', backendStored: true,
+  })));
+  expect(page.nextOffset).toBe(102);
+  expect(findMany).toHaveBeenCalledWith({
+    where: { ownerUid: 'owner', kind: 'load_test_report' },
+    orderBy: [{ createdOn: 'desc' }, { id: 'desc' }],
+    skip: 100,
+    take: 3,
+  });
+});

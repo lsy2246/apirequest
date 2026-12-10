@@ -69,44 +69,8 @@
         </span>
 
         <div class="flex flex-wrap gap-2 items-center">
-          <template v-if="platform.localDesktop && currentCollection">
-            <HoppButtonSecondary
-              :label="
-                t(
-                  publishingLocal && localPublicationAction === 'publish'
-                    ? 'ui_detail.publishing'
-                    : 'documentation.publish.button'
-                )
-              "
-              :disabled="publishingLocal"
-              :loading="publishingLocal && localPublicationAction === 'publish'"
-              outline
-              @click="publishLocal"
-            />
-            <HoppButtonSecondary
-              v-if="publishedLink"
-              :label="t('action.copy_link')"
-              outline
-              @click="copyLocalLink"
-            />
-            <HoppButtonSecondary
-              v-if="publishedLink"
-              :label="
-                t(
-                  publishingLocal && localPublicationAction === 'unpublish'
-                    ? 'ui_detail.unpublishing'
-                    : 'action.unpublish'
-                )
-              "
-              :disabled="publishingLocal"
-              :loading="
-                publishingLocal && localPublicationAction === 'unpublish'
-              "
-              @click="unpublishLocal"
-            />
-          </template>
           <div
-            v-if="!platform.localDesktop && currentCollection && collectionID"
+            v-if="!publishingInWorkbench && !platform.localDesktop && currentCollection && collectionID"
           >
             <!-- Publish Button - when not published -->
             <HoppButtonSecondary
@@ -275,7 +239,7 @@
   </HoppSmartModal>
 
   <CollectionsDocumentationPublishDocModal
-    v-if="!platform.localDesktop && currentCollection && collectionID"
+    v-if="!publishingInWorkbench && !platform.localDesktop && currentCollection && collectionID"
     :show="showPublishModal"
     :collection-i-d="collectionID"
     :collection-title="
@@ -299,7 +263,6 @@
 import { useClipboard } from "~/composables/clipboard"
 import { WorkspaceType } from "~/helpers/backend/enums"
 import { getWebBackend } from "~/platform/web-backend"
-import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { ref, computed, watch, nextTick, onUnmounted, markRaw } from "vue"
 import { useI18n } from "~/composables/i18n"
 import { useToast } from "~/composables/toast"
@@ -377,6 +340,7 @@ const props = withDefaults(
   }
 )
 const documentationService = useService(DocumentationService)
+const publishingInWorkbench = import.meta.env.VITE_WORKBENCH_WEB || platform.localDesktop
 const restTabs = useService(WorkspaceTabsService)
 /**
  * Mirrors a saved documentation description onto any open tabs of the request —
@@ -526,71 +490,6 @@ onUnmounted(() => { collectionLoadRevision++ })
 const currentCollection = computed(() =>
   (showAllDocumentation.value ? fullCollectionData.value : null) ?? props.collection
 )
-const publishedLink = ref<string | null>(null)
-const publishingLocal = ref(false)
-const localPublicationAction = ref<"publish" | "unpublish">("publish")
-const localCollectionID = computed(
-  () => currentCollection.value?.id ?? currentCollection.value?._ref_id
-)
-if (platform.localDesktop) {
-  watch(
-    localCollectionID,
-    async (id, _previous, onCleanup) => {
-      let current = true
-      onCleanup(() => {
-        current = false
-      })
-      publishedLink.value = null
-      if (!id) return
-      try {
-        const link = await workbenchMcpAPI<string | null>(
-          `documentation/${encodeURIComponent(id)}/link`
-        )
-        if (current) publishedLink.value = link
-      } catch (error) {
-        console.error(error)
-      }
-    },
-    { immediate: true }
-  )
-}
-async function publishLocal() {
-  const id = localCollectionID.value
-  if (!id || !currentCollection.value || publishingLocal.value) return
-  localPublicationAction.value = "publish"
-  publishingLocal.value = true
-  try {
-    publishedLink.value = await workbenchMcpAPI<string>(
-      `documentation/${encodeURIComponent(id)}/publish`,
-      {
-        title: currentCollection.value.name,
-      }
-    )
-    await copyLocalLink()
-  } catch {
-    toast.error(t("error.something_went_wrong"))
-  } finally {
-    publishingLocal.value = false
-  }
-}
-async function copyLocalLink() {
-  if (!publishedLink.value) return
-  await copyText(publishedLink.value)
-}
-async function unpublishLocal() {
-  const id = localCollectionID.value
-  if (!id || publishingLocal.value) return
-  localPublicationAction.value = "unpublish"
-  publishingLocal.value = true
-  try {
-    await workbenchMcpAPI(`documentation/${encodeURIComponent(id)}/unpublish`)
-    publishedLink.value = null
-  } catch {
-    toast.error(t("error.something_went_wrong"))
-  } finally {
-    publishingLocal.value = false
-  }
-}
 const handleToggleAllDocumentation = async () => {
   if (showAllDocumentation.value) {
     resetFullDocumentation()

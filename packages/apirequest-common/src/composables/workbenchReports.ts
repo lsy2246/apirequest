@@ -75,6 +75,11 @@ export type WorkbenchReport = {
   status?: "running" | "completed" | "stopped" | "interrupted"
   load?: LoadTestReport
 }
+export type WorkbenchLoadReportPage = {
+  items: WorkbenchReport[]
+  nextCursor: string | null
+}
+
 const reports = ref<WorkbenchReport[]>([])
 const storageError = ref("")
 let ready: Promise<void> | undefined

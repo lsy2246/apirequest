@@ -3,19 +3,25 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 const fixture = vi.hoisted(() => ({
   storage: new Map<string, unknown>(),
   records: new Map<string, Record<string, unknown>>(),
+  tokens: [] as { id: string; name: string; permissions: { resource: string; access: string }[] }[],
   replies: new Map<string, (value: unknown) => void>(),
   listener: undefined as
     | undefined
     | ((event: {
-        payload: { id: string; name: string; args: Record<string, unknown> }
+        payload: { id: string; name: string; args: Record<string, unknown>; tokenId?: string }
       }) => void),
   apply: vi.fn(),
+  mockRuleAPI: vi.fn(),
+  capture: vi.fn(),
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, payload: any) => {
     if (command === "workbench_mcp_reply")
       fixture.replies.get(payload.id)?.(payload)
-    if (command === "workbench_mcp_access") return { enabled: true }
+    if (command === "workbench_mcp_access") {
+      if (payload?.delete) fixture.tokens = fixture.tokens.filter(({ id }) => id !== payload.delete)
+      return { enabled: fixture.tokens.length > 0, tokens: structuredClone(fixture.tokens) }
+    }
   }),
 }))
 vi.mock("@tauri-apps/api/event", () => ({
@@ -27,6 +33,12 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("~/services/workbench-realtime.service", () => ({
   notifyWorkbenchChange: vi.fn(),
 }))
+vi.mock("../mockServer/rules", () => ({ mockRuleAPI: fixture.mockRuleAPI }))
+vi.mock("../workbench-capture", () => ({ captureWorkbenchAPI: fixture.capture }))
+vi.mock("../native-workbench-history", () => ({ nativeHistory: vi.fn() }))
+vi.mock("~/composables/workbenchReports", () => ({ useWorkbenchReports: vi.fn() }))
+vi.mock("~/composables/workbenchRequestCases", () => ({ useWorkbenchRequestCases: vi.fn() }))
+vi.mock("~/newstore/settings", () => ({ bulkApplySettings: vi.fn(), settingsStore: { value: {} } }))
 vi.mock("../native-workbench-config", async () => {
   const { z } = await import("zod")
   return {
@@ -64,9 +76,18 @@ import { nativeMcpAPI, startNativeMcp } from "../native-workbench-mcp"
 beforeAll(startNativeMcp)
 beforeEach(() => {
   fixture.storage.clear()
+  fixture.tokens = [{
+    id: "scope-1",
+    name: "Desktop assistant",
+    permissions: ["documentation", "websocket", "collection", "mock", "capture_record", "capture_settings"].map(
+      (resource) => ({ resource, access: resource === "capture_record" ? "read" : "write" })
+    ),
+  }]
   fixture.records.clear()
   fixture.replies.clear()
   fixture.apply.mockReset()
+  fixture.mockRuleAPI.mockReset()
+  fixture.capture.mockReset()
   fixture.records.set("documentation:existing", {
     id: "existing",
     title: "Document",
@@ -85,7 +106,7 @@ beforeEach(() => {
     }
   )
 })
-function propose(change: Record<string, unknown>, key = crypto.randomUUID()) {
+function call(name: string, args: Record<string, unknown>, tokenId = "scope-1") {
   const id = crypto.randomUUID()
   return new Promise<any>((resolve, reject) => {
     fixture.replies.set(id, (reply: any) => {
@@ -95,11 +116,15 @@ function propose(change: Record<string, unknown>, key = crypto.randomUUID()) {
     fixture.listener!({
       payload: {
         id,
-        name: "workbench_propose_change",
-        args: { ...change, reason: "Approval regression", idempotencyKey: key },
+        name,
+        args,
+        tokenId,
       },
     })
   })
+}
+function propose(change: Record<string, unknown>, key = crypto.randomUUID()) {
+  return call("workbench_propose_change", { ...change, reason: "Approval regression", idempotencyKey: key })
 }
 const cases = [
   {
@@ -177,4 +202,56 @@ describe("native approval policy", () => {
       status: "failed",
     })
   })
+})
+
+
+describe("expanded desktop MCP resources", () => {
+  it("creates a static Mock after approval when the switch is enabled", async () => {
+    await nativeMcpAPI("approval-policy", { required: true })
+    fixture.mockRuleAPI.mockResolvedValue({ id: "native-mock-1" })
+    const result = await propose({ entity: "mock", operation: "create", data: { name: "Preview Mock" } })
+    expect(result).toMatchObject({ automatic: false, status: "pending" })
+    expect(fixture.mockRuleAPI).not.toHaveBeenCalled()
+    const applied = await nativeMcpAPI(`proposals/${result.id}/decision`, { approve: true })
+    expect(applied).toMatchObject({ status: "applied", result: { id: "native-mock-1" } })
+    expect(fixture.mockRuleAPI).toHaveBeenCalledExactlyOnceWith("", { name: "Preview Mock" })
+  })
+
+  it("applies an authorized Mock change once when approval is disabled", async () => {
+    await nativeMcpAPI("approval-policy", { required: false })
+    fixture.mockRuleAPI.mockResolvedValue({ id: "native-mock-1" })
+    const change = { entity: "mock", operation: "create", data: { name: "Direct Mock" } }
+    const key = "direct-mock-edit"
+    const result = await propose(change, key)
+    expect(result).toMatchObject({ status: "applied", automatic: true, result: { id: "native-mock-1" } })
+    expect(await propose(change, key)).toEqual(result)
+    expect(fixture.mockRuleAPI).toHaveBeenCalledExactlyOnceWith("", { name: "Direct Mock" })
+  })
+
+  it("filters captured payloads out of record reads and refuses execution proposals", async () => {
+    fixture.capture.mockResolvedValue({ id: "record-1", method: "GET", status: 200, requestBody: "private body", requestHeaders: [["Authorization", "secret"]], url: "https://example.com/?token=private" })
+    const result = await call("workbench_get", { entity: "capture_record", id: "record-1", scope: "session-1" })
+    expect(result).toMatchObject({ data: { id: "record-1", method: "GET", status: 200, session: "session-1" } })
+    expect(JSON.stringify(result)).not.toMatch(/Authorization|private|secret/)
+    await expect(propose({ entity: "capture_settings", id: "workspace", operation: "update", data: { recording: true } })).rejects.toThrow()
+    expect(fixture.capture.mock.calls.filter(([path]) => path === "/record")).toHaveLength(0)
+  })
+});
+
+it("enforces desktop read scopes and revokes just the selected token's pending proposal", async () => {
+  fixture.tokens.push({ id: "scope-2", name: "Reader", permissions: [{ resource: "documentation", access: "read" }] })
+  const pending = await propose({ entity: "documentation", operation: "delete", id: "existing" })
+  await expect(call("workbench_get", { entity: "documentation", id: "existing" }, "scope-2"))
+    .resolves.toMatchObject({ id: "existing" })
+  await expect(call("workbench_get", { entity: "websocket", id: "existing" }, "scope-2"))
+    .rejects.toThrow("does not have read access")
+  await expect(call("workbench_propose_change", { entity: "documentation" }, "scope-2"))
+    .rejects.toThrow("does not have write access")
+  await expect(call("workbench_change_status", { proposalID: pending.id }, "scope-2")).rejects.toThrow("Proposal does not exist")
+  await nativeMcpAPI("tokens/scope-1/delete", {})
+  await expect(call("workbench_help", {})).rejects.toThrow("token is invalid")
+  await expect(call("workbench_help", {}, "scope-2")).resolves.toMatchObject({ entities: ["documentation"] })
+  await expect(nativeMcpAPI(`proposals/${pending.id}/decision`, { approve: true }))
+    .resolves.toMatchObject({ status: "revoked", tokenName: "Desktop assistant" })
+  expect(fixture.apply).not.toHaveBeenCalled()
 })

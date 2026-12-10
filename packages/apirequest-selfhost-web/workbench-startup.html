@@ -15,6 +15,7 @@
 <script>
   (() => {
     const startup = document.querySelector("[data-workbench-startup]")
+    const isPublishedDocument = document.documentElement.hasAttribute("data-workbench-document")
     const nav = startup.querySelector("nav")
     const links = new Map(Array.from(nav.children, link => [link.pathname, link]))
     const home = startup.querySelector("[data-startup-home]")
@@ -24,7 +25,7 @@
     try {
       const saved = JSON.parse(localStorage.getItem("workbench-navigation-layout"))
       if (["light", "dark", "black"].includes(saved?.theme)) theme = saved.theme
-      if (Array.isArray(saved?.links) && saved.links.some(item => item?.to === "/settings")) {
+      if (!isPublishedDocument && Array.isArray(saved?.links) && saved.links.some(item => item?.to === "/settings")) {
         const ordered = new Set()
         for (const item of saved.links) {
           const link = links.get(item?.to)
@@ -50,12 +51,17 @@
     })
     selected?.classList.add("selected")
     selected?.setAttribute("aria-current", "page")
-    const firstLabel = (selected || nav.firstElementChild)?.lastElementChild
-    firstLabel?.setAttribute("elementtiming", "workbench-first-layout")
+    if (!isPublishedDocument) {
+      const firstLabel = (selected || nav.firstElementChild)?.lastElementChild
+      firstLabel?.setAttribute("elementtiming", "workbench-first-layout")
+    }
     setTimeout(() => {
       if (startup.isConnected) startup.dispatchEvent(new Event("workbench-startup-error"))
     }, 15000)
     startup.addEventListener("workbench-startup-error", () => {
+      if (isPublishedDocument) {
+        startup.querySelector("[data-startup-message]").textContent = "文档打开失败。"
+      }
       for (const item of startup.querySelectorAll("[data-startup-message], [data-startup-retry]")) item.hidden = false
     }, { once: true })
   })()

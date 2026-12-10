@@ -231,7 +231,7 @@ export async function bootstrap() {
     app.use((req, res, next) => {
       const apiPath = isMockEndpoint(req.path) || /^\/(v1|graphql|health|assets)(\/|$)/.test(req.path);
       if (req.method === 'GET' && !apiPath && req.accepts('html'))
-        return res.sendFile(resolve(root, 'index.html'));
+        return res.set('Cache-Control', 'no-cache').sendFile(resolve(root, 'index.html'));
       next();
     });
   }

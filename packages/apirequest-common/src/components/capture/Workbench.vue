@@ -818,7 +818,10 @@ import IconChevron from "~icons/lucide/chevron-down"
 import ConsoleValue from "~/components/console/Value.vue"
 
 const available = true
-const props = defineProps<{ initialData?: CaptureWorkbenchData }>()
+const props = defineProps<{
+  initialData?: CaptureWorkbenchData
+  initialTool?: "rules" | "system"
+}>()
 const { copy: copyToClipboard } = useClipboard()
 const t = useI18n(),
   toast = useToast(),
@@ -834,7 +837,8 @@ const state = ref<CaptureState | undefined>(props.initialData?.state),
   selectedID = ref("")
 const active = computed(() => !!state.value && state.value.state !== "stopped")
 const toolTabs = ["sessions", "rules", "system"] as const,
-  tool = ref<(typeof toolTabs)[number]>()
+  tool = ref<(typeof toolTabs)[number] | undefined>(props.initialTool)
+watch(() => props.initialTool, (nextTool) => { tool.value = nextTool })
 const toolLabels = computed(() => ({
   sessions: t("workbench_capture.sessions"),
   rules: t("workbench_capture.rules"),
@@ -847,7 +851,7 @@ watch(tool, async (value, previous) => {
   await nextTick()
   if (value) toolDialog.value?.focus()
   else if (toolTrigger?.isConnected) toolTrigger.focus()
-})
+}, { immediate: true })
 const saved = ref<CaptureArchive[]>([]),
   archiveID = ref(""),
   sessionName = ref(""),

@@ -36,13 +36,15 @@ export function useWorkbenchRequestCases() {
     throw error
   })
   const ready = loading
-  const loadRequest = async (requestId: string) => {
+  const loadRequest = async (requestId: string, signal?: AbortSignal) => {
     await ready
+    signal?.throwIfAborted()
     if (platform.localDesktop) return cases.value[requestId] ?? []
     const result = await workbenchMcpAPI<{
       revision: number
       cases: RequestCase[]
-    }>(`request-cases/requests/${encodeURIComponent(requestId)}`)
+    }>(`request-cases/requests/${encodeURIComponent(requestId)}`, undefined, signal)
+    signal?.throwIfAborted()
     revisions.set(requestId, result.revision)
     const entries = CaseMapSchema.parse({ [requestId]: result.cases })[
       requestId

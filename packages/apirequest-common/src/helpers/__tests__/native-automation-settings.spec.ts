@@ -13,7 +13,7 @@ vi.mock("../native-workbench-config", () => ({
   applyConfig: vi.fn(),
   configurations: vi.fn(),
   prepareChange: vi.fn(),
-  domains: { parse: (value: string) => value },
+  domains: { options: ["automation"], parse: (value: string) => value },
   nativeGuide: {},
   newConfigID: vi.fn(),
   publishedDocumentation: vi.fn(),

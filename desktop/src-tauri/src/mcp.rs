@@ -1,24 +1,31 @@
 use crate::CommandResult;
 use apirequest_workbench::{StoreEntry, Workspace};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
     body::{Bytes, Incoming},
     header,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use ring::{
+    aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
+    rand::{SecureRandom, SystemRandom},
+};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    fs::{self, OpenOptions},
+    io::{ErrorKind, Write},
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
 const VERSION: &str = "2025-11-25";
-const TOKEN_LIFETIME: i64 = 90 * 86_400_000;
 const MAX_INPUT: usize = 1_048_576;
 const ENTITIES: &[&str] = &[
     "collection",
@@ -28,7 +35,59 @@ const ENTITIES: &[&str] = &[
     "automation",
     "load_test",
     "websocket",
+    "mock",
+    "mock_log",
+    "capture_settings",
+    "capture_rules",
+    "capture_session",
+    "capture_record",
+    "request_cases",
+    "automation_report",
+    "load_report",
+    "history",
+    "history_settings",
+    "workspace_settings",
+    "data_catalog",
 ];
+
+const READ_ONLY: &[&str] = &["mock_log", "capture_record", "automation_report", "load_report", "data_catalog"];
+
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum PermissionAccess {
+    Read,
+    Write,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Permission {
+    resource: String,
+    access: PermissionAccess,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TokenInput {
+    name: String,
+    permissions: Vec<Permission>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct StoredToken {
+    id: String,
+    input: TokenInput,
+    digest: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sealed_secret: Option<String>,
+}
+
+impl StoredToken {
+    fn summary(&self) -> Value {
+        json!({"id":self.id,"name":self.input.name,"permissions":self.input.permissions,
+            "copyable":self.sealed_secret.is_some()})
+    }
+}
 
 type Reply = Result<Value, String>;
 
@@ -36,6 +95,7 @@ pub struct McpService {
     app: AppHandle,
     database: Arc<Workspace>,
     pending: Mutex<HashMap<String, oneshot::Sender<Reply>>>,
+    token_writes: Mutex<()>,
 }
 
 fn hash(token: &[u8]) -> String {
@@ -46,26 +106,88 @@ fn equal(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+fn token_key(app: &AppHandle, create: bool) -> CommandResult<LessSafeKey> {
+    let directory = app.path().app_local_data_dir().map_err(|error| error.to_string())?;
+    let path = directory.join("mcp-token.key");
+    let key = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound && create => {
+            fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+            let mut bytes = vec![0; AES_256_GCM.key_len()];
+            SystemRandom::new().fill(&mut bytes).map_err(|_| "Token key unavailable")?;
+            let mut options = OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&path).map_err(|error| error.to_string())?;
+            if let Err(error) = file.write_all(&bytes).and_then(|_| file.sync_all()) {
+                drop(file);
+                let _ = fs::remove_file(&path);
+                return Err(error.to_string());
+            }
+            bytes
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    UnboundKey::new(&AES_256_GCM, &key)
+        .map(LessSafeKey::new)
+        .map_err(|_| "Token key unavailable".into())
+}
+
+fn seal_secret(key: &LessSafeKey, id: &str, secret: &str) -> CommandResult<String> {
+    let mut nonce = [0u8; NONCE_LEN];
+    SystemRandom::new().fill(&mut nonce).map_err(|_| "Token encryption failed")?;
+    let mut ciphertext = secret.as_bytes().to_vec();
+    key.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce), Aad::from(id), &mut ciphertext,
+    ).map_err(|_| "Token encryption failed")?;
+    Ok(STANDARD.encode([nonce.as_slice(), &ciphertext].concat()))
+}
+
+fn open_secret(key: &LessSafeKey, id: &str, secret: &str) -> CommandResult<String> {
+    let mut packet = STANDARD.decode(secret).map_err(|_| "Token decryption failed")?;
+    if packet.len() <= NONCE_LEN {
+        return Err("Token decryption failed".into());
+    }
+    let (nonce, ciphertext) = packet.split_at_mut(NONCE_LEN);
+    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| "Token decryption failed")?;
+    let plaintext = key.open_in_place(nonce, Aad::from(id), ciphertext)
+        .map_err(|_| "Token decryption failed")?;
+    String::from_utf8(plaintext.to_vec()).map_err(|_| "Token decryption failed".into())
+}
+
 impl McpService {
     pub fn new(app: AppHandle, database: Arc<Workspace>) -> Arc<Self> {
         Arc::new(Self {
             app,
             database,
             pending: Mutex::new(HashMap::new()),
+            token_writes: Mutex::new(()),
         })
     }
 
-    fn credential(&self) -> CommandResult<Value> {
+    fn tokens(&self) -> CommandResult<Vec<StoredToken>> {
         self.database
-            .store_get("local", "mcp-access", "credential")
-            .map(|v| v.unwrap_or(Value::Null))
-            .map_err(|e| e.to_string())
+            .store_get("local", "mcp-access", "tokens-v2")
+            .map_err(|error| error.to_string())?
+            .map(serde_json::from_value)
+            .transpose()
+            .map(|tokens| tokens.unwrap_or_default())
+            .map_err(|error| error.to_string())
     }
 
-    fn active(credential: &Value) -> bool {
-        credential["expiresAt"]
-            .as_i64()
-            .is_some_and(|at| at > crate::history::now())
+    fn save_tokens(&self, tokens: &[StoredToken]) -> CommandResult<()> {
+        self.database
+            .store_put(&StoreEntry {
+                scope: "local".into(),
+                namespace: "mcp-access".into(),
+                key: "tokens-v2".into(),
+                value: serde_json::to_value(tokens).map_err(|error| error.to_string())?,
+            })
+            .map_err(|error| error.to_string())
     }
 
     pub async fn respond(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
@@ -73,22 +195,20 @@ impl McpService {
         if request.headers().contains_key(header::ORIGIN) {
             return response(StatusCode::FORBIDDEN, None);
         }
-        let Ok(credential) = self.credential() else {
-            return response(StatusCode::SERVICE_UNAVAILABLE, None);
-        };
-        let token = request
+        let Some(digest) = request
             .headers()
             .get(header::AUTHORIZATION)
-            .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "));
-        if !Self::active(&credential)
-            || !token.is_some_and(|token| {
-                credential["digest"]
-                    .as_str()
-                    .is_some_and(|digest| equal(digest.as_bytes(), hash(token).as_bytes()))
-            })
-        {
+            .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "))
+            .map(hash)
+        else {
             return response(StatusCode::UNAUTHORIZED, None);
-        }
+        };
+        let Ok(tokens) = self.tokens() else {
+            return response(StatusCode::SERVICE_UNAVAILABLE, None);
+        };
+        let Some(token) = tokens.iter().find(|token| equal(token.digest.as_bytes(), digest.as_bytes())) else {
+            return response(StatusCode::UNAUTHORIZED, None);
+        };
         if request.method() != Method::POST {
             return response(StatusCode::METHOD_NOT_ALLOWED, None);
         }
@@ -123,9 +243,9 @@ impl McpService {
         let result = match method {
             "initialize" => json!({"protocolVersion":VERSION,"capabilities":{"tools":{}},
                 "serverInfo":{"name":"apirequest","version":env!("CARGO_PKG_VERSION")},
-                "instructions":"Use workbench_help first. Read freely, propose writes. The owner controls whether changes need approval. When approval is off, all new changes, including deletions and documentation changes, apply immediately and are recorded. These tools never run requests."}),
+                "instructions":"Use workbench_help first. Read resources within this token's permissions and propose allowed writes. All authorized writes follow the owner approval policy. These tools never execute requests, scripts or tests, and never start or replay capture traffic."}),
             "ping" => json!({}),
-            "tools/list" => json!({"tools":tools()}),
+            "tools/list" => json!({"tools":tools(&token.input.permissions)}),
             "tools/call" => {
                 let name = message["params"]["name"].as_str().unwrap_or_default();
                 if ![
@@ -143,7 +263,7 @@ impl McpService {
                     .as_object()
                     .cloned()
                     .unwrap_or_default();
-                match self.call(name, args.into()).await {
+                match self.call(name, args.into(), Some(&token.id)).await {
                     Ok(result) => {
                         json!({"content":[{"type":"text","text":result.to_string()}],"isError":false})
                     }
@@ -162,18 +282,32 @@ impl McpService {
         if method != Method::GET || Uuid::parse_str(id).is_err() {
             return response(StatusCode::NOT_FOUND, None);
         }
-        match self.call("read_local_document", json!({"id":id})).await {
-            Ok(Value::String(text)) => Response::builder()
-                .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                .header(header::CACHE_CONTROL, "no-store")
-                .header("x-content-type-options", "nosniff")
-                .body(Full::new(Bytes::from(text)))
-                .unwrap_or_default(),
-            _ => response(StatusCode::NOT_FOUND, None),
-        }
+        let (text, content_type) = match self
+            .call("read_local_document", json!({"id":id}), None)
+            .await
+        {
+            Ok(Value::String(text)) => (text, "text/plain; charset=utf-8"),
+            Ok(Value::Object(data)) => {
+                let Some(html) = data.get("html").and_then(Value::as_str) else {
+                    return response(StatusCode::NOT_FOUND, None);
+                };
+                (html.to_owned(), "text/html; charset=utf-8")
+            }
+            _ => return response(StatusCode::NOT_FOUND, None),
+        };
+        Response::builder()
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CACHE_CONTROL, "no-store")
+            .header("x-content-type-options", "nosniff")
+            .header(
+                "content-security-policy",
+                "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+            )
+            .body(Full::new(Bytes::from(text)))
+            .unwrap_or_default()
     }
 
-    async fn call(&self, name: &str, args: Value) -> Reply {
+    async fn call(&self, name: &str, args: Value, token_id: Option<&str>) -> Reply {
         let id = Uuid::new_v4().to_string();
         let (send, receive) = oneshot::channel();
         {
@@ -185,7 +319,7 @@ impl McpService {
         }
         let event = self.app.emit(
             "workbench-mcp-call",
-            json!({"id":id,"name":name,"args":args}),
+            json!({"id":id,"name":name,"args":args,"tokenId":token_id}),
         );
         let result = if event.is_ok() {
             tokio::time::timeout(Duration::from_secs(15), receive)
@@ -225,50 +359,87 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Response<Full<Bytes>> {
     )
 }
 
-fn tools() -> Vec<Value> {
-    let entity = json!({"type":"string","enum":ENTITIES});
+fn tools(permissions: &[Permission]) -> Vec<Value> {
+    let readable: Vec<_> = permissions.iter().map(|permission| &permission.resource).collect();
+    let writable: Vec<_> = permissions.iter().filter(|permission| permission.access == PermissionAccess::Write).map(|permission| &permission.resource).collect();
+    let entity = json!({"type":"string","enum":readable});
+    let write_entity = json!({"type":"string","enum":writable});
     let string = json!({"type":"string"});
     [
         ("workbench_help","Read available entities, editable fields and the approval process.",json!({}),vec![]),
-        ("workbench_list","List configuration IDs. Secrets are masked.",json!({"entity":entity,"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}),vec!["entity"]),
-        ("workbench_get","Read one configuration by ID.",json!({"entity":entity,"id":string}),vec!["entity","id"]),
-        ("workbench_propose_change","Submit a change and check its status. The owner can allow all new changes to apply immediately, including deletions and documentation changes.",json!({"entity":entity,"operation":{"enum":["create","update","delete"]},"id":string,"data":{"type":"object"},"reason":string,"idempotencyKey":string}),vec!["entity","operation","reason","idempotencyKey"]),
+        ("workbench_list","List configuration IDs. Secrets are masked.",json!({"entity":entity,"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0},"scope":string}),vec!["entity"]),
+        ("workbench_get","Read one configuration by ID.",json!({"entity":entity,"id":string,"scope":string}),vec!["entity","id"]),
+        ("workbench_propose_change","Submit a change and check its status. All authorized writes follow the owner approval policy.",json!({"entity":write_entity,"operation":{"enum":["create","update","delete"]},"id":string,"data":{"type":"object"},"reason":string,"idempotencyKey":string}),vec!["entity","operation","reason","idempotencyKey"]),
         ("workbench_change_status","Read proposal status.",json!({"proposalID":string}),vec!["proposalID"]),
-    ].into_iter().map(|(name,description,properties,required)| json!({
+    ].into_iter()
+    .filter(|(name, _, _, _)| !writable.is_empty() || !matches!(*name, "workbench_propose_change" | "workbench_change_status"))
+    .map(|(name,description,properties,required)| json!({
         "name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
         "annotations":{"readOnlyHint":name!="workbench_propose_change"}
     })).collect()
+}
+
+fn mcp_servers(port: u16, secret: &str) -> Value {
+    json!({"apirequest": {
+        "url": format!("http://127.0.0.1:{port}/mcp"),
+        "headers": {"Authorization": format!("Bearer {secret}")},
+    }})
 }
 
 #[tauri::command]
 pub fn workbench_mcp_access(
     service: State<'_, Arc<McpService>>,
     mock: State<'_, Arc<crate::mock::MockService>>,
-    enabled: Option<bool>,
+    create: Option<TokenInput>,
+    copy: Option<String>,
+    delete: Option<String>,
 ) -> CommandResult<Value> {
-    let Some(enabled) = enabled else {
-        return Ok(json!({"enabled":McpService::active(&service.credential()?)}));
-    };
-    let port = mock.port()?;
-    let token = enabled.then(|| format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()));
-    let value = token.as_ref().map(|token| json!({"digest":hash(token.as_bytes()),"expiresAt":crate::history::now()+TOKEN_LIFETIME})).unwrap_or(Value::Null);
-    service
-        .database
-        .store_put(&StoreEntry {
-            scope: "local".into(),
-            namespace: "mcp-access".into(),
-            key: "credential".into(),
-            value,
-        })
-        .map_err(|error| error.to_string())?;
-    crate::realtime::notify("ai");
-    Ok(match token {
-        Some(token) => json!({"enabled":true,"mcpServers":{"apirequest":{
-            "url":format!("http://127.0.0.1:{port}/mcp"),
-            "headers":{"Authorization":format!("Bearer {token}")}
-        }}}),
-        None => json!({"enabled":false}),
-    })
+    let _guard = service.token_writes.lock().map_err(|_| "Token store unavailable")?;
+    let mut tokens = service.tokens()?;
+    if let Some(mut input) = create {
+        input.name = input.name.trim().to_string();
+        let mut resources = HashSet::new();
+        if input.name.is_empty() || input.name.encode_utf16().count() > 100 || input.name.chars().any(char::is_control)
+            || input.permissions.is_empty()
+            || input.permissions.iter().any(|permission|
+                !ENTITIES.contains(&permission.resource.as_str())
+                || !resources.insert(permission.resource.as_str())
+                || (permission.access == PermissionAccess::Write && READ_ONLY.contains(&permission.resource.as_str())))
+        {
+            return Err("Invalid token name or permissions".into());
+        }
+        let port = mock.port()?;
+        let secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let id = Uuid::new_v4().to_string();
+        let sealed_secret = seal_secret(&token_key(&service.app, true)?, &id, &secret)?;
+        let token = StoredToken {
+            id,
+            input,
+            digest: hash(secret.as_bytes()),
+            sealed_secret: Some(sealed_secret),
+        };
+        let summary = token.summary();
+        tokens.push(token);
+        service.save_tokens(&tokens)?;
+        crate::realtime::notify("ai");
+        return Ok(json!({"token":summary,"mcpServers":mcp_servers(port, &secret)}));
+    }
+    if let Some(id) = copy {
+        let token = tokens.iter().find(|entry| entry.id == id).ok_or("Token not found")?;
+        let sealed = token.sealed_secret.as_deref().ok_or("Create a new token to copy its connection configuration")?;
+        let secret = open_secret(&token_key(&service.app, false)?, &id, sealed)?;
+        return Ok(json!({"mcpServers":mcp_servers(mock.port()?, &secret)}));
+    }
+    if let Some(id) = delete {
+        let previous_count = tokens.len();
+        tokens.retain(|token| token.id != id);
+        if tokens.len() != previous_count {
+            service.save_tokens(&tokens)?;
+            crate::realtime::notify("ai");
+        }
+        return Ok(json!({"deleted":true}));
+    }
+    Ok(json!({"enabled":!tokens.is_empty(),"tokens":tokens.iter().map(StoredToken::summary).collect::<Vec<_>>()}))
 }
 
 #[tauri::command]

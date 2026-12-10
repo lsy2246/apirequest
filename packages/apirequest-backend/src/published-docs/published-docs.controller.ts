@@ -1,4 +1,4 @@
-import { Controller, Get, Param, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, Param, HttpCode, HttpStatus, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { PublishedDocsService } from './published-docs.service';
 import * as E from 'fp-ts/Either';
@@ -70,6 +70,24 @@ export class PublishedDocsController {
       throwHTTPErr({ message: result.left, statusCode: HttpStatus.NOT_FOUND });
     }
 
+    return result.right;
+  }
+
+  @Get(':slug/:version/outline')
+  @Header('Cache-Control', 'no-cache')
+  async outline(@Param('slug') slug: string, @Param('version') version: string) {
+    const result = await this.publishedDocsService.publishedOutline(slug, version);
+    if (E.isLeft(result))
+      throwHTTPErr({ message: result.left, statusCode: HttpStatus.NOT_FOUND });
+    return result.right;
+  }
+
+  @Get(':slug/:version/sections/:id')
+  @Header('Cache-Control', 'no-cache')
+  async section(@Param('slug') slug: string, @Param('version') version: string, @Param('id') id: string) {
+    const result = await this.publishedDocsService.publishedSection(slug, version, id);
+    if (E.isLeft(result))
+      throwHTTPErr({ message: result.left, statusCode: HttpStatus.NOT_FOUND });
     return result.right;
   }
 }

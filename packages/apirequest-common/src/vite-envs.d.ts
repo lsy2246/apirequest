@@ -32,3 +32,10 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv
 }
+
+interface Window {
+  __WORKBENCH_PUBLISHED_DOCUMENT__?: Partial<Record<"outline" | "section", {
+    url: string
+    response: Promise<Response>
+  }>>
+}

@@ -11,15 +11,12 @@
     <p v-if="deleteError" role="alert" class="px-5 py-3 text-red-500">
       {{ deleteError }}
     </p>
-    <template v-if="initialLoading && !filtered.length">
-      <WorkbenchLoadingRows
-        v-if="kind === 'automation'"
-        :panel="false"
-        :rows="1"
-        class="px-5"
-      />
-      <WorkbenchState v-else kind="loading" :title="t('state.loading')" />
-    </template>
+    <WorkbenchLoadingRows
+      v-if="initialLoading && !filtered.length"
+      :panel="false"
+      :rows="1"
+      class="px-5"
+    />
     <WorkbenchState
       v-else-if="error && !filtered.length"
       kind="error"
@@ -200,6 +197,7 @@ import {
   downloadWorkbenchReport,
   useWorkbenchReports,
   type WorkbenchReport,
+  type WorkbenchLoadReportPage,
 } from "~/composables/workbenchReports"
 import {
   workbenchMcpAPI,
@@ -213,6 +211,7 @@ const props = defineProps<{
   kind?: "load" | "automation"
   initialRequest?: Promise<WorkbenchReport[]>
   initialData?: WorkbenchReport[]
+  initialLoad?: PromiseSettledResult<WorkbenchLoadReportPage>
 }>()
 let initialRequest = props.initialData ? undefined : props.initialRequest
 const emit = defineEmits<{
@@ -270,13 +269,17 @@ const requestDelete = (report: WorkbenchReport) => {
   deleteTarget.value = report
 }
 const deletedScheduledIDs = new Set<string>()
-const scheduledReports = ref<WorkbenchReport[]>(props.initialData ?? [])
+const initialLoadPage = props.initialLoad?.status === "fulfilled" ? props.initialLoad.value : undefined
+const scheduledReports = ref<WorkbenchReport[]>(props.initialData ?? initialLoadPage?.items ?? [])
 const loadPage = ref(0)
 const loadCursors: (string | undefined)[] = [undefined]
-const nextLoadCursor = ref<string | null>(null)
+const nextLoadCursor = ref(initialLoadPage?.nextCursor ?? null)
 const loading = ref(false)
-const initialLoading = ref(!props.initialData && !!props.kind && workbenchSchedulesAvailable())
-const error = ref("")
+const hasInitialResult = !!(props.initialData || props.initialLoad)
+const initialLoading = ref(!hasInitialResult && !!props.kind && workbenchSchedulesAvailable())
+const error = ref(props.initialLoad?.status === "rejected"
+  ? (props.initialLoad.reason as Error | undefined)?.message || t("workbench.load_failed")
+  : "")
 const filtered = computed(() =>
   [
     ...new Map([
@@ -365,7 +368,7 @@ const refreshScheduled = async (page = loadPage.value) => {
       const cursor = page > loadPage.value ? nextLoadCursor.value : loadCursors[page]
       if (page > 0 && !cursor) return
       const path = cursor ? `execution/load?cursor=${encodeURIComponent(cursor)}` : "execution/load"
-      const result = await workbenchMcpAPI<{ items: WorkbenchReport[]; nextCursor: string | null }>(
+      const result = await workbenchMcpAPI<WorkbenchLoadReportPage>(
         path, undefined, controller.signal
       )
       if (controller.signal.aborted) return
@@ -395,7 +398,7 @@ const refreshScheduled = async (page = loadPage.value) => {
 useWorkbenchLiveQuery(["automation"], () => refreshScheduled(), {
   available: !!props.kind && workbenchSchedulesAvailable(),
   immediate: true,
-  skipInitial: !!props.initialData,
+  skipInitial: hasInitialResult,
 })
 onBeforeUnmount(() => {
   controller.abort()

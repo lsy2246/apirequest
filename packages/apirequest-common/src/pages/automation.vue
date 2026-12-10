@@ -42,7 +42,7 @@
   />
   <WorkbenchPage v-if="visitedOverview" v-show="!runID || !!reportID">
     <header class="workbench-page-header">
-      <div>
+      <div class="grow basis-64">
         <h1 class="text-xl font-semibold text-secondaryDark">
           {{ t("workbench.automation") }}
         </h1>
@@ -50,8 +50,16 @@
           {{ t("workbench.tests_description") }}
         </p>
       </div>
+      <HoppButtonPrimary
+        class="ml-auto shrink-0"
+        :icon="IconPlus"
+        :label="t('workbench_schedule.new')"
+        :disabled="!savedPlans?.canCreatePlan"
+        @click="savedPlans?.openNewPlan()"
+      />
     </header>
     <WorkbenchSavedPlans
+      ref="savedPlans"
       kind="automation"
       allow-scheduling
       hide-heading
@@ -93,6 +101,7 @@ import {
 } from "~/helpers/workbench-mcp"
 import WorkbenchState from "~/components/workbench/State.vue"
 import IconArrowLeft from "~icons/lucide/arrow-left"
+import IconPlus from "~icons/lucide/plus"
 import { useI18n } from "~/composables/i18n"
 import { getPreparedAutomationReports, loadAutomationOverview, takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 
@@ -101,6 +110,7 @@ const HttpTestRunner = defineAsyncComponent(() =>
   import("~/components/http/test/Runner.vue").then(({ default: runner }) => runner)
 )
 const t = useI18n()
+const savedPlans = ref<InstanceType<typeof WorkbenchSavedPlans>>()
 const route = useRoute(),
   router = useRouter(),
   tabs = useService(WorkspaceTabsService)

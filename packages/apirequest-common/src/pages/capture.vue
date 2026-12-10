@@ -19,13 +19,14 @@
         </WorkbenchState>
       </section>
     </WorkbenchPage>
-    <CaptureWorkbench v-else :initial-data="initialData" />
+    <CaptureWorkbench v-else :initial-data="initialData" :initial-tool="initialTool" />
   </div>
 </template>
 <script setup lang="ts">
 import WorkbenchPage from "~/components/workbench/Page.vue";
 import WorkbenchState from "~/components/workbench/State.vue";
-import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { useRoute } from "vue-router";
 import { provideWorkbenchLive } from "~/composables/workbenchLive";
 import { useI18n } from "~/composables/i18n";
 import CaptureWorkbench from "~/components/capture/Workbench.vue"
@@ -33,6 +34,11 @@ import { loadCaptureFirstPage, type CaptureFirstPageData } from "~/helpers/workb
 import { takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 provideWorkbenchLive("capture")
 const t = useI18n()
+const route = useRoute()
+const initialTool = computed(() => {
+  const tool = route?.query.tool
+  return tool === "system" || tool === "rules" ? tool : undefined
+})
 const prepared = takeWorkbenchPageData("/capture")
 const initialData = shallowRef(prepared?.workbench)
 const error = ref(prepared?.error ?? "")

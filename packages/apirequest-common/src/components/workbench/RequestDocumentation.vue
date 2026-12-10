@@ -18,7 +18,16 @@
       embedded
       class="p-5"
       @open-request="$emit('debug')"
-    />
+    >
+      <template #curl="{ request: restRequest, inheritedProperties, publishedEnvironment }">
+        <CurlView
+          :request="restRequest"
+          :inherited-properties="inheritedProperties"
+          :published-environment="publishedEnvironment"
+          eager
+        />
+      </template>
+    </CollectionsDocumentationRequestPreview>
   </section>
 </template>
 
@@ -30,6 +39,7 @@ import type { HoppInheritedProperty } from "~/helpers/types/HoppInheritedPropert
 import { useI18n } from "~/composables/i18n";
 import { invokeAction } from "~/helpers/actions";
 import IconSave from "~icons/lucide/save";
+import CurlView from "~/components/collections/documentation/sections/CurlView.vue"
 
 const props = defineProps<{
   modelValue: HoppRESTRequest

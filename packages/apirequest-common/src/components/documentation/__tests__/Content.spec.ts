@@ -1,0 +1,241 @@
+/* eslint-disable vue/one-component-per-file */
+import {
+  getDefaultRESTRequest,
+  makeCollection,
+  type HoppCollection,
+  type HoppRESTRequest,
+} from "@apirequest/data"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { createApp, defineComponent, h, nextTick, type App } from "vue"
+import { createMemoryHistory, createRouter } from "vue-router"
+import CollectionStructure from "~/components/collections/documentation/CollectionStructure.vue"
+import FolderItem from "~/components/collections/documentation/FolderItem.vue"
+import RequestItem from "~/components/collections/documentation/RequestItem.vue"
+import DocumentationContent from "../Content.vue"
+
+vi.mock("~/helpers/remote-collections", () => ({
+  ensureRemoteFolder: vi.fn(),
+  isRemoteFolderLoaded: () => true,
+  remoteFolderLoading: new Set(),
+  usesLazyRemoteCollections: () => false,
+}))
+vi.mock("~/composables/i18n", () => ({ useI18n: () => (key: string) => key }))
+
+const first = { ...getDefaultRESTRequest(), id: "first", name: "First request" }
+const second = {
+  ...getDefaultRESTRequest(),
+  id: "second",
+  name: "Second request",
+}
+const auth = { authType: "none", authActive: true } as const
+const folder = (
+  id: string,
+  name: string,
+  folders: HoppCollection[],
+  requests: HoppRESTRequest[]
+) =>
+  makeCollection({
+    id,
+    name,
+    folders,
+    requests,
+    auth,
+    headers: [],
+    variables: [],
+    description: null,
+    preRequestScript: "",
+    testScript: "",
+  })
+const child = folder("child", "Child folder", [], [first, second])
+const parent = folder("parent", "Parent folder", [child], [])
+const collection = folder("publication-root", "Public API", [parent], [])
+const inheritedProperties = {
+  auth: { parentID: "", parentName: "", inheritedAuth: auth },
+  headers: [],
+  variables: [],
+  scripts: [],
+}
+const allItems = [
+  { id: "parent", type: "folder" as const, item: parent, inheritedProperties },
+  { id: "child", type: "folder" as const, item: child, inheritedProperties },
+  { id: first.id, type: "request" as const, item: first, inheritedProperties },
+  {
+    id: second.id,
+    type: "request" as const,
+    item: second,
+    inheritedProperties,
+  },
+]
+
+const path = "/view/public-api/current"
+let app: App | undefined
+let target: HTMLElement
+
+function unmount() {
+  app?.unmount()
+  app = undefined
+  target?.remove()
+}
+
+afterEach(() => {
+  unmount()
+  localStorage.clear()
+})
+
+async function mount(url: string, published = true) {
+  target = document.createElement("div")
+  document.body.appendChild(target)
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/view/:id/:version", component: { render: () => null } }],
+  })
+  await router.push(url)
+  app = createApp(
+    defineComponent({
+      setup: () => () =>
+        h(DocumentationContent, {
+          collectionData: collection,
+          allItems,
+          updateUrlOnSelect: published,
+        }),
+    })
+  )
+  app.use(router)
+  app.component(
+    "CollectionsDocumentationCollectionStructure",
+    CollectionStructure
+  )
+  app.component("CollectionsDocumentationFolderItem", FolderItem)
+  app.component("CollectionsDocumentationRequestItem", RequestItem)
+  app.component(
+    "CollectionsDocumentationCollectionPreview",
+    defineComponent({
+      props: ["collection"],
+      setup: (props) => () => h("h1", props.collection.name),
+    })
+  )
+  app.component(
+    "CollectionsDocumentationRequestPreview",
+    defineComponent({
+      props: ["request"],
+      setup: (props) => () => h("h2", props.request.name),
+    })
+  )
+  app.mount(target)
+  return router
+}
+
+function navigationLabel(name: string) {
+  return Array.from(
+    target.querySelectorAll("main > div:first-child span")
+  ).find((item) => item.textContent?.trim() === name)
+}
+
+function clickRow(name: string) {
+  const row = navigationLabel(name)?.parentElement
+  expect(row).toBeDefined()
+  row!.click()
+}
+
+function requestPages() {
+  return Array.from(target.querySelectorAll("main h2")).map(
+    (heading) => heading.textContent
+  )
+}
+
+describe("published documentation content", () => {
+  it("opens the current interface as its own page and supports browser history", async () => {
+    const router = await mount(`${path}?section=second`)
+    expect(requestPages()).toEqual(["Second request"])
+    expect(navigationLabel("Child folder")).toBeUndefined()
+
+    clickRow("Parent folder")
+    await nextTick()
+    clickRow("Child folder")
+    await nextTick()
+    clickRow("First request")
+    await vi.waitFor(() => expect(requestPages()).toEqual(["First request"]))
+    expect(router.currentRoute.value.query.section).toBe("first")
+
+    router.back()
+    await vi.waitFor(() => expect(requestPages()).toEqual(["Second request"]))
+    expect(navigationLabel("Public API")).toBeUndefined()
+    target.querySelector<HTMLButtonElement>("main nav button")!.click()
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.query.section).toBeUndefined()
+    )
+    expect(requestPages()).toEqual([])
+  })
+
+  it("shows the full path and locates a request inside collapsed folders", async () => {
+    const router = await mount(`${path}?section=second`)
+    const breadcrumb = target.querySelector("main nav")!
+    expect(
+      Array.from(breadcrumb.querySelectorAll("li"), (item) =>
+        item.textContent?.trim()
+      )
+    ).toEqual([
+      "workbench_publications.overview",
+      "Parent folder",
+      "Child folder",
+      "Second request",
+    ])
+    expect(navigationLabel("Second request")).toBeUndefined()
+    target
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="workbench_publications.locate_current"]'
+      )!
+      .click()
+    await nextTick()
+    expect(
+      navigationLabel("Second request")?.parentElement?.getAttribute(
+        "aria-current"
+      )
+    ).toBe("page")
+    expect(router.currentRoute.value.query.section).toBe("second")
+    breadcrumb.querySelectorAll("button")[2].click()
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.query.section).toBe("child")
+    )
+    expect(
+      navigationLabel("Child folder")?.parentElement?.getAttribute(
+        "aria-current"
+      )
+    ).toBe("page")
+  })
+
+  it("restores expanded and collapsed directories after reload for each publication", async () => {
+    await mount(path)
+    expect(navigationLabel("Parent folder")).toBeDefined()
+    expect(navigationLabel("Child folder")).toBeUndefined()
+    clickRow("Parent folder")
+    await nextTick()
+    clickRow("Child folder")
+    await nextTick()
+    expect(navigationLabel("First request")).toBeDefined()
+    unmount()
+
+    await mount(`${path}?section=first`)
+    expect(navigationLabel("First request")).toBeDefined()
+    expect(requestPages()).toEqual(["First request"])
+    clickRow("Parent folder")
+    await nextTick()
+    unmount()
+
+    await mount(path)
+    expect(navigationLabel("Child folder")).toBeUndefined()
+    clickRow("Parent folder")
+    await nextTick()
+    expect(navigationLabel("First request")).toBeDefined()
+    unmount()
+
+    await mount("/view/another-publication/current")
+    expect(navigationLabel("Child folder")).toBeUndefined()
+  })
+
+  it("keeps the full document in the snapshot preview", async () => {
+    await mount(`${path}?section=first`, false)
+    expect(requestPages()).toEqual(["First request", "Second request"])
+    expect(navigationLabel("Child folder")).toBeDefined()
+  })
+})

@@ -144,7 +144,7 @@ export default <HoppModule>{
 
       if (
         import.meta.env.VITE_WORKBENCH_WEB &&
-        (automationOverview || ["/", "/documentation"].includes(to.path))
+        (automationOverview || to.path === "/")
       ) {
         prepareRemoteCollectionNavigation()
         const collections = getService(InitializationService).ensureWorkspaceCollections()

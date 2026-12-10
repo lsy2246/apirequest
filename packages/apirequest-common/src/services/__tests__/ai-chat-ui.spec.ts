@@ -888,7 +888,7 @@ describe("default layout", () => {
 
   /** Whether the layout set the assistant up at all. */
   const mountsAssistant = async () => {
-    const setUp = vi.fn()
+    const setUp = vi.spyOn(Assistant, "setup").mockImplementation(() => () => h("div"))
     auth.user$ = new BehaviorSubject<unknown>(null)
     const router = createRouter({
       history: createMemoryHistory(),
@@ -898,20 +898,13 @@ describe("default layout", () => {
     app.use(router)
     app.use(diocPlugin, { container: new TestContainer() })
     app.config.warnHandler = () => {}
-    app.component(
-      "AichatAssistant",
-      defineComponent({
-        setup() {
-          setUp()
-          return () => h("div")
-        },
-      })
-    )
     app.mount(document.createElement("div"))
     await router.isReady()
     await nextTick()
+    if (ai.chat) await vi.waitFor(() => expect(setUp).toHaveBeenCalled())
+    const mounted = setUp.mock.calls.length > 0
     vi.restoreAllMocks()
-    return setUp.mock.calls.length > 0
+    return mounted
   }
 
   it("skips the assistant on a platform that can't chat", async () => {

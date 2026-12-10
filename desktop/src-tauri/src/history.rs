@@ -25,6 +25,11 @@ pub enum HistoryAction {
     Query {
         query: HistoryQuery,
     },
+    McpSummary {
+        id: Option<String>,
+        offset: u32,
+        limit: u16,
+    },
     Add {
         entry: HistoryEntry,
     },
@@ -75,6 +80,9 @@ fn execute(
             serde_json::to_value(database.list_history(&protocol, take)?)?
         }
         HistoryAction::Query { query } => serde_json::to_value(database.query_history(&query)?)?,
+        HistoryAction::McpSummary { id, offset, limit } => {
+            database.mcp_history_summary(id.as_deref(), offset, limit)?
+        }
         HistoryAction::Add { entry } => {
             database.add_history(&entry)?;
             Value::Null

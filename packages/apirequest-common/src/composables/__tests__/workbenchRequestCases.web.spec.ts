@@ -13,6 +13,20 @@ beforeEach(() => {
 })
 
 describe("server-backed web request cases", () => {
+  it("discards the case list when its prefetch is aborted", async () => {
+    const { useWorkbenchRequestCases } = await import("../workbenchRequestCases")
+    const storage = useWorkbenchRequestCases()
+    const controller = new AbortController()
+    let finish!: (result: { revision: number; cases: unknown[] }) => void
+    mocks.api.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const pending = storage.loadRequest("request-1", controller.signal)
+    await vi.waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(1))
+    controller.abort()
+    finish({ revision: 3, cases: [] })
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+    expect(storage.cases.value["request-1"]).toBeUndefined()
+  })
+
   it("reads the server's request cases and saves with its revision", async () => {
     const first = { ...newRequestCase(), id: "case-1", name: "First" }
     mocks.api.mockResolvedValueOnce({ revision: 3, cases: [first] })
@@ -30,7 +44,9 @@ describe("server-backed web request cases", () => {
     )
     expect(mocks.api).toHaveBeenNthCalledWith(
       1,
-      "request-cases/requests/request-1"
+      "request-cases/requests/request-1",
+      undefined,
+      undefined
     )
     expect(mocks.api).toHaveBeenNthCalledWith(
       2,

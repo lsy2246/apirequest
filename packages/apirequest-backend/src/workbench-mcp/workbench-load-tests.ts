@@ -19,6 +19,7 @@ import { workbenchEvents } from '../workbench-events';
 
 const kind = 'load_test_report';
 const pageSize = 100;
+const reportOrder = [{ createdOn: 'desc' }, { id: 'desc' }] as const;
 type Record = {
   id: string;
   name: string;
@@ -143,22 +144,35 @@ export class WorkbenchLoadTests implements OnModuleDestroy {
           { createdOn: before.createdOn, id: { lt: before.id } },
         ] }),
       },
-      orderBy: [{ createdOn: 'desc' }, { id: 'desc' }],
+      orderBy: [...reportOrder],
       take: pageSize + 1,
     });
     const page = rows.slice(0, pageSize);
-    const items = page.map((row) => {
-      const record = this.read(row.id, row.value);
-      const { load: _load, ...summary } = record;
-      return { ...summary, backendStored: true };
-    });
     const last = page.at(-1);
     return {
-      items,
+      items: page.map((row) => this.summary(row)),
       nextCursor: rows.length > pageSize && last
         ? `${last.createdOn.toISOString()}~${last.id}`
         : null,
     };
+  }
+
+  async listByOffset(owner: string, limit: number, offset: number) {
+    const rows = await this.prisma.workbenchConfig.findMany({
+      where: { ownerUid: owner, kind },
+      orderBy: [...reportOrder],
+      skip: offset,
+      take: limit + 1,
+    });
+    return {
+      items: rows.slice(0, limit).map((row) => this.summary(row)),
+      nextOffset: rows.length > limit ? offset + limit : null,
+    };
+  }
+
+  private summary({ id, value }: { id: string; value: string }) {
+    const { load: _load, ...summary } = this.read(id, value);
+    return { ...summary, backendStored: true };
   }
 
   async detail(owner: string, id: string) {

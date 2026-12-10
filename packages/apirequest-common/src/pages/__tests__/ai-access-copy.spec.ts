@@ -63,29 +63,33 @@ beforeEach(() => {
     configurable: true,
     value: { writeText: mocks.write },
   })
-  mocks.api.mockImplementation(async (path: string) =>
-    path === "access"
-      ? {
-          enabled: true,
-          mcpServers: {
-            apirequest: mocks.platform.localDesktop
-              ? {
-                  url: "http://127.0.0.1:1234/mcp",
-                  headers: { Authorization: "Bearer test" },
-                }
-              : { command: "node", args: [], env: { TOKEN: "test" } },
-          },
-        }
-      : path === "automation/schedules" ? [] : path.startsWith("proposals?")
-        ? { items: [], nextCursor: null }
-        : {
-            enabled: false,
-            approvalRequired: true,
-            pendingCount: 0,
-            nextPendingExpiry: null,
-            guide: {},
-          }
-  )
+  let savedToken: NonNullable<AIAccessState["tokens"]>[number] | undefined
+  mocks.api.mockImplementation(async (path: string, body) => {
+    if (path === "tokens") {
+      savedToken = { id: "test-token", name: body?.name, permissions: body?.permissions, copyable: true }
+      return { token: savedToken }
+    }
+    if (path === "tokens/test-token/copy")
+      return {
+        mcpServers: {
+          apirequest: mocks.platform.localDesktop
+            ? {
+                url: "http://127.0.0.1:1234/mcp",
+                headers: { Authorization: "Bearer test" },
+              }
+            : { command: "node", args: [], env: { TOKEN: "test" } },
+        },
+      }
+    if (path.startsWith("proposals?")) return { items: [], nextCursor: null }
+    return {
+      enabled: !!savedToken,
+      tokens: savedToken ? [savedToken] : [],
+      approvalRequired: true,
+      pendingCount: 0,
+      nextPendingExpiry: null,
+      guide: { entities: ["collection", "mock", "mock_log"] },
+    }
+  })
 })
 afterEach(() => {
   app?.unmount()
@@ -107,14 +111,18 @@ async function mount(enable = true, refresh = true) {
       })
     )
   app.component("HoppSmartConfirmModal", { render: () => null })
+  app.component("HoppSmartModal", defineComponent({
+    setup: (_, { slots }) => () => h("div", [slots.body?.(), slots.footer?.()]),
+  }))
   app.component("HoppSmartSpinner", { render: () => null })
   app.mount(target)
   await vi.dynamicImportSettled()
   if (refresh) await mocks.refresh!()
   await nextTick()
   if (enable) {
-    button("workbench_mcp.enable").click()
-    await vi.waitFor(() => expect(target.textContent).toContain("action.copy"))
+    await fillTokenForm()
+    submitToken()
+    await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.copy_json"))
   }
 }
 function button(label: string) {
@@ -122,6 +130,107 @@ function button(label: string) {
     (item) => item.textContent?.trim() === label
   )!
 }
+
+async function fillTokenForm() {
+  button("workbench_mcp.new_token").click()
+  await nextTick()
+  const name = target.querySelector<HTMLInputElement>("#mcp-token-form input")!
+  name.value = "Workspace reader"
+  name.dispatchEvent(new Event("input"))
+  target.querySelector<HTMLInputElement>('#mcp-token-form input[type="checkbox"]')!.dispatchEvent(new Event('change'))
+  await nextTick()
+}
+function submitToken() {
+  target.querySelector("#mcp-token-form")!.dispatchEvent(new Event("submit", { cancelable: true }))
+}
+
+it("creates one token with independently selected resource permissions", async () => {
+  await mount(false)
+  await fillTokenForm()
+  target.querySelectorAll<HTMLInputElement>('#mcp-token-form input[type="checkbox"]')[1].dispatchEvent(new Event('change'))
+  await nextTick()
+  const writeMock = target.querySelector<HTMLButtonElement>('button[aria-label="workbench_mcp.entities.mock · workbench_mcp.permission_write"]')!
+  writeMock.click()
+  await nextTick()
+  submitToken()
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.copy_json"))
+  expect(mocks.api).toHaveBeenCalledWith("tokens", {
+    name: "Workspace reader",
+    permissions: [{ resource: "collection", access: "read" }, { resource: "mock", access: "write" }],
+  }, expect.any(AbortSignal))
+})
+
+it.each(["read", "write"])("keeps bulk %s selections when filtering resource permissions", async (access) => {
+  await mount(false)
+  await fillTokenForm()
+  button(`workbench_mcp.all_${access}`).click()
+  await nextTick()
+  const search = target.querySelector<HTMLInputElement>('#mcp-token-form input[type="search"]')!
+  search.value = "mock"
+  search.dispatchEvent(new Event("input"))
+  await nextTick()
+  expect(target.querySelectorAll('#mcp-token-form input[type="checkbox"]')).toHaveLength(2)
+  submitToken()
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.copy_json"))
+  expect(mocks.api).toHaveBeenCalledWith("tokens", {
+    name: "Workspace reader",
+    permissions: ["collection", "mock", "mock_log"].map((resource) => ({ resource, access: resource === "mock_log" ? "read" : access })),
+  }, expect.any(AbortSignal))
+})
+
+it("copies the connection JSON for an already saved token", async () => {
+  mocks.initialState = {
+    enabled: true, approvalRequired: true, pendingCount: 0, nextPendingExpiry: null,
+    tokens: [{ id: "persisted", name: "Reusable", permissions: [], copyable: true }],
+    guide: {},
+  }
+  await mount(false, false)
+  const config = { mcpServers: { apirequest: { command: "node", env: { APIREQUEST_MCP_TOKEN: "fixture" } } } }
+  mocks.api.mockResolvedValueOnce(config)
+  button("workbench_mcp.copy_json").click()
+  await vi.waitFor(() => expect(mocks.write).toHaveBeenCalledWith(JSON.stringify(config, null, 2)))
+  expect(target.querySelector("pre")).toBeNull()
+  expect(mocks.api).toHaveBeenCalledWith("tokens/persisted/copy", {}, expect.any(AbortSignal))
+})
+
+it("keeps other copy buttons available and preserves expanded permissions while copies queue", async () => {
+  mocks.initialState = {
+    enabled: true, approvalRequired: true, pendingCount: 0, nextPendingExpiry: null,
+    tokens: [
+      {
+        id: "first", name: "First", copyable: true,
+        permissions: [{ resource: "collection", access: "read" }, { resource: "mock", access: "write" }],
+      },
+      { id: "second", name: "Second", copyable: true, permissions: [{ resource: "documentation", access: "read" }] },
+    ],
+    guide: {},
+  }
+  let finish!: (value: unknown) => void
+  const firstConfig = { mcpServers: { first: { command: "first" } } }
+  const secondConfig = { mcpServers: { second: { command: "second" } } }
+  mocks.api.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+  mocks.api.mockResolvedValueOnce(secondConfig)
+  await mount(false, false)
+  const [first, second] = Array.from(target.querySelectorAll("button"))
+    .filter((item) => item.textContent?.trim() === "workbench_mcp.copy_json")
+  const permissions = target.querySelector("li details")!
+  permissions.open = true
+  first.click()
+  await nextTick()
+  expect(first.disabled).toBe(true)
+  expect(second.disabled).toBe(false)
+  expect(permissions.open).toBe(true)
+  second.click()
+  await nextTick()
+  expect(mocks.api).toHaveBeenCalledTimes(1)
+  finish(firstConfig)
+  await vi.waitFor(() => expect(mocks.write).toHaveBeenCalledTimes(2))
+  expect(mocks.write.mock.calls).toEqual([
+    [JSON.stringify(firstConfig, null, 2)],
+    [JSON.stringify(secondConfig, null, 2)],
+  ])
+  expect(permissions.open).toBe(true)
+})
 
 describe("AI connection state rendering", () => {
   const enabledState: AIAccessState = {
@@ -138,7 +247,7 @@ describe("AI connection state rendering", () => {
     expect(target.textContent).toContain("workbench_mcp.enabled")
     expect(target.textContent).toContain("workbench_mcp.direct_notice")
     expect(target.textContent).not.toContain("state.loading")
-    expect(button("workbench_mcp.rotate").disabled).toBe(false)
+    expect(button("workbench_mcp.new_token").disabled).toBe(false)
     expect(mocks.options?.skipInitial).toBe(true)
     expect(mocks.api).not.toHaveBeenCalled()
   })
@@ -156,23 +265,23 @@ describe("AI connection state rendering", () => {
   it("retains the status and control nodes while refreshing and applies the final state once", async () => {
     mocks.initialState = enabledState
     await mount(false, false)
-    const rotate = button("workbench_mcp.rotate")
+    const newToken = button("workbench_mcp.new_token")
     let finish!: (state: AIAccessState) => void
     mocks.api.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
     const refreshing = mocks.refresh!()
     await nextTick()
-    expect(button("workbench_mcp.rotate")).toBe(rotate)
+    expect(button("workbench_mcp.new_token")).toBe(newToken)
     expect(target.textContent).not.toContain("state.loading")
     finish({ ...enabledState, enabled: false })
     await refreshing
     await nextTick()
     expect(target.textContent).toContain("workbench_mcp.disabled")
-    expect(button("workbench_mcp.enable")).toBe(rotate)
+    expect(button("workbench_mcp.new_token")).toBe(newToken)
     expect(target.textContent).not.toContain("state.loading")
   })
 
-  it("refreshes an expired prefetched state through the existing expiry timer", async () => {
-    mocks.initialState = { ...enabledState, expiresAt: Date.now() + 1000 }
+  it("refreshes the approval state when the next pending proposal expires", async () => {
+    mocks.initialState = { ...enabledState, nextPendingExpiry: Date.now() + 1000 }
     await mount(false, false)
     await vi.advanceTimersByTimeAsync(1100)
     expect(mocks.api.mock.calls.filter(([path]) => path === "state")).toEqual([["state", undefined, expect.any(AbortSignal)]])
@@ -197,14 +306,14 @@ describe("MCP connection copy", () => {
       new Promise<void>((resolve) => (complete = resolve))
     )
     await mount()
-    button("action.copy").click()
+    button("workbench_mcp.copy_json").click()
     await nextTick()
-    expect(button("action.copy").disabled).toBe(true)
+    expect(button("workbench_mcp.copy_json").disabled).toBe(true)
     expect(mocks.success).not.toHaveBeenCalled()
     complete()
-    await vi.waitFor(() => expect(target.textContent).toContain("state.copied"))
+    await vi.waitFor(() => expect(mocks.success).toHaveBeenCalledWith("state.copied_to_clipboard"))
     expect(mocks.write).toHaveBeenCalledWith(
-      expect.stringContaining("[mcp_servers.apirequest]")
+      expect.stringContaining('"mcpServers"')
     )
     expect(mocks.success).toHaveBeenCalledWith("state.copied_to_clipboard")
   })
@@ -212,29 +321,30 @@ describe("MCP connection copy", () => {
     mocks.platform.localDesktop = true
     mocks.native.mockRejectedValueOnce(new Error("Clipboard unavailable"))
     await mount()
-    button("action.copy").click()
+    button("workbench_mcp.copy_json").click()
     await vi.waitFor(() =>
       expect(mocks.error).toHaveBeenCalledWith("error.copy_failed")
     )
     expect(mocks.native).toHaveBeenCalledWith("workbench_copy_text", {
-      text: expect.stringContaining("http_headers"),
+      text: expect.stringContaining('"Authorization"'),
     })
     expect(mocks.success).not.toHaveBeenCalled()
-    expect(button("action.copy").disabled).toBe(false)
+    expect(button("workbench_mcp.copy_json").disabled).toBe(false)
   })
 })
 
 describe("MCP access error recovery", () => {
-  it("releases loading after an enable failure and allows retry", async () => {
+  it("keeps the token form open after a creation failure and allows retry", async () => {
     await mount(false)
+    await fillTokenForm()
     mocks.api.mockRejectedValueOnce(new Error("Access service unavailable"))
-    button("workbench_mcp.enable").click()
+    submitToken()
     await vi.waitFor(() =>
       expect(target.textContent).toContain("Access service unavailable")
     )
-    expect(button("workbench_mcp.enable").disabled).toBe(false)
-    button("workbench_mcp.enable").click()
-    await vi.waitFor(() => expect(target.textContent).toContain("action.copy"))
+    expect(button("workbench_mcp.create_token").disabled).toBe(false)
+    submitToken()
+    await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.copy_json"))
     expect(target.textContent).not.toContain("Access service unavailable")
   })
 })
@@ -256,7 +366,7 @@ describe("AI Access proposal loading", () => {
     })
     await mount(false)
     expect(mocks.api.mock.calls.map(([path]) => path)).toEqual(["state"])
-    await vi.waitFor(() => expect(button("workbench_mcp.enable").disabled).toBe(false))
+    await vi.waitFor(() => expect(button("workbench_mcp.new_token").disabled).toBe(false))
     button("workbench_mcp.pending_tab").click()
     await vi.waitFor(() => expect(mocks.api.mock.calls.map(([path]) => path))
       .toContain("proposals?view=pending"))
@@ -358,7 +468,7 @@ describe("AI tab switching", () => {
     await mount(false)
     expect(target.textContent).toContain("Connection unavailable")
     button("action.retry").click()
-    await vi.waitFor(() => expect(button("workbench_mcp.enable").disabled).toBe(false))
+    await vi.waitFor(() => expect(button("workbench_mcp.new_token").disabled).toBe(false))
     expect(target.textContent).not.toContain("Connection unavailable")
   })
 
@@ -451,6 +561,7 @@ it("passes a prepared overview to saved plans when opening the configs link", as
     nextPendingExpiry: null, guide: {}, plans: overview,
   }
   await mount(false, false)
+  expect(button("workbench_mcp.saved_plans").getAttribute("aria-pressed")).toBe("true")
   expect(mocks.planProps.initialData).toEqual(overview)
   expect(mocks.api).not.toHaveBeenCalled()
 })

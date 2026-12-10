@@ -10,6 +10,7 @@ export type McpProposalSummary = {
   createdAt: number
   expiresAt: number
   automatic?: boolean
+  tokenName?: string
   change: {
     entity: string
     operation: string

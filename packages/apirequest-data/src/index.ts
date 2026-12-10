@@ -21,3 +21,7 @@ export * from "./load-test"
 export * from "./workbench-cloud"
 export * as workbenchSyncModel from "./workbench-sync-model"
 export * from "./request-snapshot"
+
+export * from "./workbench-mcp-resources"
+export * from "./documentation-publication"
+export * from "./documentation-variables"

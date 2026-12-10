@@ -14,7 +14,11 @@ import {
   makeCollection,
   parseGQLRequest,
   parseRESTRequest,
+  type PublicationFolder,
+  type PublishedDocumentOutline,
+  type PublishedDocumentSection,
 } from "@apirequest/data"
+import { summaryAsNavigationRequest } from "~/helpers/collection-summary"
 import type { CollectionDataProps } from "../helpers"
 type GetUserPublishedDocsError = "user/not_authenticated"
 type GetTeamPublishedDocsError = "team/not_found" | "team/access_denied"
@@ -63,7 +67,7 @@ export type CollectionFolder = {
 // Unified-collection requests can be REST or GQL bodies. Discriminate by shape
 // using the same predicate the data package uses internally — `isGQLRequest`
 // is gated on `query` + `url` + no `endpoint`.
-function translatePublishedRequest(req: any): HoppRESTRequest | HoppGQLRequest {
+export function translatePublishedRequest(req: any): HoppRESTRequest | HoppGQLRequest {
   // Object check first — `in` throws on primitives
   if (
     !!req &&
@@ -158,6 +162,27 @@ export function collectionFolderToHoppCollection(
     testScript: testScript ?? "",
   })
 }
+
+export function publishedOutlineToCollection(outline: PublishedDocumentOutline): HoppCollection {
+  const visit = (node: PublicationFolder, data?: string): HoppCollection =>
+    makeCollection({
+      ...parseCollectionDataFromString(data),
+      id: node.id,
+      name: node.name,
+      folders: node.folders.map((folder) => visit(folder)),
+      requests: node.requests.map(({ id, name, method }) => summaryAsNavigationRequest({
+        id,
+        name,
+        _ref_id: id,
+        __workbenchSummary: true,
+        __revision: outline.updatedOn,
+        __hasResponses: false,
+        responses: {},
+        ...(method === "GraphQL" ? { url: "", query: "" } : { endpoint: "", method }),
+      })),
+    })
+  return visit(outline.directory, outline.overview.data)
+}
 export const getUserPublishedDocs = (skip: number = 0, take: number = 100) =>
   TE.tryCatch(
     async () => {
@@ -242,13 +267,40 @@ export const getPublishedDocBySlugREST = (
   slug: string,
   version?: string
 ): TE.TaskEither<GetPublishedDocError, PublishedDocs> =>
+  readPublishedDocument(publishedDocumentURL(slug, version))
+
+function publishedDocumentURL(slug: string, version?: string) {
+  const backend = (import.meta.env.VITE_BACKEND_API_URL || "").replace(/\/$/, "")
+  const base = `${backend}/published-docs/${encodeURIComponent(slug)}`
+  return version ? `${base}/${encodeURIComponent(version)}` : base
+}
+
+export function getPublishedDocOutline(slug: string, version: string, signal?: AbortSignal) {
+  return readPublishedDocument<PublishedDocumentOutline>(
+    `${publishedDocumentURL(slug, version)}/outline`, "outline", signal
+  )
+}
+
+export function getPublishedDocSection(slug: string, version: string, section: string, signal?: AbortSignal) {
+  return readPublishedDocument<PublishedDocumentSection>(
+    `${publishedDocumentURL(slug, version)}/sections/${encodeURIComponent(section)}`, "section", signal
+  )
+}
+
+const readPublishedDocument = <T>(
+  url: string,
+  slot?: "outline" | "section",
+  signal?: AbortSignal,
+): TE.TaskEither<GetPublishedDocError, T> =>
   TE.tryCatch(
     async () => {
-      const backendUrl = import.meta.env.VITE_BACKEND_API_URL || ""
-      const url = version
-        ? `${backendUrl}/published-docs/${slug}/${version}`
-        : `${backendUrl}/published-docs/${slug}`
-      const response = await fetch(url)
+      const startup = window.__WORKBENCH_PUBLISHED_DOCUMENT__
+      const preloaded = slot && startup ? startup[slot] : undefined
+      if (slot && startup) delete startup[slot]
+      const response =
+        preloaded?.url === new URL(url, window.location.href).href
+          ? await preloaded.response
+          : await (signal ? fetch(url, { signal }) : fetch(url))
       if (!response.ok) {
         throw Object.assign(
           new Error(`HTTP error! status: ${response.status}`),
@@ -258,7 +310,7 @@ export const getPublishedDocBySlugREST = (
       return await response.json()
     },
     (error) => {
-      console.error("Error fetching published doc via REST:", error)
+      if (!signal?.aborted) console.error("Error fetching published doc via REST:", error)
       const status =
         error && typeof error === "object" && "status" in error
           ? error.status

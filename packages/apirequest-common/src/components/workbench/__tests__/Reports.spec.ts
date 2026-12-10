@@ -141,6 +141,35 @@ describe("automation reports and live progress", () => {
     button("workbench.previous_page").click()
     await vi.waitFor(() => expect(target.textContent).toContain(current.name))
   })
+
+  it("renders prepared load reports on mount and keeps them during a refresh", async () => {
+    const loadReport = { ...report, kind: "load", name: "Prepared load report" }
+    const firstPage = { items: [loadReport], nextCursor: "load-cursor" }
+    const target = mount(Reports, {
+      kind: "load",
+      initialLoad: { status: "fulfilled", value: firstPage },
+    })
+    expect(target.textContent).toContain(loadReport.name)
+    expect(target.querySelector('[aria-busy="true"]')).toBeNull()
+    expect(mocks.api).not.toHaveBeenCalled()
+
+    let finish!: (reports: typeof firstPage) => void
+    mocks.api.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const refresh = mocks.refresh?.()
+    await nextTick()
+    expect(target.textContent).toContain(loadReport.name)
+    expect(target.querySelector('[aria-busy="true"]')).toBeNull()
+    finish(firstPage)
+    await refresh
+    const next = Array.from(target.querySelectorAll("button"))
+      .find((element) => element.textContent === "workbench.next_page")!
+    mocks.api.mockResolvedValueOnce({ items: [], nextCursor: null })
+    next.click()
+    expect(mocks.api).toHaveBeenLastCalledWith(
+      "execution/load?cursor=load-cursor", undefined, expect.any(AbortSignal)
+    )
+  })
+
   it("uses the navigation request and shows a static placeholder while it is pending", async () => {
     let finish!: (reports: (typeof report)[]) => void
     const initialRequest = new Promise<(typeof report)[]>((resolve) => { finish = resolve })

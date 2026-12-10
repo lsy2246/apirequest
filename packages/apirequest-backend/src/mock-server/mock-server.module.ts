@@ -13,7 +13,7 @@ import { UserCollectionModule } from 'src/user-collection/user-collection.module
 
 @Module({
   // 供本机 MCP 适配层复用同一业务服务，避免复制权限与发布逻辑。
-  exports: [MockServerService],
+  exports: [MockServerService, MockRuleService],
   imports: [PrismaModule, UserCollectionModule, AccessTokenModule],
   controllers: [MockServerController, MockRuleController],
   providers: [

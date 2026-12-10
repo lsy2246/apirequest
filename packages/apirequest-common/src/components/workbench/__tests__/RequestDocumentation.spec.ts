@@ -39,18 +39,13 @@ vi.mock("~/newstore/collections", () => ({
 vi.mock("~/newstore/environments", () => ({
   getCurrentEnvironment: () => ({ id: "env" }),
 }))
-vi.mock("~/helpers/utils/EffectiveURL", () => ({
-  getEffectiveRESTRequest: async (request: { endpoint: string }) => ({
-    effectiveFinalURL: request.endpoint,
-  }),
-}))
 vi.mock("~/components/collections/documentation/sections/CurlView.vue", async () => {
   const { defineComponent, h } = await import("vue")
   return {
     __esModule: true,
     default: defineComponent({
-      props: ["request"],
-      setup: (props) => () => h("pre", { class: "curl" }, props.request.endpoint),
+      props: { request: { type: Object, required: true }, eager: Boolean },
+      setup: (props) => () => h("pre", { class: "curl", "data-eager": props.eager }, props.request.endpoint),
     }),
   }
 })
@@ -112,6 +107,10 @@ describe("request documentation in the editor", () => {
       )
     }
     app.mount(target)
+    expect(target.querySelector(".curl")?.getAttribute("data-eager")).toBe("true")
+    expect(Array.from(target.querySelectorAll("span")).some(
+      (span) => span.textContent?.trim() === "https://example.com/users"
+    )).toBe(true)
     await nextTick()
 
     target.querySelector<HTMLElement>(".markdown-content")!.click()

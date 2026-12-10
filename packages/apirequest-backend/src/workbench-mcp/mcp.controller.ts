@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  NotFoundException,
   Param,
   PayloadTooLargeException,
   Post,
@@ -39,6 +40,8 @@ import { AutomationWebhookService } from './automation-webhook.service';
 import { SiteSettingsService } from 'src/site-settings/site-settings.service';
 import { WorkbenchRequestCasesService } from './request-cases.service';
 import type { WorkbenchScriptInput } from '@apirequest/runner';
+import { publicationInput, publicationVariableInput } from '@apirequest/data';
+import { PublishedDocsService } from 'src/published-docs/published-docs.service';
 import { executeScriptInWorker } from './script-execution';
 
 import { WorkbenchCloudSync } from './workbench-cloud-sync';
@@ -63,6 +66,7 @@ export class WorkbenchMcpController {
     private readonly sockets: WorkbenchSockets,
     private readonly loadTests: WorkbenchLoadTests,
     private readonly cloudSync: WorkbenchCloudSync,
+    private readonly publishedDocs: PublishedDocsService,
   ) {}
   private local(req: Request) {
     const policy = getLocalWorkspaceConfig(this.config);
@@ -83,6 +87,77 @@ export class WorkbenchMcpController {
     )
       throw new ForbiddenException();
   }
+  @Get('publications')
+  @CapacityRate('workspaceReads')
+  @UseGuards(JwtAuthGuard)
+  publications(@Req() req: OwnerRequest) {
+    this.owner(req);
+    return this.publishedDocs.listPublications(req.user.uid);
+  }
+
+  @Get('publications/scope')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  publicationScope(@Req() req: OwnerRequest) {
+    this.owner(req);
+    return this.publishedDocs.publicationScope(req.user.uid);
+  }
+
+  @Get('publications/:id')
+  @CapacityRate('workspaceReads')
+  @UseGuards(JwtAuthGuard)
+  publication(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.publishedDocs.publicationDetails(req.user.uid, id);
+  }
+
+  @Post('publications')
+  @UseGuards(JwtAuthGuard)
+  createPublication(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    return this.publishedDocs.savePublication(req.user.uid, this.parsePublication(body));
+  }
+
+  @Post('publications/variables')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  publicationVariables(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    const parsed = publicationVariableInput.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid publication selection');
+    const { requestIDs, environmentID } = parsed.data;
+    return this.publishedDocs.publicationVariableCatalog(req.user.uid, requestIDs, environmentID);
+  }
+
+  @Post('publications/:id')
+  @UseGuards(JwtAuthGuard)
+  updatePublication(@Req() req: OwnerRequest, @Param('id') id: string, @Body() body: unknown) {
+    this.owner(req);
+    return this.publishedDocs.savePublication(req.user.uid, this.parsePublication(body), id);
+  }
+
+  @Post('publications/:id/unpublish')
+  @UseGuards(JwtAuthGuard)
+  async unpublish(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    const result = await this.publishedDocs.deletePublishedDoc(id, req.user);
+    if (result._tag === 'Left') throw new NotFoundException('Publication could not be removed');
+    return true;
+  }
+
+  @Post('publications/:id/refresh')
+  @UseGuards(JwtAuthGuard)
+  refreshPublicationSnapshot(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.publishedDocs.refreshPublicationSnapshot(req.user.uid, id);
+  }
+
+  private parsePublication(body: unknown) {
+    const parsed = publicationInput.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid publication selection');
+    return parsed.data;
+  }
+
   @Get('state')
   @CapacityRate('workspaceReads')
   @UseGuards(JwtAuthGuard)
@@ -346,18 +421,28 @@ export class WorkbenchMcpController {
       this.capacity.current.eventConnections,
     );
   }
-  @Post('access')
+  @Post('tokens')
   @UseGuards(JwtAuthGuard)
-  access(
+  createToken(
     @Req() req: OwnerRequest,
     @Body() body: unknown,
     @Res({ passthrough: true }) res: Response,
   ) {
     this.owner(req);
-    object(body);
-    if (typeof body.enabled !== 'boolean') throw new ForbiddenException();
     res.setHeader('Cache-Control', 'no-store');
-    return this.service.setAccess(req.user.uid, body.enabled);
+    return this.service.createToken(req.user.uid, body);
+  }
+  @Post('tokens/:id/copy')
+  @UseGuards(JwtAuthGuard)
+  copyToken(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.service.copyToken(req.user.uid, id);
+  }
+  @Post('tokens/:id/delete')
+  @UseGuards(JwtAuthGuard)
+  deleteToken(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.service.deleteToken(req.user.uid, id);
   }
   @Post('proposals/:id/decision')
   @UseGuards(JwtAuthGuard)

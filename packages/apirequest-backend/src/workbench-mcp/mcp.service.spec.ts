@@ -1,16 +1,25 @@
-import { WorkbenchMcpService } from './mcp.service';
+import { mcpHistorySummary, parseMcpResourceChange } from '@apirequest/data';
+import { createHash } from 'node:crypto';
+import { MCP_GUIDE, WorkbenchMcpService } from './mcp.service';
+import { LOCAL_WORKSPACE_UID } from 'src/auth/local-workspace/policy';
 
 jest.mock('src/utils', () => ({
-  encrypt: (value: string) => value,
-  decrypt: (value: string) => value,
+  encrypt: (value: string) => value.startsWith('apirequest_')
+    ? 'sealed:' + Buffer.from(value).toString('base64')
+    : value,
+  decrypt: (value: string) => value.startsWith('sealed:')
+    ? Buffer.from(value.slice(7), 'base64').toString()
+    : value,
 }));
 jest.mock('src/prisma/prisma.service', () => ({ PrismaService: class {} }));
 jest.mock('./domain.service', () => ({ McpDomainService: class {} }));
+jest.mock('./mcp-resources.service', () => ({ McpResourcesService: class {} }));
 jest.mock('../workbench-events', () => ({
   workbenchEvents: { publish: jest.fn() },
 }));
 
-const uid = 'owner';
+const uid = LOCAL_WORKSPACE_UID;
+const tokenSetID = `mcp-token-set-${uid}`;
 const epoch = 'active-access';
 const cases = [
   {
@@ -41,19 +50,23 @@ const cases = [
 
 function fixture(required?: boolean) {
   const rows = new Map<string, any>();
-  rows.set('mcp-access-owner', {
-    id: 'mcp-access-owner',
+  rows.set(tokenSetID, {
+    id: tokenSetID,
     ownerUid: uid,
-    kind: 'mcp-access',
-    value: JSON.stringify({
-      enabled: true,
-      epoch,
-      expiresAt: Date.now() + 60000,
-    }),
+    kind: 'mcp-token-set',
+    value: JSON.stringify([{
+      id: epoch,
+      tokenHash: '0'.repeat(64),
+      name: 'Automation assistant',
+      permissions: MCP_GUIDE.entities.map((resource) => ({
+        resource,
+        access: resource === 'capture_record' ? 'read' : 'write',
+      })),
+    }]),
   });
   if (required !== undefined)
-    rows.set('mcp-policy-owner', {
-      id: 'mcp-policy-owner',
+    rows.set(`mcp-policy-${uid}`, {
+      id: `mcp-policy-${uid}`,
       ownerUid: uid,
       kind: 'mcp-policy',
       value: JSON.stringify({ required }),
@@ -81,6 +94,7 @@ function fixture(required?: boolean) {
     user: { findUnique: jest.fn(async () => ({ uid })) },
   };
   const domain = {
+    list: jest.fn(),
     before: jest.fn(async (change) =>
       change.operation === 'create'
         ? null
@@ -95,10 +109,17 @@ function fixture(required?: boolean) {
     })),
   };
   const config = { get: () => 'http://127.0.0.1:3000' };
+  const resources = {
+    get: jest.fn(async () => ({ id: 'workspace', revision: 12, mode: 'system', systemProxy: false, service: '' })),
+    prepare: jest.fn((change, before) => ({ ...before, ...parseMcpResourceChange(change) })),
+    apply: jest.fn(async (_change) => ({ id: 'workspace' })),
+    list: jest.fn(),
+  };
   const service = new WorkbenchMcpService(
     prisma as any,
     domain as any,
     config as any,
+    resources as any,
   );
   const propose = (change: (typeof cases)[number], key = 'approval-test-key') =>
     service.propose(
@@ -106,7 +127,7 @@ function fixture(required?: boolean) {
       uid,
       epoch,
     );
-  return { service, domain, rows, propose, prisma };
+  return { service, domain, rows, propose, prisma, resources };
 }
 
 describe('workbench approval policy', () => {
@@ -177,10 +198,7 @@ describe('workbench approval policy', () => {
 
   it('rejects revoked access even when approval is disabled', async () => {
     const { propose, domain, rows } = fixture(false);
-    rows.get('mcp-access-owner').value = JSON.stringify({
-      enabled: false,
-      epoch,
-    });
+    rows.get(tokenSetID).value = '[]';
     await expect(propose(cases[2])).rejects.toThrow('MCP access is disabled');
     expect(domain.execute).not.toHaveBeenCalled();
   });
@@ -204,7 +222,7 @@ describe('AI Access reads', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           proposalStatus: 'pending',
-          proposalEpoch: epoch,
+          proposalEpoch: { in: [epoch] },
         }),
       }),
     );
@@ -234,5 +252,151 @@ describe('AI Access reads', () => {
       id: applied.id,
       after: { title: 'Collection' },
     });
+  });
+});
+
+
+describe('expanded resource tools', () => {
+  const auth = { uid, epoch };
+  it('preserves database timestamps while dropping nested history metadata', () => {
+    expect(
+      mcpHistorySummary({
+        id: 'history-entry',
+        executedOn: new Date('2026-01-02T00:00:00Z'),
+        statusCode: { token: 'private' },
+        responseBody: 'private',
+      }),
+    ).toEqual({
+      id: 'history-entry',
+      executedOn: '2026-01-02T00:00:00.000Z',
+    });
+  });
+  it('uses the resource registry for reads and lists', async () => {
+    const { service, resources, domain } = fixture();
+    resources.list.mockResolvedValue({ items: [{ id: 'capture-record' }], nextOffset: null });
+    await expect(service.tool('workbench_list', { entity: 'capture_record', scope: 'capture-session', limit: 10 }, auth)).resolves.toEqual({ items: [{ id: 'capture-record' }], nextOffset: null });
+    expect(resources.list).toHaveBeenCalledWith('capture_record', uid, 10, 0, 'capture-session');
+    expect(domain.list).not.toHaveBeenCalled();
+  });
+
+  it('requires approval for expanded resource changes when the switch is enabled', async () => {
+    const { service, resources } = fixture(true);
+    const input = { entity: 'capture_settings', id: 'workspace', operation: 'update', data: { systemProxy: true }, reason: 'Prepare workspace proxy mode', idempotencyKey: 'capture-settings-test' };
+    const pending = await service.tool('workbench_propose_change', input, auth) as { id: string; status: string };
+    expect(pending.status).toBe('pending');
+    expect(resources.apply).not.toHaveBeenCalled();
+    await expect(service.decide(pending.id, true, { uid } as any)).resolves.toMatchObject({ status: 'applied' });
+    expect(resources.apply).toHaveBeenCalledTimes(1);
+    await expect(service.tool('workbench_propose_change', input, auth)).resolves.toMatchObject({ status: 'applied' });
+    expect(resources.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies an authorized expanded resource change once in direct mode and redacts its response', async () => {
+    const { service, resources } = fixture(false);
+    resources.apply.mockResolvedValueOnce({ id: 'mock-created' });
+    const input = {
+      entity: 'mock',
+      operation: 'create',
+      data: {
+        name: 'Static mock',
+        rules: [{ id: 'rule', steps: [{ action: 'http', statusCode: 200, body: 'private response' }] }],
+      },
+      reason: 'Create a static mock',
+      idempotencyKey: 'direct-expanded-mock',
+    };
+    const result = await service.tool('workbench_propose_change', input, auth);
+    expect(result).toMatchObject({ status: 'applied', automatic: true, result: { id: 'mock-created' } });
+    expect(JSON.stringify(result)).not.toContain('private response');
+    await expect(service.tool('workbench_propose_change', input, auth)).resolves.toEqual(result);
+    expect(resources.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not expose credentials or assertion values in external case reads', async () => {
+    const { service, resources } = fixture();
+    resources.get.mockResolvedValueOnce({ id: 'request-1', cases: [{ id: 'case-1', name: 'Positive case', variables: { session: 'private' }, overrides: { password: 'stored-secret' }, assertions: [{ id: 'assertion-1', target: 'json', expected: 'signed-response' }] }] } as any);
+    const result = await service.tool('workbench_get', { entity: 'request_cases', id: 'request-1' }, auth);
+    expect(result).toMatchObject({ data: { id: 'request-1', cases: [{ id: 'case-1', name: 'Positive case' }] } });
+    expect(JSON.stringify(result)).not.toMatch(/private|stored-secret|signed-response/);
+  });
+});
+
+describe('scoped tokens', () => {
+  function tokenSecret(result: Awaited<ReturnType<WorkbenchMcpService['createToken']>>) {
+    return result.mcpServers.apirequest.env.APIREQUEST_MCP_TOKEN;
+  }
+
+  it('persists only a digest and independently revokes tokens and their pending proposals', async () => {
+    const { service, rows, domain } = fixture(true);
+    rows.get(tokenSetID).value = '[]';
+    const permissions = [{ resource: 'documentation', access: 'write' }];
+    const first = await service.createToken(uid, { name: 'First', permissions });
+    const second = await service.createToken(uid, { name: 'Second', permissions });
+    const firstAuth = await service.authorize(tokenSecret(first));
+    const secondAuth = await service.authorize(tokenSecret(second));
+    const input = { ...cases[0], reason: 'Draft document', idempotencyKey: 'same-key-by-two-clients' };
+    const firstProposal = await service.propose(input, uid, firstAuth.epoch);
+    const secondProposal = await service.propose(input, uid, secondAuth.epoch);
+    expect(firstProposal.id).not.toBe(secondProposal.id);
+    expect(firstProposal.tokenName).toBe('First');
+    expect(rows.get(tokenSetID).value).not.toContain(tokenSecret(first));
+    expect(first.token).toMatchObject({ copyable: true });
+    await expect(service.copyToken(uid, first.token.id)).resolves.toEqual({ mcpServers: first.mcpServers });
+    await expect(service.copyToken(uid, first.token.id)).resolves.toEqual({ mcpServers: first.mcpServers });
+    expect(await service.state(uid)).toMatchObject({ tokens: [first.token, second.token] });
+    await expect(service.tool('workbench_change_status', { proposalID: firstProposal.id }, secondAuth))
+      .rejects.toThrow('Proposal not found');
+
+    await service.deleteToken(uid, first.token.id);
+    await expect(service.copyToken(uid, first.token.id)).rejects.toThrow('Token not found');
+    await expect(service.authorize(tokenSecret(first))).rejects.toThrow('MCP access is disabled');
+    await expect(service.decide(firstProposal.id, true, { uid } as any)).rejects.toThrow('no longer pending');
+    expect((await service.proposal(uid, firstProposal.id)).status).toBe('revoked');
+    expect(domain.execute).not.toHaveBeenCalled();
+    await expect(service.authorize(tokenSecret(second))).resolves.toEqual(secondAuth);
+    expect((await service.proposal(uid, secondProposal.id)).status).toBe('pending');
+  });
+
+  it('keeps previously generated hash-only tokens usable and marks them non-copyable', async () => {
+    const { service } = fixture();
+    expect(await service.state(uid)).toMatchObject({ tokens: [{ id: epoch, copyable: false }] });
+    await expect(service.copyToken(uid, epoch)).rejects.toThrow('Create a new token');
+  });
+
+  it('restricts discovery and denies reads and writes before reaching resource services', async () => {
+    const { service, resources, domain } = fixture(false);
+    const result = await service.createToken(uid, {
+      name: 'Review',
+      permissions: [{ resource: 'mock', access: 'read' }, { resource: 'request_cases', access: 'write' }],
+    });
+    const auth = await service.authorize(tokenSecret(result));
+    await expect(service.tool('workbench_help', {}, auth)).resolves.toMatchObject({
+      entities: ['mock', 'request_cases'],
+      permissions: result.token.permissions,
+    });
+    await expect(service.tool('workbench_list', { entity: 'history' }, auth))
+      .rejects.toThrow('does not have read access');
+    await expect(service.propose({
+      entity: 'mock', operation: 'create', data: { name: 'Unauthorized' },
+      reason: 'Check access', idempotencyKey: 'read-only-token',
+    }, uid, auth.epoch)).rejects.toThrow('does not have write access');
+    expect(domain.list).not.toHaveBeenCalled();
+    expect(resources.prepare).not.toHaveBeenCalled();
+    await expect(service.createToken(uid, { name: 'Invalid', permissions: [{ resource: 'capture_record', access: 'write' }] }))
+      .rejects.toThrow('Invalid token name or permissions');
+  });
+
+  it('rejects the old single-token record and revokes old pending proposals', async () => {
+    const { service, rows, propose } = fixture();
+    const pending = await propose(cases[0]);
+    rows.delete(tokenSetID);
+    rows.set(`mcp-access-${uid}`, {
+      value: JSON.stringify({
+        enabled: true, epoch, expiresAt: Date.now() + 60000,
+        tokenHash: createHash('sha256').update('old-secret').digest('hex'),
+      }),
+    });
+    await expect(service.authorize('old-secret')).rejects.toThrow('MCP access is disabled');
+    expect((await service.proposal(uid, pending.id)).status).toBe('revoked');
+    expect((await service.state(uid)).tokens).toEqual([]);
   });
 });

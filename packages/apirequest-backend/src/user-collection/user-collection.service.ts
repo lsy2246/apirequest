@@ -5,13 +5,48 @@ import { AuthUser } from 'src/types/AuthUser';
 import * as E from 'fp-ts/Either';
 import * as O from 'fp-ts/Option';
 import { PubSubService } from 'src/pubsub/pubsub.service';
-import { Prisma, UserCollection, ReqType as DBReqType } from 'src/generated/prisma/client';
+import { Prisma, UserCollection, UserRequest, ReqType as DBReqType } from 'src/generated/prisma/client';
 import { UserCollection as UserCollectionModel, UserCollectionExportJSONData, UserCollectionDuplicatedData } from './user-collections.model';
 import { ReqType } from 'src/types/RequestTypes';
 import { delay, isValidLength, stringToJson, transformCollectionData } from 'src/utils';
 import { CollectionFolder } from 'src/types/CollectionFolder';
 import { PrismaError } from 'src/prisma/prisma-error-codes';
 import { SortOptions } from 'src/types/SortOptions';
+
+type CollectionExportRow = Pick<UserCollection, 'id' | 'title' | 'parentID' | 'type' | 'data'>;
+type RequestExportRow = Pick<UserRequest, 'id' | 'title' | 'collectionID' | 'request'>;
+
+function exportCollectionForest(
+  collections: CollectionExportRow[],
+  requests: RequestExportRow[],
+  type?: ReqType,
+): CollectionFolder[] {
+  const children = new Map<string | null, CollectionExportRow[]>();
+  const collectionRequests = new Map<string, RequestExportRow[]>();
+  for (const collection of collections) {
+    const siblings = children.get(collection.parentID) ?? [];
+    siblings.push(collection);
+    children.set(collection.parentID, siblings);
+  }
+  for (const request of requests) {
+    const siblings = collectionRequests.get(request.collectionID) ?? [];
+    siblings.push(request);
+    collectionRequests.set(request.collectionID, siblings);
+  }
+  const exportFolder = (collection: CollectionExportRow): CollectionFolder => ({
+    id: collection.id,
+    name: collection.title,
+    data: transformCollectionData(collection.data),
+    folders: (children.get(collection.id) ?? []).map(exportFolder),
+    requests: (collectionRequests.get(collection.id) ?? []).map((request) => ({
+      ...(request.request as Record<string, unknown>),
+      id: request.id,
+      name: request.title,
+    })),
+  });
+  const roots = children.get(null) ?? [];
+  return roots.filter((collection) => !type || collection.type === type).map(exportFolder);
+}
 
 @Injectable()
 export class UserCollectionService {
@@ -943,6 +978,22 @@ export class UserCollectionService {
     return E.right(result);
   }
 
+  async exportSelectedUserCollections(userUID: string, requestIDs: string[]) {
+    const [collections, requests] = await this.prisma.$transaction([
+      this.prisma.userCollection.findMany({
+        where: { userUid: userUID },
+        orderBy: [{ orderIndex: 'asc' }, { id: 'asc' }],
+        select: { id: true, title: true, parentID: true, type: true, data: true },
+      }),
+      this.prisma.userRequest.findMany({
+        where: { userUid: userUID, id: { in: requestIDs } },
+        orderBy: [{ orderIndex: 'asc' }, { id: 'asc' }],
+        select: { id: true, title: true, collectionID: true, request: true },
+      }),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return exportCollectionForest(collections, requests);
+  }
+
   /**
    * Generate a JSON containing all the contents of collections and requests of a team
    *
@@ -961,11 +1012,11 @@ export class UserCollectionService {
         orderBy: { orderIndex: 'asc' },
         select: { id: true, title: true, parentID: true, type: true, data: true },
       });
-      const roots = collections.filter(
+      const hasRoots = collections.some(
         (collection) =>
           collection.parentID === null && collection.type === reqType,
       );
-      if (!roots.length) {
+      if (!hasRoots) {
         return E.right(<UserCollectionExportJSONData>{
           exportedCollection: '[]',
           collectionType: reqType,
@@ -976,35 +1027,8 @@ export class UserCollectionService {
         orderBy: { orderIndex: 'asc' },
         select: { id: true, title: true, collectionID: true, request: true },
       });
-      const children = new Map<string | null, typeof collections>();
-      const collectionRequests = new Map<string, typeof requests>();
-      for (const collection of collections) {
-        const siblings = children.get(collection.parentID) ?? [];
-        siblings.push(collection);
-        children.set(collection.parentID, siblings);
-      }
-      for (const request of requests) {
-        const siblings = collectionRequests.get(request.collectionID) ?? [];
-        siblings.push(request);
-        collectionRequests.set(request.collectionID, siblings);
-      }
-      const exportFolder = (
-        collection: (typeof collections)[number],
-      ): CollectionFolder => ({
-        id: collection.id,
-        name: collection.title,
-        data: transformCollectionData(collection.data),
-        folders: (children.get(collection.id) ?? []).map(exportFolder),
-        requests: (collectionRequests.get(collection.id) ?? []).map(
-          (request) => ({
-            ...(request.request as Record<string, unknown>),
-            id: request.id,
-            name: request.title,
-          }),
-        ),
-      });
       return E.right(<UserCollectionExportJSONData>{
-        exportedCollection: JSON.stringify(roots.map(exportFolder)),
+        exportedCollection: JSON.stringify(exportCollectionForest(collections, requests, reqType)),
         collectionType: reqType,
       });
     }

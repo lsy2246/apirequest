@@ -594,6 +594,38 @@ export class WorkbenchAutomationService
     });
   }
 
+  async saveDraftRule(ownerUid: string, planID: string, input: unknown, expectedRevision: number) {
+    const draftRule = parseRule(input);
+    await this.prisma.$transaction(async (tx) => {
+      const plan = await tx.workbenchConfig.updateMany({
+        where: { id: planID, ownerUid, kind: 'automation' },
+        data: { revision: { increment: 0 } },
+      });
+      if (!plan.count) throw new NotFoundException('Configuration not found');
+
+      const id = `${planID}:schedule`;
+      const where = { id, ownerUid, kind: scheduleKind };
+      const current = await tx.workbenchConfig.findFirst({ where });
+      if ((current?.revision ?? 0) !== expectedRevision)
+        throw new ConflictException('Schedule changed after preview');
+      const schedule = current ? decode<Schedule>(current.value) : {
+        planID, environmentID: null, rule: null, nextRunAt: null, overrides: [],
+      };
+      const value = encode({ ...schedule, draftRule });
+      if (current) {
+        const result = await tx.workbenchConfig.updateMany({
+          where: { ...where, revision: expectedRevision },
+          data: { value, revision: { increment: 1 } },
+        });
+        if (!result.count) throw new ConflictException('Schedule changed after preview');
+      } else {
+        await tx.workbenchConfig.create({ data: { ...where, value, revision: 1 } });
+      }
+    });
+    workbenchEvents.publish(ownerUid, 'plans', planID);
+    return { id: planID };
+  }
+
   async reports(ownerUid: string) {
     const [rows, deliveries] = await Promise.all([
       this.prisma.workbenchConfig.findMany({

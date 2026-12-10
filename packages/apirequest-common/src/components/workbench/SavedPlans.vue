@@ -1,27 +1,15 @@
 <template>
   <section class="workbench-panel mb-6 p-5">
-    <div
-      v-if="!hideHeading || managePlans"
-      class="mb-3 flex flex-wrap items-center gap-3"
-      :class="{ 'justify-end': hideHeading }"
-    >
-      <h2 v-if="!hideHeading" class="mr-auto font-semibold text-secondaryDark">
+    <div v-if="!hideHeading" class="mb-3 flex flex-wrap items-center gap-3">
+      <h2 class="mr-auto font-semibold text-secondaryDark">
         {{ t("workbench_mcp.saved_plans") }} ·
         {{ t(`workbench_mcp.entities.${kind}`) }}
       </h2>
       <HoppButtonSecondary
         v-if="managePlans"
         :label="t('workbench_schedule.new')"
-        :disabled="
-          loading ||
-          !entries.some(
-            ({ collection }) =>
-              collection.id ||
-              (!automationScheduling && collection._ref_id) ||
-              collection.requests.some(({ id }) => id)
-          )
-        "
-        @click="scheduleEditor = {}"
+        :disabled="!canCreatePlan"
+        @click="openNewPlan"
       />
     </div>
     <WorkbenchLoadingRows
@@ -440,6 +428,20 @@ const deleteTarget = ref<SavedWorkbenchPlan>()
 const deletingPlanID = ref("")
 const loading = ref(false),
   error = ref("")
+const canCreatePlan = computed(() =>
+  !!managePlans && !loading.value && entries.value.some(({ collection }) =>
+    collection.id ||
+    (!automationScheduling && collection._ref_id) ||
+    collection.requests.some(({ id }) => id)
+  )
+)
+
+function openNewPlan() {
+  if (canCreatePlan.value) scheduleEditor.value = {}
+}
+
+defineExpose({ canCreatePlan, openNewPlan })
+
 const initialLoading = ref(!props.initialData)
 let loadInitialData = props.initialData ? undefined : props.loadInitialData
 const errorSource = ref<"refresh" | "action">("refresh")

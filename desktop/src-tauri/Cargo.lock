@@ -133,6 +133,7 @@ dependencies = [
  "jsonschema",
  "regex",
  "reqwest",
+ "ring",
  "rquickjs",
  "serde",
  "serde_json",
