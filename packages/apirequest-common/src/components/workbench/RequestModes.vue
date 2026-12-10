@@ -23,6 +23,8 @@
             ? 'bg-primaryLight font-medium text-accent'
             : 'text-secondary'
         "
+        @pointerenter="$emit('prepare', mode.id)"
+        @focus="$emit('prepare', mode.id)"
         @click="$emit('update:modelValue', mode.id)"
       >
         {{ t(mode.label) }}
@@ -40,6 +42,7 @@ export type RequestMode =
 defineProps<{ modelValue: RequestMode; idPrefix: string }>()
 defineEmits<{
   (event: "update:modelValue", value: RequestMode): void
+  (event: "prepare", value: RequestMode): void
 }>()
 const t = useI18n()
 const { isDocumentationVisible } = useDocumentationVisibility()

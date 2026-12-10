@@ -2426,6 +2426,31 @@ describe('exportUserCollectionsToJSON workspace snapshot', () => {
   });
 });
 
+describe('exportSelectedUserCollections', () => {
+  test('reads only selected request bodies from the owner and preserves their collection paths', async () => {
+    mockPrisma.$transaction.mockImplementationOnce((reads) => Promise.all(reads));
+    mockPrisma.userCollection.findMany.mockResolvedValueOnce([
+      rootRESTUserCollection, childRESTUserCollection, rootRESTUserCollection_2,
+    ]);
+    mockPrisma.userRequest.findMany.mockResolvedValueOnce([
+      { id: 'selected-first', title: 'First', collectionID: childRESTUserCollection.id, request: { method: 'GET' } },
+      { id: 'selected-second', title: 'Second', collectionID: rootRESTUserCollection_2.id, request: { method: 'POST' } },
+    ] as any);
+    const ids = ['selected-first', 'selected-second'];
+    const collections = await userCollectionService.exportSelectedUserCollections(user.uid, ids);
+    expect(mockPrisma.userCollection.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userUid: user.uid },
+    }));
+    expect(mockPrisma.userRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userUid: user.uid, id: { in: ids } },
+    }));
+    expect(collections).toMatchObject([
+      { id: rootRESTUserCollection.id, requests: [], folders: [{ id: childRESTUserCollection.id, requests: [{ id: ids[0] }] }] },
+      { id: rootRESTUserCollection_2.id, requests: [{ id: ids[1] }] },
+    ]);
+  });
+});
+
 describe('exportUserCollectionToJSONObject', () => {
   test('should use DB row id and title over conflicting values in stored request payload', async () => {
     const dbRowId = 'db-row-cuid-001';

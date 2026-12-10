@@ -56,6 +56,34 @@ function fixture() {
 }
 
 describe('combined automation settings', () => {
+  it('saves a draft against its reviewed revision and preserves the active schedule', async () => {
+    const { service, tx } = fixture();
+    const active = {
+      planID: 'plan',
+      rule: { type: 'interval', minutes: 30 },
+      nextRunAt: 12345,
+      leaseUntil: 12346,
+      environmentID: 'staging',
+      overrides: [],
+    };
+    const draftRule = { type: 'interval', minutes: 60 };
+    tx.workbenchConfig.findFirst.mockResolvedValue({
+      revision: 3,
+      value: JSON.stringify(active),
+    });
+
+    await expect(
+      service.saveDraftRule('owner', 'plan', draftRule, 2),
+    ).rejects.toThrow('Schedule changed after preview');
+    expect(tx.workbenchConfig.updateMany).toHaveBeenCalledTimes(1);
+
+    await service.saveDraftRule('owner', 'plan', draftRule, 3);
+    const saved = tx.workbenchConfig.updateMany.mock.calls.at(-1)![0];
+    expect(saved.where).toMatchObject({ id: 'plan:schedule', revision: 3 });
+    expect(JSON.parse(saved.data.value)).toEqual({ ...active, draftRule });
+    expect(tx.workbenchConfig.create).not.toHaveBeenCalled();
+  });
+
   it('saves run parameters and schedule in the same transaction', async () => {
     const { service, prisma, tx } = fixture();
     const result = await service.save(

@@ -33,7 +33,7 @@
     "description": "Kết nối AI bên ngoài qua MCP để quản lý cấu hình và thay đổi.",
     "manage_connection": "Quản lý kết nối",
     "require_approval": "Yêu cầu phê duyệt",
-    "direct_notice": "Khi tắt, việc thêm và sửa có thể áp dụng ngay và được ghi lại. Xóa và thay đổi tài liệu vẫn cần phê duyệt.",
+    "direct_notice": "Khi tắt phê duyệt, các thay đổi nằm trong quyền ghi của mã thông báo sẽ được áp dụng ngay và lưu vào lịch sử.",
     "pending_tab": "Chờ duyệt",
     "changes_tab": "Lịch sử thay đổi",
     "no_pending": "Không có thay đổi nào chờ duyệt.",

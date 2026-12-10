@@ -479,7 +479,7 @@
       )
 
       stage = "external MCP proposals"
-      const access = await invoke("workbench_mcp_access", { enabled: true })
+      const access = await invoke("workbench_mcp_access", { create: { name: "Smoke test", permissions: ["request", "collection", "documentation", "websocket"].map(resource => ({ resource, access: "write" })) } })
       await invoke("append_log", {
         filename: "mcp-test.log",
         content: JSON.stringify(access.mcpServers.apirequest),

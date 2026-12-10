@@ -1,12 +1,14 @@
 <template>
   <div
-    class="rounded-md border border-divider"
     :class="{
+      'min-h-full py-2': expansionKey,
+      'rounded-md border border-divider': !expansionKey,
       'w-64': isDocModal,
       'w-full': compact,
     }"
   >
     <div
+      v-if="!expansionKey"
       class="sticky top-0 z-[99] py-2 border-b border-divider bg-primaryLight flex items-center justify-between space-x-3"
     >
       <div
@@ -29,7 +31,7 @@
     <div
       class="overflow-y-auto"
       :class="{
-        'max-h-[400px]': isDocModal,
+        'max-h-[400px]': isDocModal && !expansionKey,
       }"
     >
       <div v-if="hasItems(collectionFolders)">
@@ -40,6 +42,7 @@
           :folder-index="rootFolderIndex"
           :depth="0"
           :expanded-folders="expandedFolders"
+          :active-id="activeId"
           @toggle-folder="toggleFolder"
           @request-select="onRequestSelect"
           @folder-select="onFolderSelect"
@@ -53,6 +56,7 @@
           :key="getRequestId(request, requestIndex)"
           :request="request"
           :depth="0"
+          :active-id="activeId"
           @request-select="onRequestSelect"
         />
       </div>
@@ -84,7 +88,8 @@
 
 <script lang="ts" setup>
 import { HoppCollection, HoppRESTRequest, HoppGQLRequest } from "@apirequest/data";
-import { ref, reactive, watch, computed } from "vue";
+import { ref, watch, computed } from "vue";
+import { useStorage } from "@vueuse/core";
 import IconCheveronsDown from "~icons/lucide/chevrons-down";
 import IconCheveronsUp from "~icons/lucide/chevrons-up";
 import { useI18n } from "~/composables/i18n";
@@ -110,6 +115,8 @@ const props = withDefaults(
     isDocModal?: boolean
     compact?: boolean
     progressive?: boolean
+    expansionKey?: string
+    activeId?: string
   }>(),
   {
     initiallyExpanded: false,
@@ -124,7 +131,23 @@ const emit = defineEmits<{
   (e: "scroll-to-top"): void
 }>()
 
-const expandedFolders = reactive<ExpandedFoldersType>({})
+const expandedFolders = props.expansionKey
+  ? useStorage<ExpandedFoldersType>(
+      () => `apirequest:published-folders:${props.expansionKey}`,
+      {},
+      undefined,
+      { writeDefaults: false, flush: "sync" }
+    )
+  : ref<ExpandedFoldersType>({})
+
+function revealSection(ancestorIds: string[]) {
+  expandedFolders.value = {
+    ...expandedFolders.value,
+    ...Object.fromEntries(ancestorIds.map((id) => [id, true])),
+  }
+}
+
+defineExpose({ revealSection })
 const allExpanded = ref<boolean>(props.initiallyExpanded || false)
 const lazyFolders = computed(() => props.progressive && usesLazyRemoteCollections())
 const rootNeedsRequests = computed(() => !!(
@@ -172,15 +195,15 @@ const getFolderId = (folder: HoppCollection, index: number): string => {
   return generateFallbackId(folder, index, "folder")
 }
 
-// Initialize folder structure with first level expanded
 watch(
   () => props.collection,
   () => {
+    if (props.expansionKey) return
     const folders = collectionFolders.value
     if (folders?.length) {
       folders.forEach((folder: HoppCollection, index: number) => {
         const folderId = getFolderId(folder, index)
-        expandedFolders[folderId] ??= !props.progressive
+        expandedFolders.value[folderId] ??= !props.progressive
       })
     }
   },
@@ -188,8 +211,10 @@ watch(
 )
 
 const toggleFolder = (folderId: string) => {
-  expandedFolders[folderId] = !expandedFolders[folderId]
-  if (expandedFolders[folderId] && lazyFolders.value) void loadFolder(folderId)
+  expandedFolders.value[folderId] = !expandedFolders.value[folderId]
+  if (expandedFolders.value[folderId] && lazyFolders.value) {
+    void loadFolder(folderId)
+  }
 }
 
 async function loadFolder(id: string) {
@@ -207,7 +232,7 @@ const toggleAllFolders = () => {
   const processAllFolders = (folders: HoppCollection[]) => {
     folders.forEach((folder, index) => {
       const folderId = getFolderId(folder, index)
-      expandedFolders[folderId] = allExpanded.value
+      expandedFolders.value[folderId] = allExpanded.value
 
       if (folder.folders && folder.folders.length > 0) {
         processAllFolders(folder.folders)

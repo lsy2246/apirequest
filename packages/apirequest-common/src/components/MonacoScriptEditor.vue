@@ -30,6 +30,7 @@ const props = withDefaults(
     type: "pre-request" | "post-request"
     readOnly?: boolean
     isActive?: boolean
+    wrapLines?: boolean
   }>(),
   {
     modelValue: "",
@@ -60,6 +61,8 @@ const MONACO_EDITOR_OPTIONS = computed<
   Readonly<monaco.editor.IStandaloneEditorConstructionOptions>
 >(() => ({
   automaticLayout: true,
+  minimap: { enabled: false },
+  wordWrap: props.wrapLines ? "on" : "off",
   formatOnType: !props.readOnly,
   formatOnPaste: !props.readOnly,
   readOnly: props.readOnly,

@@ -1,6 +1,7 @@
 <template>
   <div class="flex flex-1 flex-col">
     <div
+      ref="collectionToolbar"
       class="sticky z-10 flex shrink-0 flex-col border-b border-dividerLight bg-primary"
       :class="{ 'rounded-t': saveRequest }"
       :style="
@@ -946,6 +947,7 @@ const expansionCommand = shallowRef<ExpansionCommand | null>(null)
 const expansionController = new AbortController()
 onBeforeUnmount(() => expansionController.abort())
 const collectionTree = ref<HTMLElement | null>(null)
+const collectionToolbar = ref<HTMLElement | null>(null)
 const sidebarVisible = useSetting("SIDEBAR")
 const nativeExpansion = platform.localDesktop
   ? useNativeFolderExpansion()
@@ -1099,12 +1101,35 @@ function requestAncestorPaths(requestPath: string) {
     .map((_, index) => parts.slice(0, index + 1).join("/"))
 }
 
-async function revealRequest(requestPath: string, paths: string[]) {
-  await runTreeExpansion({ open: true, paths: new Set(paths) })
+function requestRow(requestPath: string) {
+  return collectionTree.value?.querySelector<HTMLElement>(
+    `[data-collection-request-path="${requestPath}"]`
+  )
+}
+
+function isRequestVisible(row: HTMLElement | null | undefined) {
+  const pane = row?.closest<HTMLElement>(".splitpanes__pane")
+  if (!row || !pane) return false
+  const bounds = row.getBoundingClientRect()
+  const viewport = pane.getBoundingClientRect()
+  const top = Math.max(
+    viewport.top + pane.clientTop,
+    collectionToolbar.value?.getBoundingClientRect().bottom ?? 0
+  )
+  const bottom = viewport.top + pane.clientTop + pane.clientHeight
+  return bounds.height > 0 && bounds.bottom > top && bounds.top < bottom
+}
+
+async function revealRequest(requestPath: string, automatic: boolean) {
+  if (automatic && isRequestVisible(requestRow(requestPath))) return
+  await runTreeExpansion({
+    open: true,
+    paths: new Set(requestAncestorPaths(requestPath)),
+  })
   if (requestPath !== currentRequestPath.value || !sidebarVisible.value) return
-  collectionTree.value
-    ?.querySelector(`[data-collection-request-path="${requestPath}"]`)
-    ?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  const row = requestRow(requestPath)
+  if (automatic && isRequestVisible(row)) return
+  row?.scrollIntoView({ block: "nearest", inline: "nearest" })
 }
 
 const locatingRequest = ref(false)
@@ -1124,6 +1149,8 @@ async function locateCurrentRequest(automatic = false) {
   const context = locatableRequest.value
   if (!context || locatingRequest.value || props.saveRequest) return
   if (automatic && (!sidebarVisible.value || props.filterText)) return
+  const visiblePath = currentRequestPath.value
+  if (automatic && visiblePath && isRequestVisible(requestRow(visiblePath))) return
   const tabID = tabs.currentActiveTab.value?.id
   const stillCurrent = () => tabs.currentActiveTab.value?.id === tabID &&
     !!locatableRequest.value && sidebarVisible.value && !props.filterText
@@ -1181,7 +1208,7 @@ async function locateCurrentRequest(automatic = false) {
     const readyPath = currentRequestPath.value
     if (!readyPath || !stillCurrent()) return
     if (automatic && !canRestoreFolder(readyPath.split("/").slice(0, -1).join("/"))) return
-    await revealRequest(readyPath, requestAncestorPaths(readyPath))
+    await revealRequest(readyPath, automatic)
   } catch (error) {
     console.error("定位当前接口失败", error)
     if (stillCurrent()) locateError.value = "定位失败，请点击定位按钮重试。"
@@ -1194,7 +1221,7 @@ async function locateCurrentRequest(automatic = false) {
 
 watch(
   [currentRequestPath, locatableRequest, sidebarVisible,
-    () => tabs.currentActiveTab.value?.id, () => props.filteredCollections],
+    () => tabs.currentActiveTab.value?.id, () => !props.filterText],
   () => { void locateCurrentRequest(true) },
   { immediate: true, flush: "post" }
 )

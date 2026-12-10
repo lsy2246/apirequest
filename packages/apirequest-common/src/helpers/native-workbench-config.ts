@@ -1,5 +1,6 @@
 import {
   AutomationConfigSchema,
+  applyPublicationVariableOverrides,
   Environment,
   generateUniqueRefId,
   getDefaultGQLRequest,
@@ -7,6 +8,21 @@ import {
   HoppGQLRequest,
   HoppRESTRequest,
   makeCollection,
+  parseTemplateString,
+  publicationCatalog,
+  publicationDisplayRoot,
+  publicationID,
+  publicationRequests,
+  publicationRoot,
+  publicationVariableOverrides,
+  publicationVariableSnapshot,
+  publicationVariables,
+  readPublicationVariableSettings,
+  scopedPublicationVariableSettings,
+  selectPublicationRequests,
+  type PublicationDetails,
+  type PublicationInput,
+  type PublicationVariableSetting,
   type EnvironmentVariable,
 } from "@apirequest/data"
 import { z } from "zod"
@@ -240,7 +256,7 @@ export async function configurations(entity: Domain): Promise<Entity[]> {
 
 export const nativeGuide = {
   workflow:
-    "Query by stable ID and propose an explicit patch. When the owner turns off approval, all new changes, including deletions and documentation changes, apply immediately and are recorded.",
+    "Query by stable ID and propose an explicit patch within the token's permissions. All authorized writes follow the owner approval policy.",
   fields: Object.fromEntries(
     domains.options.map((entity) => [entity, Object.keys(shape[entity].shape)])
   ),
@@ -362,6 +378,8 @@ export async function prepareChange(change: Change, before?: Config) {
   if (change.operation !== "create" && !before)
     throw new Error("Configuration does not exist")
   if (change.operation === "delete") return undefined
+  if (change.entity === "documentation" && before?.publication)
+    throw new Error("Use Documentation Management to update the published scope")
   const data = editableData(change, before)
   if (change.entity === "request") {
     if (before && data.protocol !== before.protocol)
@@ -467,6 +485,18 @@ function markdown(value: string) {
   return value.replace(/[\r\n]+/g, " ").replace(/[<>]/g, "")
 }
 
+function documentedEndpoint(
+  request: HoppRESTRequest | HoppGQLRequest,
+  variables: EnvironmentVariable[] = []
+) {
+  const endpoint = "url" in request ? request.url : request.endpoint
+  const resolved = variables.length
+    ? parseTemplateString(endpoint, variables, false, true, true)
+    : endpoint
+  const path = resolved.replace(/^\w+:\/\/[^/]+/, "").split(/[?#]/, 1)[0] || "/"
+  return `${"method" in request ? request.method : "GraphQL"} ${path}`
+}
+
 function documentationSnapshot(
   title: string,
   description: string,
@@ -476,13 +506,9 @@ function documentationSnapshot(
   scanTree([findFolder(activeTree(), collectionID)], (folder) => {
     sections.push(`## ${markdown(folder.name)}`, folder.description ?? "")
     for (const request of folder.requests) {
-      const endpoint = "url" in request ? request.url : request.endpoint
-      const path =
-        endpoint.replace(/^\w+:\/\/[^/]+/, "").split(/[?#]/, 1)[0] || "/"
-      const method = "method" in request ? request.method : "GraphQL"
       sections.push(
         `### ${markdown(request.name)}`,
-        `${method} ${markdown(path)}`,
+        markdown(documentedEndpoint(request)),
         request.description ?? ""
       )
     }
@@ -495,9 +521,145 @@ export async function publishedDocumentation(id: string) {
   const document = (await configurations("documentation")).find(
     (item) => item.id === id
   )
-  if (!document || typeof document.data.snapshot !== "string")
-    throw new Error("Documentation not found")
-  return document.data.snapshot
+  if (!document) throw new Error("Documentation not found")
+  if (typeof document.data.publicationHTML === "string")
+    return { html: document.data.publicationHTML }
+  if (typeof document.data.snapshot === "string") return document.data.snapshot
+  throw new Error("Documentation not found")
+}
+
+export const localPublicationCatalog = () =>
+  publicationCatalog(publicationRoot(activeTree()))
+
+export function localPublicationVariables(requestIDs: string[], environmentID?: string | null) {
+  const tree = selectPublicationRequests(publicationRoot(activeTree()), requestIDs)
+  const environment = environmentsStore.value.environments.find(({ id }) => id === environmentID)
+  if (environmentID && !environment) throw new Error("Selected environment is not available in the workspace")
+  return publicationVariables(tree, environment?.variables, environmentsStore.value.globals)
+}
+
+function escapeHTML(value: string) {
+  return value.replace(/[&<>"']/g, (part) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[part]!)
+}
+
+type PublishedFolder = Pick<HoppCollection, "id" | "name" | "folders" | "requests">
+
+function renderPublication(tree: PublishedFolder, title: string, variables: EnvironmentVariable[], settings: PublicationVariableSetting[]) {
+  const displayRoot = publicationDisplayRoot(tree)
+  const anchor = (request: HoppRESTRequest | HoppGQLRequest) =>
+    `doc-item-${publicationID(request)}`
+  function navigation(folder: PublishedFolder): string {
+    const requests = folder.requests.map((request) => {
+      const href = escapeHTML(encodeURIComponent(anchor(request)))
+      return `<li><a href="#${href}">${escapeHTML(request.name)}</a></li>`
+    })
+    const folders = folder.folders.map((child) =>
+      `<li>${escapeHTML(child.name)}${navigation(child)}</li>`
+    )
+    return `<ul>${requests.join("")}${folders.join("")}</ul>`
+  }
+  function content(folder: PublishedFolder): string {
+    const requests = folder.requests.map((request) => {
+      const overrides = publicationVariableOverrides(settings, publicationID(request))
+      const example = documentedEndpoint(request, applyPublicationVariableOverrides(variables, overrides))
+      return `<article id="${escapeHTML(anchor(request))}">
+        <h3>${escapeHTML(request.name)}</h3>
+        <code>${escapeHTML(example)}</code>
+        <p>${escapeHTML(request.description ?? "")}</p>
+      </article>`
+    })
+    const folders = folder.folders.map((child) =>
+      `<section><h2>${escapeHTML(child.name)}</h2>${content(child)}</section>`
+    )
+    return requests.join("") + folders.join("")
+  }
+  const name = escapeHTML(title)
+  return `<!doctype html>
+    <html><head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>${name}</title>
+      <style>
+        body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 100%/1.6 system-ui, sans-serif; }
+        section section { padding-inline-start: 1rem; border-inline-start: 1px solid #bbb; }
+        article { padding: .5rem 0 1rem; }
+        article p { white-space: pre-wrap; }
+        a, code, p { overflow-wrap: anywhere; }
+        article:target { outline: 2px solid #888; outline-offset: .25rem; }
+      </style>
+    </head><body>
+      <h1>${name}</h1>
+      <nav>${navigation(displayRoot)}</nav>
+      <main>${content(displayRoot)}</main>
+    </body></html>`
+}
+
+export function localPublicationDetails(data: Config, url: string, includeVariables = false): PublicationDetails {
+  const requests = (data.publication as PublicationDetails["requests"] | undefined) ?? []
+  const environmentID = typeof data.environmentID === "string" ? data.environmentID : null
+  let variables: PublicationDetails["variables"]
+  if (includeVariables) {
+    const scope = publicationRoot(activeTree())
+    const available = new Set(publicationRequests(publicationCatalog(scope)).map(({ id }) => id))
+    const requestIDs = requests.filter(({ id }) => available.has(id)).map(({ id }) => id)
+    const environment = environmentsStore.value.environments.find(({ id }) => id === environmentID)
+    variables = requestIDs.length ? publicationVariables(
+      selectPublicationRequests(scope, requestIDs), environment?.variables, environmentsStore.value.globals
+    ) : []
+  }
+  return {
+    id: data.id,
+    title: String(data.title),
+    url,
+    requestCount: data.publication ? requests.length : undefined,
+    requests,
+    environmentID,
+    environmentName: typeof data.environmentName === "string" ? data.environmentName : null,
+    variableSettings: readPublicationVariableSettings(data.variableSettings),
+    ...(variables ? { variables } : {}),
+  }
+}
+
+export async function saveLocalPublication(id: string, input: PublicationInput, updating: boolean) {
+  const tree = selectPublicationRequests(publicationRoot(activeTree(), input.title), input.requestIDs)
+  const entries = (await readLocal<Config[]>(key("documentation"))) ?? []
+  const existing = entries.find((entry) => entry.id === id)
+  if (updating && !existing)
+    throw new Error("Publication not found")
+  const environmentID = input.environmentID === undefined
+    ? existing?.environmentID
+    : input.environmentID
+  const environment = environmentID
+    ? environmentsStore.value.environments.find(({ id }) => id === environmentID)
+    : undefined
+  if (environmentID && !environment) throw new Error("Selected environment is not available in the workspace")
+  const snapshot = publicationVariableSnapshot(tree, environment?.variables, environmentsStore.value.globals)
+  const settings = input.variableSettings ?? readPublicationVariableSettings(existing?.variableSettings)
+  const variableSettings = scopedPublicationVariableSettings(settings, snapshot.variables)
+  const saved = {
+    id,
+    title: input.title,
+    collectionID: publicationID(tree.folders[0]),
+    publication: publicationRequests(publicationCatalog(tree)),
+    publicationHTML: renderPublication(tree, input.title, snapshot.environmentVariables, variableSettings),
+    variableSettings,
+    environmentID: environment?.id ?? null,
+    environmentName: environment?.name ?? null,
+  }
+  await writeLocal(key("documentation"), [...entries.filter((entry) => entry.id !== id), saved])
+  return saved
+}
+
+export async function refreshLocalPublicationSnapshot(document: Config) {
+  const requests = document.publication as PublicationDetails["requests"] | undefined
+  if (!requests?.length) throw new Error("This publication does not have a selected snapshot")
+  await saveLocalPublication(document.id, {
+    title: String(document.title),
+    requestIDs: requests.map(({ id }) => id),
+  }, true)
+  return true
 }
 
 export async function applyConfig(

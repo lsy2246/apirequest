@@ -51,7 +51,7 @@
 
       <template v-if="isGqlRequest">
         <CollectionsDocumentationSectionsQuery
-          :query="(request as HoppGQLRequest).query"
+          :query="publishedExample((request as HoppGQLRequest).query)"
         />
 
         <CollectionsDocumentationSectionsAuth
@@ -60,12 +60,12 @@
         />
 
         <CollectionsDocumentationSectionsHeaders
-          :headers="(request as HoppGQLRequest)?.headers || []"
-          :inherited-headers="inheritedProperties?.headers"
+          :headers="exampleHeaders"
+          :inherited-headers="exampleInheritedHeaders"
         />
 
         <CollectionsDocumentationSectionsGqlVariables
-          :variables="(request as HoppGQLRequest).variables"
+          :variables="publishedExample((request as HoppGQLRequest).variables)"
         />
 
         <CollectionsDocumentationSectionsResponse
@@ -74,16 +74,24 @@
       </template>
 
       <template v-else>
-        <CollectionsDocumentationSectionsCurlView
+        <slot
+          name="curl"
           :request="request as HoppRESTRequest"
-          :collection-i-d="collectionID"
-          :collection-path="collectionPath"
-          :folder-path="folderPath"
-          :request-index="requestIndex"
-          :team-i-d="teamID"
           :inherited-properties="inheritedProperties"
           :published-environment="publishedEnvironment"
-        />
+        >
+          <CollectionsDocumentationSectionsCurlView
+            :request="request as HoppRESTRequest"
+            :collection-i-d="collectionID"
+            :collection-path="collectionPath"
+            :folder-path="folderPath"
+            :request-index="requestIndex"
+            :team-i-d="teamID"
+            :inherited-properties="inheritedProperties"
+            :published-environment="publishedEnvironment"
+            :eager="eagerCodeSample"
+          />
+        </slot>
 
         <CollectionsDocumentationSectionsAuth
           :auth="request?.auth"
@@ -91,8 +99,8 @@
         />
 
         <CollectionsDocumentationSectionsHeaders
-          :headers="(request as HoppRESTRequest)?.headers || []"
-          :inherited-headers="inheritedProperties?.headers"
+          :headers="exampleHeaders"
+          :inherited-headers="exampleInheritedHeaders"
         />
 
         <CollectionsDocumentationSectionsParameters
@@ -105,7 +113,7 @@
         />
 
         <CollectionsDocumentationSectionsRequestBody
-          :body="(request as HoppRESTRequest)?.body"
+          :body="exampleBody"
         />
 
         <CollectionsDocumentationSectionsResponse
@@ -121,18 +129,28 @@
   </div>
 </template>
 
+<script lang="ts">
+import { defineAsyncComponent } from "vue"
+
+const CollectionsDocumentationSectionsCurlView = defineAsyncComponent(
+  () => import("./sections/CurlView.vue")
+)
+</script>
+
 <script lang="ts" setup>
 import { useClipboard } from "~/composables/clipboard"
 import {
+  applyPublicationVariableOverrides,
   Environment,
   HoppCollectionVariable,
   HoppGQLRequest,
   HoppRESTRequest,
   isGQLRequest,
-  makeRESTRequest,
+  parseTemplateString,
+  type PublicationVariableOverride,
 } from "@apirequest/data"
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
-import { ref, computed, defineAsyncComponent, watch } from "vue"
+import { ref, computed, watch } from "vue"
 import { useRouter } from "vue-router"
 import IconCopy from "~icons/lucide/copy"
 import IconExternalLink from "~icons/lucide/external-link"
@@ -143,7 +161,6 @@ import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
 import { DocumentationService } from "~/services/documentation.service"
 import { cascadeParentCollectionForProperties } from "~/newstore/collections"
 import { cloneDeep } from "lodash-es"
-import { getEffectiveRESTRequest } from "~/helpers/utils/EffectiveURL"
 import {
   filterNonEmptyEnvironmentVariables,
   transformRequestVariablesToAggregateEnv,
@@ -154,10 +171,6 @@ import {
 } from "~/newstore/environments"
 import { CurrentValueService } from "~/services/current-environment-value.service"
 import { useI18n } from "~/composables/i18n"
-
-const CollectionsDocumentationSectionsCurlView = defineAsyncComponent(
-  () => import("./sections/CurlView.vue")
-)
 
 const { copy: copyText } = useClipboard()
 const t = useI18n()
@@ -175,8 +188,10 @@ const props = withDefaults(
     teamID?: string
     readOnly?: boolean
     embedded?: boolean
+    eagerCodeSample?: boolean
     inheritedProperties?: HoppInheritedProperty
     environmentVariables?: Environment["variables"]
+    variableOverrides?: PublicationVariableOverride[]
   }>(),
   {
     documentationDescription: "",
@@ -239,10 +254,12 @@ const inheritedProperties = computed(() => {
   return undefined
 })
 const publishedEnvironment = computed<Environment | undefined>(() => {
-  if (!props.environmentVariables || !props.request || isGqlRequest.value) {
+  if (!props.environmentVariables || !props.request) {
     return undefined
   }
-  const request = props.request as HoppRESTRequest
+  const requestVariables = isGqlRequest.value
+    ? []
+    : transformRequestVariablesToAggregateEnv((props.request as HoppRESTRequest).requestVariables)
   const collectionVariables = new Map<string, HoppCollectionVariable>()
   for (const group of inheritedProperties.value?.variables ?? []) {
     for (const variable of group.inheritedVariables) {
@@ -252,7 +269,7 @@ const publishedEnvironment = computed<Environment | undefined>(() => {
   // 和调试使用同一优先级及空值回退规则。集合变量由最近一层覆盖，只读取文档随附的数据。
   const variables = filterNonEmptyEnvironmentVariables(
     [
-      ...transformRequestVariablesToAggregateEnv(request.requestVariables),
+      ...requestVariables,
       ...collectionVariables.values(),
       ...props.environmentVariables,
     ].map((variable) =>
@@ -270,60 +287,42 @@ const publishedEnvironment = computed<Environment | undefined>(() => {
     id: "published",
     name: "Published",
     // 在作用域回退完成后保留空值的占位符，避免空值抢占其他作用域的有效值。
-    variables: variables.map((variable) => ({
+    variables: applyPublicationVariableOverrides(variables.map((variable) => ({
       ...variable,
       currentValue:
         variable.currentValue || variable.initialValue || `<<${variable.key}>>`,
-    })),
+    })), props.variableOverrides ?? []),
   }
 })
-const getEffectiveRequest = async () => {
-  if (!props.request || isGqlRequest.value) return null
-  const restReq = props.request as HoppRESTRequest
-  let collectionVariables: HoppCollectionVariable[] = []
-  if (inheritedProperties.value) {
-    collectionVariables = inheritedProperties.value.variables.flatMap(
-      (v) => v.inheritedVariables
-    )
-  }
-  const requestVariables = (restReq.requestVariables || []).map(
-    (requestVariable) => {
-      if (requestVariable.active)
-        return {
-          key: requestVariable.key,
-          currentValue: requestVariable.value,
-          initialValue: requestVariable.value,
-          secret: false,
-        }
-      return {}
-    }
-  )
-  const env: Environment = publishedEnvironment.value ?? {
-    v: 2,
-    id: "env",
-    name: "Env",
-    variables: [
-      ...(requestVariables as Environment["variables"]),
-      ...collectionVariables.map((e) => ({
-        ...e,
-        currentValue:
-          getCurrentValue({
-            ...e,
-            sourceEnv: "CollectionVariables",
-          }) || e.initialValue,
-      })),
-    ],
-  }
-  const effectiveReq = await getEffectiveRESTRequest(
-    makeRESTRequest({
-      ...restReq,
-    }),
-    env,
-    true,
-    true
-  )
-  return { effectiveRequest: effectiveReq, env }
+
+function publishedExample(value: string) {
+  const variables = publishedEnvironment.value?.variables
+  return variables?.length
+    ? parseTemplateString(value, variables, false, true, true)
+    : value
 }
+
+function exampleHeader<T extends { key: string; value: string }>(header: T): T {
+  return { ...header, key: publishedExample(header.key), value: publishedExample(header.value) }
+}
+
+const exampleHeaders = computed(() => (props.request?.headers ?? []).map(exampleHeader))
+const exampleInheritedHeaders = computed(() => inheritedProperties.value?.headers.map((header) => ({
+  ...header,
+  inheritedHeader: exampleHeader(header.inheritedHeader),
+})))
+
+const exampleBody = computed(() => {
+  const body = (props.request as HoppRESTRequest | null)?.body
+  if (!body || !publishedEnvironment.value?.variables.length) return body
+  if (body.contentType === "multipart/form-data") {
+    return {
+      ...body,
+      body: body.body?.map((part) => part.isFile ? part : exampleHeader(part)) ?? null,
+    }
+  }
+  return typeof body.body === "string" ? { ...body, body: publishedExample(body.body) } : body
+})
 watch(
   () => props.documentationDescription,
   (newContent) => {
@@ -402,28 +401,27 @@ function getMethodClass(method: string): string {
       return "bg-secondaryLight/20 text-secondaryLight"
   }
 }
-const getFullEndpoint = ref("")
 const requestUrl = computed<string>(() => {
   if (!props.request) return ""
-  if (isGqlRequest.value) return (props.request as HoppGQLRequest).url || ""
-  return getFullEndpoint.value
-})
-const updateFullEndpoint = async () => {
-  const res = await getEffectiveRequest()
-  if (!res) {
-    getFullEndpoint.value = ""
-    return
+  if (isGqlRequest.value) {
+    const url = (props.request as HoppGQLRequest).url || ""
+    return publishedEnvironment.value
+      ? parseTemplateString(url, publishedEnvironment.value.variables, false, true, true)
+      : url
   }
-  const { effectiveRequest } = res
-  if (!effectiveRequest) {
-    getFullEndpoint.value = ""
-    return
-  }
-  const input = effectiveRequest.effectiveFinalURL
-  if (!input) {
-    getFullEndpoint.value = "https://"
-    return
-  }
+
+  const request = props.request as HoppRESTRequest
+  const variables = publishedEnvironment.value?.variables ?? [
+    ...transformRequestVariablesToAggregateEnv(request.requestVariables),
+    ...(inheritedProperties.value?.variables ?? []).flatMap(({ inheritedVariables }) =>
+      inheritedVariables.map((variable) => ({
+        ...variable,
+        currentValue: getCurrentValue({ ...variable, sourceEnv: "CollectionVariables" }) || variable.initialValue,
+      }))
+    ),
+  ]
+  const input = parseTemplateString(request.endpoint, variables, false, true, true)
+  if (!input) return "https://"
   let url = input.trim()
   url = url.replace(/^https?:\s*\/+\s*/i, (match) =>
     match.toLowerCase().startsWith("https") ? "https://" : "http://"
@@ -434,16 +432,8 @@ const updateFullEndpoint = async () => {
     const isLocalOrIP = /^(localhost|(\d{1,3}\.){3}\d{1,3})$/.test(domain)
     url = (isLocalOrIP ? "http://" : "https://") + endpoint
   }
-  getFullEndpoint.value = url
-}
-// Re-compute endpoint when environment variables or request change
-watch(
-  [publishedEnvironment, () => props.request],
-  () => {
-    updateFullEndpoint()
-  },
-  { immediate: true, deep: true }
-)
+  return url
+})
 const copyToClipboard = (text: string | undefined) => {
   if (text !== undefined) return copyText(text)
 }

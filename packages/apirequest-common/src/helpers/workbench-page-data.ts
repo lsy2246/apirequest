@@ -1,3 +1,4 @@
+import type { McpTokenSummary } from "@apirequest/data"
 import type { AutomationSchedule, McpProposalPage, SavedWorkbenchPlan } from "./workbench-mcp"
 import type { RuleServer } from "./mockServer/rules"
 import type { queryWebHistory } from "./workbench-history-results"
@@ -10,15 +11,14 @@ export type AutomationOverview = {
 }
 export type AIAccessState = {
   enabled: boolean
-  expiresAt?: number | null
+  tokens?: McpTokenSummary[]
   approvalRequired: boolean
   pendingCount: number
   nextPendingExpiry: number | null
-  guide: unknown
+  guide: { entities?: string[] }
 }
 export type AIAccessPageData = AIAccessState & {
   proposals?: { view: "pending" | "changes"; page: McpProposalPage }
-  plans?: AutomationOverview
 }
 type FirstPageData = {
   "/capture": CaptureFirstPageData
@@ -48,22 +48,15 @@ export function prepareWorkbenchPage(path: string, query: { tab?: unknown } = {}
       const plans = await listWorkbenchConfigs<SavedWorkbenchPlan>("automation")
       prepared[path] = { plans, schedules }
     } else if (path === "/ai-access") {
-      const { workbenchMcpAPI, listWorkbenchConfigs } = await import("./workbench-mcp")
+      const { workbenchMcpAPI } = await import("./workbench-mcp")
       const view = query.tab
-      const [state, proposals, plans] = await Promise.all([
+      const [state, proposals] = await Promise.all([
         workbenchMcpAPI<AIAccessState>("state"),
         view === "pending" || view === "changes"
           ? workbenchMcpAPI<McpProposalPage>(`proposals?view=${view}`).then((page) => ({ view, page } as const))
           : undefined,
-        view === "configs"
-          ? Promise.all([
-              listWorkbenchConfigs<SavedWorkbenchPlan>("automation"),
-              workbenchMcpAPI<AutomationSchedule[]>("automation/schedules"),
-              import("~/components/workbench/SavedPlans.vue"),
-            ]).then(([plans, schedules]) => ({ plans, schedules }))
-          : undefined,
       ])
-      prepared[path] = { ...state, proposals, plans }
+      prepared[path] = { ...state, proposals }
     } else if (path === "/capture") {
       const { loadCaptureFirstPage } = await import("./workbench-capture")
       prepared[path] = await loadCaptureFirstPage()
@@ -98,11 +91,41 @@ export async function loadAutomationOverview() {
   return takeWorkbenchPageData("/automation")
 }
 
-export function prepareAutomationReports() {
+export async function loadAIAccessPageData(query: { tab?: unknown } = {}) {
+  await prepareWorkbenchPage("/ai-access", query)
+  return takeWorkbenchPageData("/ai-access")
+}
+
+const reportSnapshots = new WeakMap<Promise<WorkbenchReport[]>, WorkbenchReport[]>()
+let preparedReports: { request: Promise<WorkbenchReport[]>; controller: AbortController } | undefined
+
+function requestAutomationReports(signal?: AbortSignal) {
   const request = import("./workbench-mcp").then(({ workbenchMcpAPI }) =>
-    workbenchMcpAPI<WorkbenchReport[]>("automation/reports")
+    signal
+      ? workbenchMcpAPI<WorkbenchReport[]>("automation/reports", undefined, signal)
+      : workbenchMcpAPI<WorkbenchReport[]>("automation/reports")
   )
-  // The reports panel handles failures once it mounts and consumes the request.
-  void request.catch(() => {})
+  void request.then((reports) => reportSnapshots.set(request, reports), () => {})
   return request
+}
+
+export function prefetchAutomationReports() {
+  if (visited.has("/automation") || preparedReports) return
+  const controller = new AbortController()
+  preparedReports = { request: requestAutomationReports(controller.signal), controller }
+}
+
+export function clearPreparedAutomationReports() {
+  preparedReports?.controller.abort()
+  preparedReports = undefined
+}
+
+export function prepareAutomationReports() {
+  const request = preparedReports?.request ?? requestAutomationReports()
+  preparedReports = undefined
+  return request
+}
+
+export function getPreparedAutomationReports(request?: Promise<WorkbenchReport[]>) {
+  return request ? reportSnapshots.get(request) : undefined
 }

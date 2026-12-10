@@ -1,4 +1,4 @@
-import { PublishedDocs as DBPublishedDocs } from 'src/generated/prisma/client';
+import { Prisma, PublishedDocs as DBPublishedDocs } from 'src/generated/prisma/client';
 import { mockDeep, mockReset } from 'jest-mock-extended';
 import {
   PUBLISHED_DOCS_CREATION_FAILED,
@@ -956,6 +956,7 @@ describe('createPublishedDoc - slug generation and race conditions', () => {
         collectionID: 'collection_1',
         workspaceType: WorkspaceType.USER,
         workspaceID: user.uid,
+        NOT: { slug: { startsWith: 'publication-' } },
       },
       orderBy: {
         createdOn: 'asc',
@@ -1109,6 +1110,347 @@ describe('createPublishedDoc - slug generation and race conditions', () => {
     expect(
       mockUserCollectionService.exportUserCollectionToJSONObject,
     ).toHaveBeenCalledWith(user.uid, 'collection_1');
+  });
+});
+
+describe('scoped documentation publication', () => {
+  const source = {
+    id: userPublishedDoc.collectionID,
+    name: 'API',
+    requests: [],
+    folders: [
+      {
+        id: 'middle', name: 'Middle', requests: [], folders: [{
+          id: 'nested', name: 'Nested', folders: [], requests: [
+            { id: 'included', name: 'Public' },
+            { id: 'excluded', name: 'Private' },
+          ],
+        }],
+      },
+      { id: 'unused', name: 'Unused', requests: [{ id: 'hidden', name: 'Hidden' }], folders: [] },
+    ],
+  };
+  const other = { id: 'collection_2', name: 'Other API', folders: [], requests: [{ id: 'single', name: 'Standalone' }] };
+  const unused = { id: 'collection_3', name: 'Unselected API', folders: [], requests: [{ id: 'hidden-root', name: 'Hidden root request' }] };
+  const selection = { title: 'Public API', requestIDs: ['included', 'single'] };
+  const environment = {
+    id: 'env-1', name: 'Staging', userUid: user.uid, isGlobal: false,
+    variables: [
+      { key: 'BASE_URL', initialValue: 'https://default.example.test', currentValue: 'https://staging.example.test', secret: false },
+      { key: 'API_KEY', initialValue: 'private default', currentValue: 'private override', secret: true },
+    ],
+  };
+  const publishedEnvironment = {
+    environmentID: environment.id,
+    environmentName: environment.name,
+    environmentVariables: [
+      environment.variables[0],
+      { key: 'API_KEY', initialValue: '', currentValue: '', secret: true },
+    ],
+  };
+  const existingSnapshot = {
+    ...userPublishedDoc,
+    autoSync: false,
+    metadata: { scopedRequestCount: 1 },
+    documentTree: {
+      name: selection.title,
+      requests: [],
+      folders: [other],
+    },
+  };
+
+  beforeEach(() => {
+    mockReset(mockPrisma);
+    mockReset(mockUserCollectionService);
+    mockConfigService.get.mockReturnValue('https://api.example.test');
+  });
+
+  test('stores only selected requests across collections and preserves the link when updated', async () => {
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([source, other, unused]);
+    mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({
+      ...userPublishedDoc, ...data,
+    }) as DBPublishedDocs);
+    const created = await publishedDocsService.savePublication(user.uid, selection);
+    const expected = {
+      ...source,
+      folders: [{ ...source.folders[0], folders: [{
+        ...source.folders[0].folders[0], requests: [{ id: 'included', name: 'Public' }],
+      }] }],
+    };
+    const stored = mockPrisma.publishedDocs.create.mock.calls[0][0].data;
+    expect(stored.documentTree).toMatchObject({ name: selection.title, requests: [], folders: [expected, other] });
+    expect(stored.autoSync).toBe(false);
+    expect(created.requests).toMatchObject([
+      { id: 'included', path: ['API', 'Middle', 'Nested'] },
+      { id: 'single', path: ['Other API'] },
+    ]);
+    expect(created.url).toContain('/view/publication-');
+
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
+    mockPrisma.publishedDocs.update.mockResolvedValueOnce({ ...userPublishedDoc, ...stored } as DBPublishedDocs);
+    const updated = await publishedDocsService.savePublication(user.uid, { ...selection, requestIDs: ['single'] }, created.id);
+    expect(mockPrisma.publishedDocs.update.mock.calls[0][0]).toMatchObject({
+      where: { id: created.id, creatorUid: user.uid },
+      data: { collectionID: other.id, documentTree: { name: selection.title, folders: [other] } },
+    });
+    expect(updated.url).toBe(created.url);
+  });
+
+  test('rejects missing or out-of-scope requests before writing a public snapshot', async () => {
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([source, other]);
+    await expect(publishedDocsService.savePublication(user.uid, {
+      ...selection, requestIDs: ['outside'],
+    })).rejects.toThrow('no longer available');
+    expect(mockPrisma.publishedDocs.create).not.toHaveBeenCalled();
+    expect(mockPrisma.publishedDocs.update).not.toHaveBeenCalled();
+  });
+
+  test('refreshes content for the saved request IDs while preserving publication settings', async () => {
+    const current = {
+      ...other,
+      requests: [
+        { id: 'single', name: 'New title', description: 'Updated documentation' },
+        { id: 'new', name: 'Newly added request' },
+      ],
+    };
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(existingSnapshot);
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([source, current]);
+    mockPrisma.publishedDocs.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).resolves.toBe(true);
+    expect(mockUserCollectionService.exportSelectedUserCollections).toHaveBeenCalledWith(user.uid, ['single']);
+    expect(mockPrisma.publishedDocs.updateMany).toHaveBeenCalledWith({
+      where: { id: existingSnapshot.id, creatorUid: user.uid, workspaceType: WorkspaceType.USER, updatedOn: existingSnapshot.updatedOn },
+      data: {
+        collectionID: current.id,
+        environmentID: null,
+        environmentName: null,
+        environmentVariables: Prisma.DbNull,
+        documentTree: {
+          id: 'publication-root', name: existingSnapshot.title, requests: [],
+          folders: [{ ...current, requests: [current.requests[0]] }],
+        },
+      },
+    });
+  });
+
+  test('keeps the last snapshot if a selected request is gone', async () => {
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(existingSnapshot);
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([source]);
+
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).rejects.toThrow('no longer available');
+    expect(mockPrisma.publishedDocs.updateMany).not.toHaveBeenCalled();
+  });
+
+  test('rejects a refresh when the publication changed during export', async () => {
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(existingSnapshot);
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([other]);
+    mockPrisma.publishedDocs.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).rejects.toThrow('changed while refreshing');
+  });
+
+  test('keeps a scoped snapshot when its original collection is gone', async () => {
+    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([{
+      ...userPublishedDoc, autoSync: false, metadata: { scopedRequestCount: 2 },
+    }]);
+    mockPrisma.userCollection.findMany.mockResolvedValueOnce([]);
+    const docs = await publishedDocsService.getAllUserPublishedDocs(user.uid, { skip: 0, take: 10 });
+    expect(docs.map(({ id }) => id)).toEqual([userPublishedDoc.id]);
+    expect(mockPrisma.publishedDocs.deleteMany).not.toHaveBeenCalled();
+  });
+
+  test('serves the scoped snapshot and blocks legacy auto-sync from replacing it', async () => {
+    const documentTree = { ...source, folders: [] };
+    const row = { ...userPublishedDoc, metadata: { scopedRequestCount: 1 }, documentTree };
+    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([row]);
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue(row);
+    const result = await publishedDocsService.getPublishedDocBySlugPublic(row.slug, row.version);
+    expect(result).toMatchObject({ _tag: 'Right', right: { documentTree: JSON.stringify(documentTree) } });
+    expect(mockUserCollectionService.exportUserCollectionToJSONObject).not.toHaveBeenCalled();
+    expect(await publishedDocsService.updatePublishedDoc(row.id, { autoSync: true }, user))
+      .toEqualLeft(PUBLISHED_DOCS_UPDATE_FAILED);
+    expect(mockPrisma.publishedDocs.update).not.toHaveBeenCalled();
+  });
+
+  test('saves the environment, returns its binding, and can remove it', async () => {
+    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(environment as any);
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([source, other]);
+    mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({
+      ...existingSnapshot, ...data,
+    }) as DBPublishedDocs);
+    const saved = await publishedDocsService.savePublication(user.uid, { ...selection, environmentID: environment.id });
+    expect(mockPrisma.publishedDocs.create.mock.calls[0][0].data).toMatchObject(publishedEnvironment);
+    expect(saved).toMatchObject({ environmentID: environment.id, environmentName: environment.name });
+
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
+      ...existingSnapshot,
+      ...publishedEnvironment,
+    });
+    const details = await publishedDocsService.publicationDetails(user.uid, existingSnapshot.id);
+    expect(details).toMatchObject({ environmentID: environment.id, environmentName: environment.name });
+    expect(details).not.toHaveProperty('environmentVariables');
+
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(existingSnapshot);
+    mockPrisma.publishedDocs.update.mockResolvedValueOnce(existingSnapshot);
+    await publishedDocsService.savePublication(user.uid, { ...selection, environmentID: null }, saved.id);
+    expect(mockPrisma.publishedDocs.update.mock.calls[0][0].data).toMatchObject({
+      environmentID: null, environmentName: null, environmentVariables: Prisma.DbNull,
+    });
+  });
+
+  test('rejects an environment outside the workspace before writing the snapshot', async () => {
+    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce({ ...environment, userUid: 'another-user' } as any);
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([source, other]);
+    await expect(publishedDocsService.savePublication(user.uid, { ...selection, environmentID: environment.id }))
+      .rejects.toThrow('Selected environment is not available');
+    expect(mockPrisma.publishedDocs.create).not.toHaveBeenCalled();
+  });
+
+  test('inherits referenced global defaults below environment values and stores them in the snapshot', async () => {
+    const globalValue = (key: string, currentValue: string, secret = false) => ({
+      key, currentValue, initialValue: '', secret,
+    });
+    mockPrisma.userEnvironment.findFirst.mockResolvedValue({
+      variables: { v: 2, variables: [
+        globalValue('BASE_URL', 'https://global-base.example.test'),
+        globalValue('TS_BASE', 'https://<<PUBLIC_HOST>>'),
+        globalValue('PUBLIC_HOST', 'global.example.test'),
+        globalValue('GLOBAL_SECRET', 'hidden-global-secret', true),
+        globalValue('UNUSED', 'hidden-unused-value'),
+      ] },
+    } as any);
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({ ...existingSnapshot, environmentID: environment.id });
+    mockPrisma.userEnvironment.findUnique.mockResolvedValue(environment as any);
+    const request = { ...other.requests[0], endpoint: '<<TS_BASE>>/<<BASE_URL>>', headers: [{ key: 'Authorization', value: '<<GLOBAL_SECRET>>' }] };
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([{ ...other, requests: [request] }]);
+    mockPrisma.publishedDocs.updateMany.mockResolvedValueOnce({ count: 1 });
+    const catalog = await publishedDocsService.publicationVariableCatalog(user.uid, [request.id], environment.id);
+    expect(catalog).toEqual(expect.arrayContaining([
+      { key: 'TS_BASE', secret: false, uses: [{ id: request.id, value: 'https://global.example.test' }] },
+      { key: 'BASE_URL', secret: false, uses: [{ id: request.id, value: 'https://staging.example.test' }] },
+      { key: 'GLOBAL_SECRET', secret: true, uses: [{ id: request.id }] },
+    ]));
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).resolves.toBe(true);
+    const refreshed = mockPrisma.publishedDocs.updateMany.mock.calls[0][0].data;
+    expect(refreshed).toMatchObject({
+      environmentID: environment.id, environmentName: environment.name,
+      environmentVariables: expect.arrayContaining([
+        publishedEnvironment.environmentVariables[0],
+        globalValue('TS_BASE', 'https://<<PUBLIC_HOST>>'),
+        globalValue('PUBLIC_HOST', 'global.example.test'),
+        globalValue('GLOBAL_SECRET', '', true),
+      ]),
+    });
+    const row = { ...existingSnapshot, ...refreshed } as DBPublishedDocs;
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue(row);
+    mockPrisma.userEnvironment.findFirst.mockClear();
+    const section = await publishedDocsService.publishedSection(row.slug, row.version, request.id);
+    expect(section).toMatchObject({ right: { environmentVariables: refreshed.environmentVariables } });
+    expect(JSON.stringify(section)).not.toMatch(/hidden-global-secret|hidden-unused-value|global-base\.example\.test/);
+    expect(mockPrisma.userEnvironment.findFirst).not.toHaveBeenCalled();
+
+    mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({ ...existingSnapshot, ...data }) as DBPublishedDocs);
+    await publishedDocsService.savePublication(user.uid, {
+      title: 'No environment', requestIDs: [request.id], environmentID: null,
+    });
+    expect(mockPrisma.publishedDocs.create.mock.calls[0][0].data).toMatchObject({
+      environmentID: null,
+      environmentVariables: expect.arrayContaining([globalValue('BASE_URL', 'https://global-base.example.test')]),
+    });
+  });
+
+  test('uses the published overrides per interface and removes discarded values from public reads', async () => {
+    const requests = ['single', 'sibling'].map((id) => ({
+      id, name: id, method: 'GET', endpoint: '<<BASE_URL>>/<<INTERNAL>>',
+      requestVariables: [{ key: 'INTERNAL', value: 'private-request-value', active: true }],
+      headers: [{ key: 'Authorization', value: '<<API_KEY>>' }],
+    }));
+    const folder = { ...other, requests, data: JSON.stringify({
+      variables: [{ key: 'INTERNAL', currentValue: 'private-folder-value', secret: false }],
+    }) };
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([folder]);
+    mockPrisma.userEnvironment.findUnique.mockResolvedValue(environment as any);
+    mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({ ...existingSnapshot, ...data }) as DBPublishedDocs);
+    const input = {
+      title: 'Examples', requestIDs: requests.map(({ id }) => id), environmentID: environment.id,
+      variableSettings: [
+        { key: 'BASE_URL', value: 'https://public.example.test', requests: [{ id: 'single', value: 'https://one.example.test' }, { id: 'unpublished', value: 'discard' }] },
+        { key: 'INTERNAL', enabled: false, value: 'unused-draft-value' },
+        { key: 'API_KEY', value: 'must-not-publish' },
+      ],
+    };
+    const catalog = await publishedDocsService.publicationVariableCatalog(user.uid, input.requestIDs, input.environmentID);
+    expect(catalog).toEqual(expect.arrayContaining([
+      { key: 'API_KEY', secret: true, uses: requests.map(({ id }) => ({ id })) },
+      { key: 'BASE_URL', secret: false, uses: requests.map(({ id }) => ({ id, value: 'https://staging.example.test' })) },
+    ]));
+    const saved = await publishedDocsService.savePublication(user.uid, input);
+    expect(saved.variableSettings?.map(({ key }) => key)).toEqual(['BASE_URL', 'INTERNAL']);
+    const row = { ...existingSnapshot, ...mockPrisma.publishedDocs.create.mock.calls[0][0].data } as DBPublishedDocs;
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue(row);
+    mockPrisma.publishedDocs.findMany.mockResolvedValue([row]);
+    mockPrisma.userEnvironment.findUnique.mockClear();
+    const opened = await publishedDocsService.publicationDetails(user.uid, row.id);
+    expect(opened.variableSettings).toEqual(saved.variableSettings);
+    expect(opened.variables).toEqual(expect.arrayContaining([
+      { key: 'API_KEY', secret: true, uses: requests.map(({ id }) => ({ id })) },
+      { key: 'BASE_URL', secret: false, uses: requests.map(({ id }) => ({ id, value: 'https://staging.example.test' })) },
+    ]));
+    expect(mockPrisma.userEnvironment.findUnique).not.toHaveBeenCalled();
+    const first = await publishedDocsService.publishedSection(row.slug, row.version, 'single');
+    const second = await publishedDocsService.publishedSection(row.slug, row.version, 'sibling');
+    expect(first).toMatchObject({ right: { variableOverrides: [
+      { key: 'BASE_URL', value: 'https://one.example.test' }, { key: 'INTERNAL', value: null },
+    ] } });
+    expect(second).toMatchObject({ right: { variableOverrides: [
+      { key: 'BASE_URL', value: 'https://public.example.test' }, { key: 'INTERNAL', value: null },
+    ] } });
+    const full = await publishedDocsService.getPublishedDocBySlugPublic(row.slug, row.version);
+    const outline = await publishedDocsService.publishedOutline(row.slug, row.version);
+    const output = JSON.stringify([first, second, full, outline]);
+    for (const hidden of ['private-request-value', 'private-folder-value', 'unused-draft-value', 'must-not-publish', 'https://staging.example.test'])
+      expect(output).not.toContain(hidden);
+    mockPrisma.publishedDocs.updateMany.mockResolvedValueOnce({ count: 1 });
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, row.id)).resolves.toBe(true);
+    expect(mockPrisma.publishedDocs.updateMany.mock.calls[0][0].data).toMatchObject({
+      metadata: { variableSettings: saved.variableSettings },
+    });
+  });
+
+  test('returns an outline with request summaries and hides a sole outer collection', async () => {
+    const documentTree = {
+      id: 'publication-root', name: 'Public API', requests: [], folders: [{
+        ...other,
+        requests: [{ id: 'single', name: 'Standalone', method: 'POST', body: { important: 'full body' } }],
+      }],
+    };
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
+      ...existingSnapshot, documentTree,
+    });
+    const result = await publishedDocsService.publishedOutline(existingSnapshot.slug, existingSnapshot.version);
+    expect(result).toMatchObject({ _tag: 'Right', right: {
+      overview: { id: other.id, name: 'Public API' },
+      directory: { id: other.id, requests: [{ id: 'single', name: 'Standalone', method: 'POST' }] },
+    } });
+    expect(JSON.stringify(result)).not.toContain('full body');
+    expect(mockPrisma.publishedDocs.findMany).not.toHaveBeenCalled();
+  });
+
+  test('returns just the requested published section and its ancestor properties', async () => {
+    const request = { id: 'public', name: 'Published request', method: 'GET', description: 'Public detail' };
+    const folder = { ...other, data: '{"description":"Overview"}', requests: [request] };
+    const documentTree = { id: 'publication-root', name: 'Public API', folders: [folder], requests: [] };
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue({ ...existingSnapshot, documentTree, environmentVariables: environment.variables });
+    const result = await publishedDocsService.publishedSection(existingSnapshot.slug, existingSnapshot.version, request.id);
+    expect(result).toMatchObject({ _tag: 'Right', right: {
+      type: 'request', request,
+      ancestors: [{ id: folder.id, name: 'Public API', data: folder.data }],
+      environmentVariables: publishedEnvironment.environmentVariables,
+    } });
+    expect(await publishedDocsService.publishedSection(existingSnapshot.slug, existingSnapshot.version, 'private-request'))
+      .toEqualLeft(PUBLISHED_DOCS_NOT_FOUND);
+    expect(mockUserCollectionService.exportUserCollectionToJSONObject).not.toHaveBeenCalled();
   });
 });
 

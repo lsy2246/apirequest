@@ -2,6 +2,8 @@
   <div>
     <div
       class="px-2 py-1.5 flex items-center cursor-pointer group"
+      :class="{ 'bg-accent/10 text-accent': activeId === currentFolderId }"
+      :aria-current="activeId === currentFolderId ? 'page' : undefined"
       @click.stop="emit('toggle-folder', currentFolderId)"
     >
       <span
@@ -40,6 +42,7 @@
             :folder-index="nestedIndex"
             :depth="depth + 1"
             :expanded-folders="expandedFolders"
+            :active-id="activeId"
             @toggle-folder="emit('toggle-folder', $event)"
             @request-select="emit('request-select', $event)"
             @folder-select="emit('folder-select', $event)"
@@ -53,6 +56,7 @@
           :key="getRequestId(request, requestIndex)"
           :request="request"
           :depth="depth + 1"
+          :active-id="activeId"
           @request-select="emit('request-select', $event)"
         />
       </div>
@@ -81,6 +85,7 @@ const props = defineProps<{
   folderIndex: number
   depth: number
   expandedFolders: ExpandedFoldersType
+  activeId?: string
 }>()
 
 const folderName = computed(() => props.folder.name)

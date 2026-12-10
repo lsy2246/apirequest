@@ -270,6 +270,27 @@ impl Workspace {
         Ok(HistoryPage { entries, next })
     }
 
+    pub fn mcp_history_summary(&self, id: Option<&str>, offset: u32, limit: u16) -> Result<Value> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT id,protocol,executed_at,starred FROM history
+             WHERE (?1 IS NULL OR id=?1)
+             ORDER BY executed_at DESC,id DESC LIMIT ?2 OFFSET ?3",
+        )?;
+        let limit = limit.clamp(1, 100);
+        let mut rows = statement.query(params![id, limit + 1, offset])?;
+        let mut items = Vec::new();
+        while let Some(row) = rows.next()? {
+            items.push(serde_json::json!({
+                "id": row.get::<_, String>(0)?, "protocol": row.get::<_, String>(1)?,
+                "executedAt": row.get::<_, i64>(2)?, "starred": row.get::<_, bool>(3)?,
+            }));
+        }
+        let next = (items.len() > usize::from(limit)).then_some(offset as usize + usize::from(limit));
+        items.truncate(usize::from(limit));
+        Ok(serde_json::json!({ "items": items, "nextOffset": next }))
+    }
+
     pub fn star_history(&self, id: &str, starred: bool) -> Result<()> {
         if self.lock()?.execute(
             "UPDATE history SET starred=? WHERE id=?",

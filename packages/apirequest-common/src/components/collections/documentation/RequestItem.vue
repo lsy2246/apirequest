@@ -1,6 +1,8 @@
 <template>
   <div
     class="py-1.5 space-x-2 flex min-w-0 items-center group cursor-pointer"
+      :class="{ 'bg-accent/10': selected }"
+      :aria-current="selected ? 'page' : undefined"
     @click.stop="$emit('request-select', actualRequest)"
   >
     <span v-if="isGql" class="flex flex-shrink-0 items-center px-1">
@@ -15,6 +17,7 @@
     </span>
     <span
       class="text-secondaryLight text-xs truncate transition-colors group-hover:text-secondaryDark"
+      :class="{ '!text-accent font-semibold': selected }"
     >
       {{ requestName }}
     </span>
@@ -31,6 +34,7 @@ type HoppRequest = HoppRESTRequest | HoppGQLRequest
 const props = defineProps<{
   request: HoppRequest
   depth?: number
+  activeId?: string
 }>()
 
 defineEmits<{
@@ -40,6 +44,9 @@ defineEmits<{
 const actualRequest = computed<HoppRequest>(() => {
   return props.request
 })
+const selected = computed(() => !!props.activeId &&
+  props.activeId === (props.request.id || props.request._ref_id)
+)
 
 const isGql = computed<boolean>(() => isGQLRequest(props.request))
 

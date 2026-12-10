@@ -45,6 +45,12 @@
 [data-workbench-startup] [hidden] {
   display: none;
 }
+[data-workbench-document] [data-workbench-startup] {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+[data-workbench-document] [data-workbench-startup] > .workbench-nav {
+  display: none;
+}
 [data-workbench-startup] .workbench-nav-link {
   text-decoration: none;
 }

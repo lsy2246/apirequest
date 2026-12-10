@@ -11,19 +11,12 @@
     <p v-if="deleteError" role="alert" class="px-5 py-3 text-red-500">
       {{ deleteError }}
     </p>
-    <template v-if="initialLoading && !filtered.length">
-      <div
-        v-if="kind === 'automation'"
-        class="flex min-h-16 items-center gap-5 px-5 py-4"
-        role="status"
-        aria-busy="true"
-      >
-        <span class="sr-only">{{ t("state.loading") }}</span>
-        <span aria-hidden="true" class="h-3 w-32 rounded bg-primaryLight" />
-        <span aria-hidden="true" class="h-3 w-16 rounded bg-primaryLight" />
-      </div>
-      <WorkbenchState v-else kind="loading" :title="t('state.loading')" />
-    </template>
+    <WorkbenchLoadingRows
+      v-if="initialLoading && !filtered.length"
+      :panel="false"
+      :rows="1"
+      class="px-5"
+    />
     <WorkbenchState
       v-else-if="error && !filtered.length"
       kind="error"
@@ -184,6 +177,7 @@ import AutomationRunControls from "./AutomationRunControls.vue"
 import { reportFailureCount } from "~/helpers/runner/outcome"
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
 import WorkbenchState from "~/components/workbench/State.vue"
+import WorkbenchLoadingRows from "./LoadingRows.vue"
 import { useRouter } from "vue-router"
 import { computed, defineAsyncComponent, onBeforeUnmount, ref } from "vue"
 import { useI18n } from "~/composables/i18n"
@@ -203,8 +197,10 @@ const WorkbenchReportDetails = defineAsyncComponent(() => import("./ReportDetail
 const props = defineProps<{
   kind?: "load" | "automation"
   initialRequest?: Promise<WorkbenchReport[]>
+  initialData?: WorkbenchReport[]
+  initialLoad?: PromiseSettledResult<WorkbenchReport[]>
 }>()
-let initialRequest = props.initialRequest
+let initialRequest = props.initialData ? undefined : props.initialRequest
 const emit = defineEmits<{
   (e: "summaries", reports: WorkbenchReport[]): void
   (e: "loaded"): void
@@ -260,10 +256,15 @@ const requestDelete = (report: WorkbenchReport) => {
   deleteTarget.value = report
 }
 const deletedScheduledIDs = new Set<string>()
-const scheduledReports = ref<WorkbenchReport[]>([])
+const scheduledReports = ref<WorkbenchReport[]>(props.initialData ?? (
+  props.initialLoad?.status === "fulfilled" ? props.initialLoad.value : []
+))
 const loading = ref(false)
-const initialLoading = ref(!!props.kind && workbenchSchedulesAvailable())
-const error = ref("")
+const hasInitialResult = !!(props.initialData || props.initialLoad)
+const initialLoading = ref(!hasInitialResult && !!props.kind && workbenchSchedulesAvailable())
+const error = ref(props.initialLoad?.status === "rejected"
+  ? (props.initialLoad.reason as Error | undefined)?.message || t("workbench.load_failed")
+  : "")
 const filtered = computed(() =>
   [
     ...new Map([
@@ -370,6 +371,7 @@ const refreshScheduled = async () => {
 useWorkbenchLiveQuery(["automation"], refreshScheduled, {
   available: !!props.kind && workbenchSchedulesAvailable(),
   immediate: true,
+  skipInitial: hasInitialResult,
 })
 onBeforeUnmount(() => {
   controller.abort()

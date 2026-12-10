@@ -29,10 +29,7 @@ function request(method: string, source?: string): any {
 
 function mcp() {
   const controller = new WorkbenchMcpController(
-    {
-      state: jest.fn().mockResolvedValue({ enabled: false }),
-      setAccess: jest.fn().mockResolvedValue({ enabled: false }),
-    } as any,
+    {} as any,
     {} as any,
     config,
     {} as any,
@@ -42,10 +39,19 @@ function mcp() {
     {} as any,
     {} as any,
     {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {
+      listPublications: jest.fn().mockResolvedValue([]),
+      savePublication: jest.fn().mockResolvedValue({ id: 'publication' }),
+    } as any,
   );
   return {
-    read: (req: any) => controller.state(req, req.res),
-    write: (req: any) => controller.access(req, { enabled: false }, req.res),
+    read: async (req: any) => controller.publications(req),
+    write: (req: any) => controller.createPublication(req, {
+      title: 'Documentation', requestIDs: ['request'],
+    }),
   };
 }
 
@@ -64,7 +70,7 @@ function mock() {
 }
 
 describe.each([
-  ['MCP', mcp],
+  ['Documentation publications', mcp],
   ['Mock', mock],
 ] as const)('%s browser request origins', (_name, create) => {
   it.each(['GET', 'HEAD'])(

@@ -117,6 +117,26 @@ const report = {
 }
 
 describe("automation reports and live progress", () => {
+  it("renders prepared load reports on mount and keeps them during a refresh", async () => {
+    const loadReport = { ...report, kind: "load", name: "Prepared load report" }
+    const target = mount(Reports, {
+      kind: "load",
+      initialLoad: { status: "fulfilled", value: [loadReport] },
+    })
+    expect(target.textContent).toContain(loadReport.name)
+    expect(target.querySelector('[aria-busy="true"]')).toBeNull()
+    expect(mocks.api).not.toHaveBeenCalled()
+
+    let finish!: (reports: (typeof loadReport)[]) => void
+    mocks.api.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const refresh = mocks.refresh?.()
+    await nextTick()
+    expect(target.textContent).toContain(loadReport.name)
+    expect(target.querySelector('[aria-busy="true"]')).toBeNull()
+    finish([loadReport])
+    await refresh
+  })
+
   it("uses the navigation request and shows a static placeholder while it is pending", async () => {
     let finish!: (reports: (typeof report)[]) => void
     const initialRequest = new Promise<(typeof report)[]>((resolve) => { finish = resolve })
@@ -356,4 +376,17 @@ it("offers a decision before resuming an interrupted report with an unknown requ
     action: "resume",
     choice: "skip",
   })
+})
+
+it("renders prepared reports on the first render and still accepts later server refreshes", async () => {
+  const target = mount(Reports, { kind: "automation", initialData: [report] })
+  const row = target.querySelector('.report-open')!
+  expect(row.textContent).toContain(report.name)
+  expect(target.querySelector('[aria-busy="true"]')).toBeNull()
+  expect(mocks.api).not.toHaveBeenCalled()
+  mocks.api.mockResolvedValue([{ ...report, name: "Updated report" }])
+  await mocks.refresh?.()
+  await nextTick()
+  expect(target.querySelector('.report-open')).toBe(row)
+  expect(row.textContent).toContain("Updated report")
 })

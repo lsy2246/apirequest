@@ -1,1 +1,1 @@
-<template><WorkbenchCollectionLauncher /></template>
+<template><WorkbenchDocumentationPublications /></template>

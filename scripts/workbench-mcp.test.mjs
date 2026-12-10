@@ -4,10 +4,16 @@ import { createHandler, tools } from './workbench-mcp.mjs'
 const env={APIREQUEST_MCP_TOKEN:'unit-test-only',APIREQUEST_BACKEND:'http://127.0.0.1:3171',APIREQUEST_ORIGIN:'http://127.0.0.1:3000'}
 const initialize=h=>h({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}})
 test('初始化、能力发现和未知方法',async()=>{
- const h=createHandler(env)
+ const h=createHandler(env, async () => ({
+   ok: true,
+   json: async () => ({permissions:[{resource:'collection',access:'read'},{resource:'mock',access:'write'}]})
+ }))
  assert.equal((await h({jsonrpc:'2.0',id:1,method:'tools/list'})).error.code,-32002)
  assert.equal((await initialize(h)).result.protocolVersion,'2025-11-25')
- assert.equal((await h({jsonrpc:'2.0',id:2,method:'tools/list'})).result.tools.length,5)
+ const listed=(await h({jsonrpc:'2.0',id:2,method:'tools/list'})).result.tools
+ assert.equal(listed.length,5)
+ assert.deepEqual(listed.find(tool=>tool.name==='workbench_get').inputSchema.properties.entity.enum,['collection','mock'])
+ assert.deepEqual(listed.find(tool=>tool.name==='workbench_propose_change').inputSchema.properties.entity.enum,['mock'])
  assert.equal((await h({jsonrpc:'2.0',id:3,method:'does/not/exist'})).error.code,-32601)
  assert.equal(await h({jsonrpc:'2.0',method:'notifications/initialized'}),null)
  assert.ok(!tools.some(t=>/approve|execute|run/.test(t.name)))

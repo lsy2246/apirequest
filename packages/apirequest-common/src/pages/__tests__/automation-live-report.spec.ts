@@ -7,9 +7,11 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   refresh: undefined as undefined | (() => Promise<void>),
   mounts: 0,
+  openNewPlan: vi.fn(),
+  query: { report: "run" } as Record<string, string>,
 }))
 vi.mock("vue-router", () => ({
-  useRoute: () => ({ path: "/automation", query: { report: "run" } }),
+  useRoute: () => ({ path: "/automation", query: mocks.query }),
   useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock("dioc/vue", () => ({
@@ -34,7 +36,12 @@ vi.mock("~/helpers/workbench-mcp", () => ({
   workbenchSchedulesAvailable: () => true,
 }))
 vi.mock("~/components/workbench/SavedPlans.vue", () => ({
-  default: { render: () => null },
+  default: defineComponent({
+    setup(_, { expose }) {
+      expose({ canCreatePlan: true, openNewPlan: mocks.openNewPlan })
+      return () => h("section", { id: "saved-plans" })
+    },
+  }),
 }))
 vi.mock("~/components/workbench/Reports.vue", () => ({
   default: { render: () => null },
@@ -60,7 +67,29 @@ vi.mock("~/components/workbench/AutomationReportDialog.vue", () => ({
 let app: App | undefined
 afterEach(() => {
   app?.unmount()
+  mocks.query = { report: "run" }
+  vi.clearAllMocks()
   vi.useRealTimers()
+})
+
+it("opens the plan editor from the overview header", async () => {
+  mocks.query = {}
+  const container = document.createElement("div")
+  app = createApp(Automation)
+  app.component("HoppButtonPrimary", defineComponent({
+    props: { label: String, disabled: Boolean },
+    setup: (props) => () => h("button", { disabled: props.disabled }, props.label),
+  }))
+  app.component("HoppButtonSecondary", { render: () => null })
+  app.mount(container)
+  await nextTick()
+
+  const button = container.querySelector<HTMLButtonElement>(".workbench-page-header button")!
+  expect(button.textContent).toBe("workbench_schedule.new")
+  expect(button.disabled).toBe(false)
+  expect(container.querySelector("#saved-plans")?.contains(button)).toBe(false)
+  button.click()
+  expect(mocks.openNewPlan).toHaveBeenCalledOnce()
 })
 
 it("renders completed steps during execution and keeps the result view mounted", async () => {

@@ -388,8 +388,13 @@
         />
       </footer>
     </form>
+    <WorkbenchLoadingRows
+      v-else-if="!cases.length && loading"
+      :panel="false"
+      :rows="1"
+    />
     <p
-      v-else-if="!cases.length && !loading"
+      v-else-if="!cases.length && !failed"
       class="rounded border border-dashed border-divider p-8 text-center text-secondaryLight"
     >
       {{ t("workbench.case_empty") }}
@@ -588,6 +593,7 @@ import {
   selectedEnvironmentIndex$,
 } from "~/newstore/environments"
 import CaseFilePicker from "./CaseFilePicker.vue"
+import WorkbenchLoadingRows from "./LoadingRows.vue"
 import IconPencil from "~icons/lucide/pencil"
 import IconPlay from "~icons/lucide/play"
 import IconPlus from "~icons/lucide/plus"
@@ -598,16 +604,18 @@ const props = defineProps<{
   request: HoppRESTRequest
   requestId?: string
   inherited?: HoppInheritedProperty
+  initialLoad?: PromiseSettledResult<unknown>
 }>()
 const t = useI18n(),
   interceptor = useService(KernelInterceptorService)
 const { cases: stored, ready, loadRequest, update } = useWorkbenchRequestCases()
 const errorElement = ref<HTMLElement>()
-const loading = ref(true),
-  failed = ref(false),
+const failure = props.initialLoad?.status === "rejected" ? props.initialLoad.reason : undefined
+const loading = ref(!!props.requestId && !props.initialLoad),
+  failed = ref(props.initialLoad?.status === "rejected"),
   saving = ref(false),
   uploading = ref(0),
-  error = ref("")
+  error = ref(failed.value ? (failure as Error | undefined)?.message || t("request_case.load_failed") : "")
 const locked = computed(
   () => loading.value || failed.value || saving.value || uploading.value > 0
 )
@@ -634,7 +642,7 @@ watch(
   () => {
     void loadCases()
   },
-  { immediate: true }
+  { immediate: !!props.requestId && !props.initialLoad }
 )
 const cases = computed(() =>
   props.requestId && Object.hasOwn(stored.value, props.requestId)

@@ -33,7 +33,7 @@
     "description": "Connectez une IA externe via MCP pour gérer la configuration et les modifications.",
     "manage_connection": "Gérer la connexion",
     "require_approval": "Exiger une approbation",
-    "direct_notice": "Si cette option est désactivée, les ajouts et modifications peuvent être appliqués immédiatement et sont consignés. Les suppressions et les changements de documentation restent soumis à approbation.",
+    "direct_notice": "Lorsque l’approbation est désactivée, les modifications autorisées par les droits d’écriture du jeton sont appliquées immédiatement et consignées.",
     "pending_tab": "En attente",
     "changes_tab": "Historique",
     "no_pending": "Aucune modification en attente.",

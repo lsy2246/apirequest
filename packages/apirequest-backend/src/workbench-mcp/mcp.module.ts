@@ -16,6 +16,8 @@ import { WorkbenchDataSyncService } from './data-sync.service';
 import { WorkspaceIndexService } from './workspace-index.service';
 import { AutomationWebhookService } from './automation-webhook.service';
 import { WorkbenchRequestCasesService } from './request-cases.service';
+import { UserHistoryModule } from 'src/user-history/user-history.module';
+import { McpResourcesService } from './mcp-resources.service';
 @Module({
   imports: [
     SiteSettingsModule,
@@ -24,6 +26,7 @@ import { WorkbenchRequestCasesService } from './request-cases.service';
     UserEnvironmentsModule,
     MockServerModule,
     PublishedDocsModule,
+    UserHistoryModule,
   ],
   providers: [
     WorkbenchSockets,
@@ -36,6 +39,7 @@ import { WorkbenchRequestCasesService } from './request-cases.service';
     WorkbenchAutomationService,
     AutomationWebhookService,
     WorkbenchRequestCasesService,
+    McpResourcesService,
   ],
   controllers: [WorkbenchMcpController],
 })

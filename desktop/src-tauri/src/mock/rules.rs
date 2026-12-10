@@ -357,6 +357,24 @@ impl MockService {
                 current["hits"] = json!({});
                 current["states"] = json!({})
             }
+        } else if action == "settings" && write_request {
+            if data["revision"] != current["revision"]
+                || data["expectedName"].as_str() != Some(servers[index].name.as_str())
+                || data["expectedActive"].as_bool() != Some(servers[index].is_active)
+            {
+                return Err("Mock settings changed. Refresh before saving.".into());
+            }
+            let name = text(&data, "name").trim();
+            if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
+                return Err(bad("name"));
+            }
+            let active = data["isActive"].as_bool().ok_or_else(|| bad("status"))?;
+            servers[index].name = name.into();
+            servers[index].collection_name = name.into();
+            servers[index].is_active = active;
+            write(&self.workspace, "mock", "servers", json!(servers))?;
+            crate::realtime::notify("mock");
+            return Ok(json!({"id": id}));
         } else if action == "status" && write_request {
             let active = data["isActive"].as_bool().ok_or_else(|| bad("status"))?;
             servers[index].is_active = active;

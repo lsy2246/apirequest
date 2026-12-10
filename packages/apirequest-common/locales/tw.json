@@ -30,10 +30,28 @@
     "view": "查看結果"
   },
   "workbench_mcp": {
+    "copy_json": "複製 JSON",
+    "delete_token_confirm": "刪除權杖「{name}」？刪除後立即失效，未審提案將關閉。",
+    "search_resources": "搜尋資源",
+    "all_read": "全部唯讀",
+    "all_write": "全部讀寫",
+    "clear_permissions": "清除",
+    "tokens": "連線權杖",
+    "new_token": "新增權杖",
+    "no_tokens": "尚無連線權杖。",
+    "token_name": "權杖名稱",
+    "token_permissions": "資源權限",
+    "permission_read_count": "{count} 項唯讀",
+    "permission_write_count": "{count} 項讀寫",
+    "permission_read": "唯讀",
+    "permission_write": "讀寫",
+    "create_token": "產生權杖",
+    "token_source": "來源權杖 {name}",
+    "page_number": "第 {page} 頁",
     "description": "透過 MCP 連接外部 AI，管理工作區設定與變更。",
     "manage_connection": "管理連線",
     "require_approval": "需要核准",
-    "direct_notice": "關閉後，新增和修改可直接執行並留下紀錄。刪除和文件變更仍需核准。",
+    "direct_notice": "關閉審批後，權杖具寫入權限的變更會直接執行並留下紀錄。",
     "pending_tab": "待核准",
     "changes_tab": "變更紀錄",
     "no_pending": "目前沒有待核准的變更。",
@@ -41,7 +59,25 @@
     "automatic": "自動執行",
     "approve_all": "一鍵核准（{count}）",
     "approving_batch": "審批中（{done}/{total}）",
-    "batch_result": "已執行 {applied} 筆，{unconfirmed} 筆未確認成功。"
+    "batch_result": "已執行 {applied} 筆，{unconfirmed} 筆未確認成功。",
+    "entities": {
+      "mock_log": "Mock 日誌",
+      "capture_settings": "封包擷取設定",
+      "capture_rules": "封包擷取規則",
+      "capture_session": "封包擷取工作階段",
+      "capture_record": "封包擷取記錄",
+      "request_cases": "介面案例",
+      "automation_schedule": "排程計畫",
+      "automation_report": "自動化報告",
+      "load_report": "壓力測試報告",
+      "history": "歷史記錄",
+      "history_settings": "歷史設定",
+      "notification_channel": "通知管道",
+      "site_settings": "網站設定",
+      "service_capacity": "服務容量",
+      "workspace_settings": "工作台設定",
+      "data_catalog": "資料概況"
+    }
   },
   "mock_list": {
     "actions": "操作",
@@ -117,6 +153,37 @@
     "times": "生效次數",
     "unmatched": "未比對"
   },
+  "workbench_publications": {
+    "variables": "接口變數",
+    "variables_selected": "已選 {selected} / {total}",
+    "search_variables": "搜尋變數名稱",
+    "published_value": "發佈值",
+    "using_requests": "使用的 API",
+    "matching_variables": "搜尋結果",
+    "variable_override": "{key} 的發佈值",
+    "variable_uses": "使用 {key} 的 {count} 個 API",
+    "no_variables": "沒有引用變數",
+    "secret_placeholder": "金鑰預留位置",
+    "per_request_values": "各 API 的值不同",
+    "variables_load_failed": "無法載入接口變數",
+    "current_path": "目錄路徑",
+    "overview": "文件總覽",
+    "locate_current": "定位目前項目",
+    "section_missing": "此內容不在目前的發佈範圍內。",
+    "description": "選擇要公開的 API 文件，管理已發佈的連結。",
+    "new": "新增發佈",
+    "title": "發佈名稱",
+    "scope": "發佈範圍",
+    "selected": "已選取 {count} 個 API",
+    "request_count": "{count} 個 API",
+    "empty": "尚無已發佈文件",
+    "select_all": "全選",
+    "settings": "設定",
+    "confirm_delete": "刪除「{title}」的發佈？此發佈的連結將失效。",
+    "refresh_snapshot": "更新快照",
+    "snapshot_refreshed": "已更新發佈快照",
+    "snapshot_refresh_failed": "更新快照失敗"
+  },
   "workbench": {
     "enable_mock_management": "啟用 Mock 管理",
     "mock_management_disabled": "Mock 管理已關閉，已啟動的 Mock 端點仍可存取。",
@@ -139,7 +206,15 @@
     "case_empty": "目前沒有測試案例。",
     "case_passed": "通過 · HTTP {status}",
     "case_failed": "失敗 · 實際收到 HTTP {status}",
-    "case_network_error": "請求傳送失敗或未收到回應。"
+    "case_network_error": "請求傳送失敗或未收到回應。",
+    "snippets": {
+      "timestamp": "將時間戳記寫入環境變數",
+      "request_header": "設定請求標頭",
+      "request_body": "設定 JSON 請求本文",
+      "status2xx": "驗證成功狀態碼（2xx）",
+      "body": "驗證 JSON 回應欄位",
+      "response_time": "驗證回應時間"
+    }
   },
   "action": {
     "add": "新增",
@@ -682,7 +757,6 @@
     "client_id": "客戶端 ID",
     "color": "選擇顏色",
     "communication": "通訊",
-    "connection_config": "連線設定",
     "connection_not_authorized": "此 MQTT 連線未使用任何驗證。",
     "invalid_topic": "請提供該訂閱的主題",
     "keep_alive": "Keep Alive",
@@ -809,6 +883,9 @@
     "video": "視訊",
     "waiting_for_connection": "等待連線",
     "xml": "XML"
+  },
+  "script": {
+    "help": "指令碼說明"
   },
   "settings": {
     "navigation_layout": "導覽配置",

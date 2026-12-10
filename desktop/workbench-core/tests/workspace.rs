@@ -265,3 +265,17 @@ fn full_backup_restores_store_history_and_bytes_and_rejects_corruption() {
         active
     );
 }
+
+#[test]
+fn mcp_history_uses_metadata_without_request_payload() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(directory.path()).unwrap();
+    workspace.add_history(&history("first", "request", 10)).unwrap();
+    workspace.add_history(&history("second", "request", 20)).unwrap();
+    workspace.star_history("second", true).unwrap();
+    let page = workspace.mcp_history_summary(None, 0, 1).unwrap();
+    assert_eq!(page, json!({"items":[{"id":"second","protocol":"rest","executedAt":20,"starred":true}], "nextOffset": 1}));
+    let one = workspace.mcp_history_summary(Some("first"), 0, 1).unwrap();
+    assert_eq!(one["items"][0]["id"], "first");
+    assert_eq!(one["nextOffset"], json!(null));
+}

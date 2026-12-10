@@ -1,8 +1,27 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  publicationCatalog,
+  publicationDisplayRoot,
+  publicationEnvironmentVariables,
+  publicationRequests,
+  publicationRoot,
+  publicationVariableOverrides,
+  publicationVariableSnapshot,
+  publicationVariables,
+  readPublicationVariableSettings,
+  scopedPublicationVariableSettings,
+  selectPublicationRequests,
+  type Publication,
+  type PublicationDetails,
+  type PublicationFolder,
+  type PublicationInput,
+  type PublishedDocumentOutline,
+  type PublishedDocumentSection,
+} from '@apirequest/data';
 import * as crypto from 'crypto';
 import { CreatePublishedDocsArgs, UpdatePublishedDocsArgs } from './input-type.args';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { PublishedDocs as DbPublishedDocs } from 'src/generated/prisma/client';
+import { Prisma, PublishedDocs as DbPublishedDocs } from 'src/generated/prisma/client';
 import { User } from 'src/user/user.model';
 import { WorkspaceType } from 'src/types/WorkspaceTypes';
 import { PUBLISHED_DOCS_CREATION_FAILED, PUBLISHED_DOCS_DELETION_FAILED, PUBLISHED_DOCS_INVALID_COLLECTION, PUBLISHED_DOCS_FORBIDDEN_ENVIRONMENT_ACCESS, PUBLISHED_DOCS_NOT_FOUND, PUBLISHED_DOCS_UPDATE_FAILED, TEAM_INVALID_COLL_ID, USER_COLL_NOT_FOUND, USER_ENVIRONMENT_NOT_FOUND } from 'src/errors';
@@ -16,6 +35,39 @@ import { PrismaError } from 'src/prisma/prisma-error-codes';
 import { CollectionFolder } from 'src/types/CollectionFolder';
 import { plainToInstance } from 'class-transformer';
 import { JsonValue } from '@prisma/client/runtime/client';
+import {
+  findPublishedSection, publishedDirectory, publishedFolderInfo,
+  publishedFolderWithoutVariableValues, publishedRequestWithoutVariableValues,
+  publishedTreeWithoutVariableValues, withoutPublishedVariableValues,
+} from './published-docs-content';
+
+const scopedSlugPrefix = 'publication-';
+const publicationSelect = {
+  id: true,
+  title: true,
+  slug: true,
+  version: true,
+  metadata: true,
+  environmentID: true,
+  environmentName: true,
+} as const;
+
+function scopedRequestCount(metadata: JsonValue): number | undefined {
+  if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
+    const count = metadata.scopedRequestCount;
+    if (typeof count === 'number' && Number.isSafeInteger(count) && count > 0)
+      return count;
+  }
+}
+
+function publicationSettings(metadata: JsonValue) {
+  return readPublicationVariableSettings(
+    metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+      ? metadata.variableSettings
+      : undefined,
+  );
+}
+
 @Injectable()
 export class PublishedDocsService {
   constructor(
@@ -39,6 +91,7 @@ export class PublishedDocsService {
         collectionID,
         workspaceType,
         workspaceID,
+        NOT: { slug: { startsWith: scopedSlugPrefix } },
       },
       orderBy: {
         createdOn: 'asc', // Get the oldest one
@@ -58,17 +111,264 @@ export class PublishedDocsService {
     doc: DbPublishedDocs,
     versions: PublishedDocsVersion[] = [],
   ): PublishedDocs {
+    const metadata = doc.metadata;
+    const publicMetadata = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+      ? Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== 'variableSettings'))
+      : metadata;
+    const keys = new Set(publicationSettings(metadata).map(({ key }) => key));
+    const tree = doc.documentTree as unknown as CollectionFolder | null;
+    const publicTree = keys.size && tree && Array.isArray(tree.folders) && Array.isArray(tree.requests)
+      ? publishedTreeWithoutVariableValues(tree, keys)
+      : doc.documentTree;
     return {
       ...doc,
       versions,
-      documentTree: JSON.stringify(doc.documentTree),
-      metadata: JSON.stringify(doc.metadata),
+      documentTree: JSON.stringify(publicTree),
+      metadata: JSON.stringify(publicMetadata),
       environmentName: doc.environmentName ?? null,
       environmentVariables: doc.environmentVariables
-        ? JSON.stringify(doc.environmentVariables)
+        ? JSON.stringify(withoutPublishedVariableValues(doc.environmentVariables, keys))
         : null,
-      url: this.site.url(`view/${encodeURIComponent(doc.slug)}/${encodeURIComponent(doc.version)}`),
+      url: this.publicationURL(doc),
     };
+  }
+
+  private publicationURL(doc: { slug: string; version: string }) {
+    return this.site.url(
+      `view/${encodeURIComponent(doc.slug)}/${encodeURIComponent(doc.version)}`,
+    );
+  }
+
+  private publicationSummary(
+    doc: Pick<DbPublishedDocs, keyof typeof publicationSelect>,
+  ): Publication {
+    return {
+      id: doc.id,
+      title: doc.title,
+      url: this.publicationURL(doc),
+      requestCount: scopedRequestCount(doc.metadata),
+    };
+  }
+
+  async listPublications(owner: string) {
+    const rows = await this.prisma.publishedDocs.findMany({
+      where: { creatorUid: owner, workspaceType: WorkspaceType.USER },
+      orderBy: [{ createdOn: 'desc' }, { id: 'desc' }],
+      select: publicationSelect,
+    });
+    return rows.map((row) => this.publicationSummary(row));
+  }
+
+  async publicationScope(
+    owner: string,
+    collectionID?: string,
+  ): Promise<PublicationFolder> {
+    const folders = await this.prisma.userCollection.findMany({
+      where: { userUid: owner },
+      orderBy: [{ orderIndex: 'asc' }, { id: 'asc' }],
+      select: { id: true, title: true, parentID: true },
+    });
+    const nodes = new Map<string, PublicationFolder>(
+      folders.map(({ id, title }) => [id, { id, name: title, folders: [], requests: [] }]),
+    );
+    const roots: PublicationFolder[] = [];
+    for (const { id, parentID } of folders) {
+      const node = nodes.get(id)!;
+      if (parentID) nodes.get(parentID)?.folders.push(node);
+      else roots.push(node);
+    }
+    const root = collectionID ? nodes.get(collectionID) : publicationRoot(roots);
+    if (!root) throw new NotFoundException('Collection not found');
+    const scoped = new Map<string, PublicationFolder>();
+    function visit(folder: PublicationFolder) {
+      scoped.set(folder.id, folder);
+      folder.folders.forEach(visit);
+    }
+    visit(root);
+    const requests = await this.prisma.userRequestSummary.findMany({
+      where: { userUid: owner, collectionID: { in: [...scoped.keys()] } },
+      orderBy: [{ orderIndex: 'asc' }, { id: 'asc' }],
+      select: { id: true, title: true, method: true, gql: true, collectionID: true },
+    });
+    for (const request of requests) {
+      scoped.get(request.collectionID)?.requests.push({
+        id: request.id,
+        name: request.title,
+        method: request.gql ? 'GraphQL' : request.method ?? undefined,
+      });
+    }
+    return root;
+  }
+
+  async publicationDetails(
+    owner: string,
+    id: string,
+  ): Promise<PublicationDetails> {
+    const row = await this.prisma.publishedDocs.findUnique({
+      where: { id, creatorUid: owner, workspaceType: WorkspaceType.USER },
+    });
+    if (!row) throw new NotFoundException('Publication not found');
+    let tree = row.documentTree as unknown as CollectionFolder | null;
+    let environmentVariables: unknown = row.environmentVariables;
+    let environmentName = row.environmentName;
+    if (row.autoSync && !scopedRequestCount(row.metadata)) {
+      const [source, environment] = await Promise.all([
+        this.userCollectionService.exportUserCollectionToJSONObject(owner, row.collectionID),
+        row.environmentID ? this.fetchEnvironment(row.environmentID, WorkspaceType.USER, owner) : undefined,
+      ]);
+      tree = E.isRight(source) ? source.right : await this.publicationScope(owner, row.collectionID);
+      if (environment && E.isRight(environment)) {
+        environmentVariables = environment.right.variables;
+        environmentName = environment.right.name;
+      }
+    }
+    const requests = tree ? publicationRequests(publicationCatalog(tree)) : [];
+    const variableSettings = publicationSettings(row.metadata);
+    const variables = tree && requests.length
+      ? publicationVariables(tree, environmentVariables, await this.publicationGlobalVariables(owner))
+      : [];
+    return {
+      ...this.publicationSummary(row),
+      requestCount: requests.length,
+      requests,
+      environmentID: row.environmentID,
+      environmentName,
+      ...(variableSettings.length ? { variableSettings } : {}),
+      variables,
+    };
+  }
+
+  async savePublication(owner: string, input: PublicationInput, id?: string) {
+    const { title, requestIDs } = input;
+    const where = id
+      ? { id, creatorUid: owner, workspaceType: WorkspaceType.USER }
+      : undefined;
+    const previous = where ? await this.prisma.publishedDocs.findUnique({
+      where, select: { id: true, metadata: true, environmentID: true },
+    }) : undefined;
+    if (where && !previous) throw new NotFoundException('Publication not found');
+    const environmentID = input.environmentID === undefined ? previous?.environmentID : input.environmentID;
+    const [tree, environment, globals] = await Promise.all([
+      this.buildPublicationSnapshot(owner, title, requestIDs),
+      this.publicationEnvironment(owner, environmentID),
+      this.publicationGlobalVariables(owner),
+    ]);
+    const snapshot = publicationVariableSnapshot(tree, environment.environmentVariables, globals);
+    const requests = publicationRequests(publicationCatalog(tree));
+    const settings = input.variableSettings ?? publicationSettings(previous?.metadata);
+    const variableSettings = scopedPublicationVariableSettings(settings, snapshot.variables);
+    const data = {
+      title,
+      collectionID: tree.folders[0].id,
+      autoSync: false,
+      documentTree: tree as unknown as JsonValue,
+      metadata: { scopedRequestCount: requests.length, ...(variableSettings.length ? { variableSettings } : {}) },
+      ...environment,
+      environmentVariables: snapshot.environmentVariables.length ? snapshot.environmentVariables : Prisma.DbNull,
+    };
+    const row = where
+      ? await this.prisma.publishedDocs.update({ where, data, select: publicationSelect })
+      : await this.prisma.publishedDocs.create({
+          data: {
+            ...data,
+            creatorUid: owner,
+            workspaceID: owner,
+            workspaceType: WorkspaceType.USER,
+            slug: `${scopedSlugPrefix}${crypto.randomUUID()}`,
+            version: 'current',
+          },
+          select: publicationSelect,
+        });
+    return {
+      ...this.publicationSummary(row), requests,
+      environmentID: row.environmentID,
+      environmentName: row.environmentName,
+      ...(variableSettings.length ? { variableSettings } : {}),
+    };
+  }
+
+  async refreshPublicationSnapshot(owner: string, id: string) {
+    const where = { id, creatorUid: owner, workspaceType: WorkspaceType.USER };
+    const row = await this.prisma.publishedDocs.findUnique({
+      where,
+      select: { title: true, autoSync: true, metadata: true, documentTree: true, updatedOn: true, environmentID: true },
+    });
+    if (!row) throw new NotFoundException('Publication not found');
+    const requestCount = scopedRequestCount(row.metadata);
+    if (!requestCount || row.autoSync || !row.documentTree)
+      throw new BadRequestException('This publication does not have a selected snapshot');
+    const previous = row.documentTree as unknown as CollectionFolder;
+    const requestIDs = publicationRequests(publicationCatalog(previous)).map(({ id }) => id);
+    if (requestIDs.length !== requestCount)
+      throw new BadRequestException('The published request selection could not be read');
+
+    const [tree, environment, globals] = await Promise.all([
+      this.buildPublicationSnapshot(owner, row.title, requestIDs),
+      this.publicationEnvironment(owner, row.environmentID),
+      this.publicationGlobalVariables(owner),
+    ]);
+    const snapshot = publicationVariableSnapshot(tree, environment.environmentVariables, globals);
+    const settings = publicationSettings(row.metadata);
+    const metadata = settings.length ? {
+      scopedRequestCount: requestCount,
+      variableSettings: scopedPublicationVariableSettings(settings, snapshot.variables),
+    } : undefined;
+    const updated = await this.prisma.publishedDocs.updateMany({
+      where: { ...where, updatedOn: row.updatedOn },
+      data: {
+        collectionID: tree.folders[0].id,
+        documentTree: tree as unknown as JsonValue,
+        ...environment,
+        environmentVariables: snapshot.environmentVariables.length ? snapshot.environmentVariables : Prisma.DbNull,
+        ...(metadata ? { metadata } : {}),
+      },
+    });
+    if (!updated.count) throw new ConflictException('Publication changed while refreshing');
+    return true;
+  }
+
+  async publicationVariableCatalog(owner: string, requestIDs: string[], environmentID?: string | null) {
+    const [tree, environment, globals] = await Promise.all([
+      this.buildPublicationSnapshot(owner, '', requestIDs),
+      this.publicationEnvironment(owner, environmentID),
+      this.publicationGlobalVariables(owner),
+    ]);
+    return publicationVariables(tree, environment.environmentVariables, globals);
+  }
+
+  private async publicationGlobalVariables(owner: string) {
+    const globals = await this.prisma.userEnvironment.findFirst({
+      where: { userUid: owner, isGlobal: true }, select: { variables: true },
+    });
+    return globals?.variables;
+  }
+
+  private async publicationEnvironment(owner: string, environmentID?: string | null) {
+    if (environmentID == null) {
+      return {
+        environmentID: null,
+        environmentName: null,
+        environmentVariables: [],
+      };
+    }
+    const environment = await this.fetchEnvironment(environmentID, WorkspaceType.USER, owner);
+    if (E.isLeft(environment)) throw new BadRequestException('Selected environment is not available in the workspace');
+    return {
+      environmentID,
+      environmentName: environment.right.name,
+      environmentVariables: publicationEnvironmentVariables(environment.right.variables),
+    };
+  }
+
+  private async buildPublicationSnapshot(owner: string, title: string, requestIDs: string[]): Promise<CollectionFolder> {
+    const exported = await this.userCollectionService.exportSelectedUserCollections(
+      owner, [...new Set(requestIDs)],
+    );
+    try {
+      return selectPublicationRequests(publicationRoot(exported, title), requestIDs);
+    } catch {
+      throw new BadRequestException('Selected requests are no longer available in the workspace');
+    }
   }
   /**
    * Fetch environment by ID based on workspace type
@@ -232,7 +532,81 @@ export class PublishedDocsService {
       },
     });
     if (!publishedDocs) return E.left(PUBLISHED_DOCS_NOT_FOUND);
-    let docToReturn = publishedDocs;
+
+    const resolved = await this.resolvePublishedView(publishedDocs);
+    if (E.isLeft(resolved)) return resolved;
+    return E.right(
+      plainToInstance(
+        PublishedDocs,
+        this.cast(resolved.right, allVersions.right),
+        { excludeExtraneousValues: true, enableCircularCheck: true },
+      ),
+    );
+  }
+
+  async publishedOutline(slug: string, version: string): Promise<E.Either<string, PublishedDocumentOutline>> {
+    const content = await this.readPublishedContent(slug, version);
+    if (E.isLeft(content)) return content;
+    const { doc, root } = content.right;
+    return E.right({
+      id: doc.id,
+      title: doc.title,
+      version: doc.version,
+      updatedOn: doc.updatedOn.toISOString(),
+      environmentName: doc.environmentName,
+      overview: publishedFolderWithoutVariableValues(publishedFolderInfo(root),
+        new Set(publicationSettings(doc.metadata).map(({ key }) => key))),
+      directory: publishedDirectory(root),
+    });
+  }
+
+  async publishedSection(slug: string, version: string, sectionId: string): Promise<E.Either<string, PublishedDocumentSection>> {
+    const content = await this.readPublishedContent(slug, version);
+    if (E.isLeft(content)) return content;
+    const { doc, root } = content.right;
+    const section = findPublishedSection(root, sectionId);
+    if (!section) return E.left(PUBLISHED_DOCS_NOT_FOUND);
+    const settings = publicationSettings(doc.metadata);
+    const variableOverrides = section.type === 'request'
+      ? publicationVariableOverrides(settings, sectionId)
+      : [];
+    const keys = new Set(section.type === 'request'
+      ? variableOverrides.map(({ key }) => key)
+      : settings.map(({ key }) => key));
+    const ancestors = section.ancestors.map((folder) => publishedFolderWithoutVariableValues(folder, keys));
+    const contentSection = section.type === 'request'
+      ? { ...section, request: publishedRequestWithoutVariableValues(section.request, keys), ancestors }
+      : { ...section, folder: publishedFolderWithoutVariableValues(section.folder, keys), ancestors };
+    return E.right({
+      ...contentSection,
+      updatedOn: doc.updatedOn.toISOString(),
+      environmentVariables: withoutPublishedVariableValues(doc.environmentVariables, keys),
+      ...(variableOverrides.length ? { variableOverrides } : {}),
+    });
+  }
+
+  private async readPublishedContent(slug: string, version: string) {
+    const row = await this.prisma.publishedDocs.findUnique({
+      where: { slug_version: { slug, version } },
+    });
+    if (!row) return E.left(PUBLISHED_DOCS_NOT_FOUND);
+    const resolved = await this.resolvePublishedView(row);
+    if (E.isLeft(resolved)) return resolved;
+    const doc = resolved.right;
+    const tree = doc.documentTree as unknown as CollectionFolder | null;
+    if (!tree || !Array.isArray(tree.folders) || !Array.isArray(tree.requests))
+      return E.left(PUBLISHED_DOCS_NOT_FOUND);
+    return E.right({ doc, root: publicationDisplayRoot(tree) });
+  }
+
+  private async resolvePublishedView(publishedDocs: DbPublishedDocs): Promise<E.Either<string, DbPublishedDocs>> {
+    if (scopedRequestCount(publishedDocs.metadata)) {
+      const values = publishedDocs.environmentVariables;
+      return E.right({
+        ...publishedDocs,
+        environmentVariables: values ? publicationEnvironmentVariables(values) : null,
+      });
+    }
     // if autoSync is enabled, fetch from the collection directly
     if (publishedDocs.autoSync) {
       const collectionResult =
@@ -266,40 +640,29 @@ export class PublishedDocsService {
         environmentName = envResult.right.name;
         environmentVariables = envResult.right.variables;
       }
-      docToReturn = {
+      return E.right({
         ...publishedDocs,
         documentTree: collectionResult.right as unknown as JsonValue,
         environmentName,
         environmentVariables,
-      };
+      });
     }
-    return E.right(
-      plainToInstance(
-        PublishedDocs,
-        this.cast(docToReturn, allVersions.right),
-        { excludeExtraneousValues: true, enableCircularCheck: true },
-      ),
-    );
+    return E.right(publishedDocs);
   }
   /**
    * Cleanup orphaned published documents whose collections no longer exist
    */
-  private async cleanupOrphanedPublishedDocs<
-    T extends {
-      id: string;
-      collectionID: string;
-    },
-  >(docs: T[], existingCollectionIDs: Set<string>): Promise<T[]> {
-    const docsToDelete = docs.filter(
-      (doc) => !existingCollectionIDs.has(doc.collectionID),
-    );
+  private async cleanupOrphanedPublishedDocs(docs: DbPublishedDocs[], existingCollectionIDs: Set<string>) {
+    const retained = (doc: DbPublishedDocs) =>
+      scopedRequestCount(doc.metadata) !== undefined || existingCollectionIDs.has(doc.collectionID);
+    const docsToDelete = docs.filter((doc) => !retained(doc));
     if (docsToDelete.length > 0) {
       const idsToDelete = docsToDelete.map((doc) => doc.id);
       await this.prisma.publishedDocs.deleteMany({
         where: { id: { in: idsToDelete } },
       });
     }
-    return docs.filter((doc) => existingCollectionIDs.has(doc.collectionID));
+    return docs.filter(retained);
   }
   /**
    * Get all published documents for a user with pagination
@@ -331,7 +694,7 @@ export class PublishedDocsService {
     const existingCollectionIDs = new Set(
       existingCollections.map((col) => col.id),
     );
-    const validDocs = await this.cleanupOrphanedPublishedDocs<DbPublishedDocs>(
+    const validDocs = await this.cleanupOrphanedPublishedDocs(
       docs,
       existingCollectionIDs,
     );
@@ -459,7 +822,8 @@ export class PublishedDocsService {
         publishedDocs,
         user.uid,
       );
-      if (!hasAccess) return E.left(PUBLISHED_DOCS_UPDATE_FAILED);
+      if (!hasAccess || scopedRequestCount(publishedDocs.metadata))
+        return E.left(PUBLISHED_DOCS_UPDATE_FAILED);
       //Parse metadata if provided
       let metadata: E.Either<string, any>;
       if (args.metadata) {
@@ -508,7 +872,11 @@ export class PublishedDocsService {
       }
       // Update published document
       const updatedPublishedDoc = await this.prisma.publishedDocs.update({
-        where: { id },
+        where: {
+          id,
+          updatedOn: publishedDocs.updatedOn,
+          metadata: { equals: publishedDocs.metadata ?? Prisma.AnyNull },
+        },
         data: {
           title: args.title,
           version: args.version,
