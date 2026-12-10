@@ -5,6 +5,7 @@ use regex::Regex;
 use std::collections::HashMap;
 
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
+const REGEX_INPUT_LIMIT_KIB: usize = 64;
 pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
@@ -522,12 +523,38 @@ pub fn display(value: &Value) -> String {
         .map(str::to_owned)
         .unwrap_or_else(|| value.to_string())
 }
+fn regex_condition(actual: &Value, pattern: &Regex) -> Option<bool> {
+    if let Some(values) = actual.as_array() {
+        let mut skipped = false;
+        for value in values {
+            match regex_condition(value, pattern) {
+                Some(true) => return Some(true),
+                None => skipped = true,
+                Some(false) => {}
+            }
+        }
+        return if skipped { None } else { Some(false) };
+    }
+    let value = display(actual);
+    (value.len() <= REGEX_INPUT_LIMIT_KIB * 1024).then(|| pattern.is_match(&value))
+}
+
+fn compare_regex(actual: Option<&Value>, expected: &str) -> Option<bool> {
+    match (actual, safe_regex(expected)) {
+        (Some(value), Ok(pattern)) => regex_condition(value, &pattern),
+        _ => Some(false),
+    }
+}
+
 pub fn compare(actual: Option<&Value>, op: &str, expected: &str) -> bool {
     if op == "exists" {
         return actual.is_some();
     }
     if op == "absent" {
         return actual.is_none();
+    }
+    if op == "regex" {
+        return compare_regex(actual, expected) == Some(true);
     }
     let Some(actual) = actual else { return false };
     if op == "not_equals" {
@@ -543,8 +570,6 @@ pub fn compare(actual: Option<&Value>, op: &str, expected: &str) -> bool {
     match op {
         "equals" => value == expected,
         "contains" => value.contains(expected),
-        "regex" => safe_regex(expected)
-            .is_ok_and(|r| r.is_match(&value.chars().take(65536).collect::<String>())),
         "gt" | "gte" | "lt" | "lte" => match (value.parse::<f64>(), expected.parse::<f64>()) {
             (Ok(a), Ok(b)) if a.is_finite() && b.is_finite() => match op {
                 "gt" => a > b,
@@ -719,12 +744,21 @@ pub fn explain(state: &Value, request: &Value) -> Value {
                 "cookie" => cookies.get(key),
                 _ => request["headers"].get(key),
             };
-            if !(if advanced::structural(op) {
-                advanced::matches_structure(condition, actual.unwrap_or(&Value::Null))
+            let matched = if op == "regex" {
+                compare_regex(actual, text(condition, "value"))
+            } else if advanced::structural(op) {
+                Some(advanced::matches_structure(condition, actual.unwrap_or(&Value::Null)))
             } else {
-                compare(actual, op, text(condition, "value"))
-            }) {
-                reasons.push(json!({"code":"condition","field":format!("{source}.{key} {op}"),"actual":actual,"expected":condition["value"]}))
+                Some(compare(actual, op, text(condition, "value")))
+            };
+            match matched {
+                None => reasons.push(json!({
+                    "code":"regex_input_limit",
+                    "field":format!("{source}.{key} {op}"),
+                    "limitKiB": REGEX_INPUT_LIMIT_KIB
+                })),
+                Some(false) => reasons.push(json!({"code":"condition","field":format!("{source}.{key} {op}"),"actual":actual,"expected":condition["value"]})),
+                Some(true) => {}
             }
         }
         let scenario = text(&rule["scenario"], "name");

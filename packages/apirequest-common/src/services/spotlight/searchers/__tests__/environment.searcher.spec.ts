@@ -44,7 +44,6 @@ vi.mock("~/newstore/environments", async () => {
     duplicateEnvironment: vi.fn(),
     getGlobalVariables: vi.fn(() => []),
     setGlobalEnvVariables: vi.fn(),
-    getLegacyGlobalEnvironment: vi.fn(() => null),
     addGlobalEnvVariable: vi.fn(),
   }
 })

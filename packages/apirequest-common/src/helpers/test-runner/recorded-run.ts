@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import { ref } from "vue"
 import { cloneDeep } from "lodash-es"
 import {
@@ -100,7 +101,7 @@ export function startRecordedRun(
 ) {
   const { add } = useWorkbenchReports()
   const runningTab = ref(tab)
-  const id = previous?.id ?? crypto.randomUUID()
+  const id = previous?.id ?? uuidV4()
   const createdAt = previous?.createdAt ?? new Date().toISOString()
   const started = performance.now()
   let finalReport: WorkbenchReport | undefined

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   Injectable,
   Logger,
   NotFoundException,
@@ -279,8 +280,7 @@ export class WorkbenchAutomationService
     object(collection);
     object(envs);
     object(config);
-    if (JSON.stringify(input).length > 2 * 1024 * 1024 ||
-      typeof collection.id !== 'string' ||
+    if (typeof collection.id !== 'string' ||
       typeof collection.name !== 'string' ||
       !Array.isArray(collection.requests) ||
       !Array.isArray(collection.folders) ||
@@ -329,8 +329,20 @@ export class WorkbenchAutomationService
   }
 
   private async runReceipt(ownerUid: string, id: string) {
-    const report = await this.report(ownerUid, id, true);
-    return { id, status: report.automation?.status };
+    const report = await this.prisma.workbenchConfig.findFirst({
+      where: { id, ownerUid, kind: reportKind },
+      select: { runSummary: true },
+    });
+    if (report?.runSummary) {
+      const { automation } = decode<Record<string, any>>(report.runSummary);
+      return { id, status: this.reportStatus(id, automation?.status) };
+    }
+    const accepted = await this.prisma.workbenchConfig.findFirst({
+      where: { id: `${id}:job`, ownerUid, kind: acceptedRunKind },
+      select: { id: true },
+    });
+    if (accepted && !report) throw new GoneException('Automation report was deleted');
+    throw new NotFoundException('Run not found');
   }
 
   private planIsActive(ownerUid: string, planID: string) {
@@ -355,7 +367,11 @@ export class WorkbenchAutomationService
       const claimed = await this.prisma.$transaction(async (tx) => {
         const { count } = await tx.workbenchConfig.updateMany({
           where: { id: row.id, kind: queuedRunKind, revision: row.revision },
-          data: { kind: acceptedRunKind, revision: { increment: 1 } },
+          data: {
+            kind: acceptedRunKind,
+            value: encode({ planID: job.planID }),
+            revision: { increment: 1 },
+          },
         });
         if (!count) return false;
         await tx.workbenchConfig.update({
@@ -412,12 +428,17 @@ export class WorkbenchAutomationService
           select: { id: true, value: true, revision: true },
         });
         if (!job) return false;
+        const queued = decode<ManualRun>(job.value);
         const { count } = await tx.workbenchConfig.updateMany({
           where: { id: job.id, kind: queuedRunKind, revision: job.revision },
-          data: { kind: acceptedRunKind, revision: { increment: 1 } },
+          data: {
+            kind: acceptedRunKind,
+            value: encode({ planID: queued.planID }),
+            revision: { increment: 1 },
+          },
         });
         if (!count) return false;
-        const report = this.queuedReport(decode<ManualRun>(job.value), 'stopped');
+        const report = this.queuedReport(queued, 'stopped');
         await tx.workbenchConfig.update({
           where: { id },
           data: { value: encode(report), runSummary: encodeAutomationSummary(report) },

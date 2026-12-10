@@ -104,10 +104,11 @@ function fixture() {
     .spyOn(global, 'fetch')
     .mockResolvedValue(new Response(null, { status: 204 }));
   const configure = () =>
-    service.save('owner', {
+    service.saveChannel('owner', {
+      name: 'Test channel',
       url: 'http://127.0.0.1:3190/hook',
       secret: 'SIGNING_SECRET',
-      reportBaseURL: 'http://127.0.0.1:3000',
+      format: 'json',
     });
   return { service, rows, db, fetchMock, configure };
 }
@@ -158,24 +159,13 @@ describe('automation Webhooks', () => {
   });
   it('preserves an unchanged signing secret and never returns it to the browser', async () => {
     const { service, configure } = fixture();
-    expect(await configure()).toEqual({
-      url: 'http://127.0.0.1:3190/hook',
-      reportBaseURL: 'http://127.0.0.1:3000/',
-      hasSecret: true,
-      format: 'json',
-    });
-    await service.save('owner', {
-      url: '',
-      reportBaseURL: 'http://127.0.0.1:3000',
-    });
-    expect((await service.get('owner')).hasSecret).toBe(true);
-    await service.save('owner', {
-      url: '',
-      reportBaseURL: 'http://127.0.0.1:3000',
-      secret: '',
-    });
-    expect((await service.get('owner')).hasSecret).toBe(false);
-    expect((await service.get('another-owner')).url).toBe('');
+    const { id } = await configure();
+    await service.saveChannel('owner', { name: 'Renamed' }, id);
+    expect((await service.channels('owner'))[0]).toMatchObject({ hasSecret: true });
+    expect((await service.channels('owner'))[0]).not.toHaveProperty('secret');
+    await service.saveChannel('owner', { secret: '' }, id);
+    expect((await service.channels('owner'))[0]).toMatchObject({ hasSecret: false });
+    expect(await service.channels('another-owner')).toEqual([]);
   });
   it.each([
     'file:///tmp/hook',
@@ -184,19 +174,21 @@ describe('automation Webhooks', () => {
   ])('rejects an invalid destination: %s', async (url) => {
     const { service, db } = fixture();
     await expect(
-      service.save('owner', { url, reportBaseURL: 'http://localhost:3000' }),
+      service.saveChannel('owner', { name: 'Channel', format: 'json', url }),
     ).rejects.toThrow();
     expect(db.upsert).not.toHaveBeenCalled();
   });
   it('signs the exact JSON body and sends only once for a completed report', async () => {
     const { service, fetchMock, configure } = fixture();
-    await configure();
+    const channel = await configure();
     await service.notify('owner', report(), {
       enabled: true,
+      channelIDs: [channel.id],
       includeErrorDetails: true,
     });
     await service.notify('owner', report(), {
       enabled: true,
+      channelIDs: [channel.id],
       includeErrorDetails: true,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -216,10 +208,11 @@ describe('automation Webhooks', () => {
   it('retries transient failures with the same event ID and payload', async () => {
     jest.useFakeTimers();
     const { service, fetchMock, configure } = fixture();
-    await configure();
+    const channel = await configure();
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
     const pending = service.notify('owner', report(), {
       enabled: true,
+      channelIDs: [channel.id],
       includeErrorDetails: false,
     });
     await jest.runAllTimersAsync();
@@ -235,11 +228,12 @@ describe('automation Webhooks', () => {
   });
   it('records a permanent delivery failure without failing the test run', async () => {
     const { service, fetchMock, configure } = fixture();
-    await configure();
+    const channel = await configure();
     fetchMock.mockResolvedValue(new Response(null, { status: 400 }));
     await expect(
       service.notify('owner', report(), {
         enabled: true,
+        channelIDs: [channel.id],
         includeErrorDetails: false,
       }),
     ).resolves.toBeUndefined();
@@ -261,10 +255,10 @@ describe('automation Webhooks', () => {
   });
   it('stores only completed browser reports and strips raw response data', async () => {
     const { service, rows, configure } = fixture();
-    await configure();
+    const channel = await configure();
     await expect(
       service.manual('owner', {
-        webhook: { enabled: true },
+        webhook: { enabled: true, channelIDs: [channel.id] },
         report: {
           ...report(),
           automation: { ...report().automation, status: 'running' },
@@ -272,7 +266,7 @@ describe('automation Webhooks', () => {
       }),
     ).rejects.toThrow();
     await service.manual('owner', {
-      webhook: { enabled: true, includeErrorDetails: true },
+      webhook: { enabled: true, channelIDs: [channel.id], includeErrorDetails: true },
       report: report(),
     });
     expect(rows.get(id).value).not.toContain('PRIVATE_RESPONSE');
@@ -285,20 +279,20 @@ describe('Feishu bot delivery', () => {
     'https://open.feishu.cn/open-apis/bot/v2/hook/example-private-token';
   const setup = async () => {
     const f = fixture();
-    await f.service.save('owner', {
+    const channel = await f.service.saveChannel('owner', {
+      name: 'Channel',
       url,
       format: 'feishu',
-      reportBaseURL: 'http://127.0.0.1:3000',
       secret: '',
     });
-    return f;
+    return { ...f, channel };
   };
   it('uses the Feishu text-message contract for the test button', async () => {
-    const { service, fetchMock } = await setup();
+    const { service, fetchMock, channel } = await setup();
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ code: 0, msg: 'success' })),
     );
-    await expect(service.test('owner')).resolves.toEqual({ sent: true });
+    await expect(service.test('owner', channel.id)).resolves.toEqual({ sent: true });
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body).toEqual({
       msg_type: 'text',
@@ -306,7 +300,7 @@ describe('Feishu bot delivery', () => {
     });
   });
   it('rejects HTTP 200 when Feishu returns the exact missing-msg_type error', async () => {
-    const { service, fetchMock } = await setup();
+    const { service, fetchMock, channel } = await setup();
     fetchMock.mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -317,18 +311,19 @@ describe('Feishu bot delivery', () => {
         { status: 200 },
       ),
     );
-    await expect(service.test('owner')).rejects.toThrow(
+    await expect(service.test('owner', channel.id)).rejects.toThrow(
       '飞书机器人拒收（19002）：params error, msg_type need',
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
   it('records a robot business error as failure without retrying a rejected message', async () => {
-    const { service, fetchMock } = await setup();
+    const { service, fetchMock, channel } = await setup();
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ code: 19024, msg: 'Key Words Not Found' })),
     );
     await service.notify('owner', report(), {
       enabled: true,
+      channelIDs: [channel.id],
       includeErrorDetails: true,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -339,12 +334,13 @@ describe('Feishu bot delivery', () => {
     });
   });
   it('renders mixed results, assertion details, and the report link as readable text', async () => {
-    const { service, fetchMock } = await setup();
+    const { service, fetchMock, channel } = await setup();
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ code: 0, msg: 'success' })),
     );
     await service.notify('owner', report(), {
       enabled: true,
+      channelIDs: [channel.id],
       includeErrorDetails: true,
     });
     const text = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).content
@@ -357,10 +353,11 @@ describe('Feishu bot delivery', () => {
     expect((await service.deliveries('owner')).get(id)?.status).toBe('sent');
   });
   it('omits error details in the summary-only mode', async () => {
-    const { service, fetchMock } = await setup();
+    const { service, fetchMock, channel } = await setup();
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 0 })));
     await service.notify('owner', report(), {
       enabled: true,
+      channelIDs: [channel.id],
       includeErrorDetails: false,
     });
     const text = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).content
@@ -370,14 +367,10 @@ describe('Feishu bot delivery', () => {
     expect(text).not.toContain('Expected 200');
   });
   it('uses the Feishu body signature when bot signature verification is enabled', async () => {
-    const { service, fetchMock } = await setup();
-    await service.save('owner', {
-      url,
-      reportBaseURL: 'http://127.0.0.1:3000',
-      secret: 'feishu-secret',
-    });
+    const { service, fetchMock, channel } = await setup();
+    await service.saveChannel('owner', { secret: 'feishu-secret' }, channel.id);
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 0 })));
-    await service.test('owner');
+    await service.test('owner', channel.id);
     const request = fetchMock.mock.calls[0][1] as any;
     const body = JSON.parse(request.body);
     expect(body.sign).toBe(
@@ -390,15 +383,15 @@ describe('Feishu bot delivery', () => {
   it.each(['not-json', '{}', 'null'])(
     'does not claim delivery success for invalid acknowledgements: %s',
     async (body) => {
-      const { service, fetchMock } = await setup();
+      const { service, fetchMock, channel } = await setup();
       fetchMock.mockResolvedValue(new Response(body));
-      await expect(service.test('owner')).rejects.toThrow(
+      await expect(service.test('owner', channel.id)).rejects.toThrow(
         '无法确认消息是否送达',
       );
     },
   );
   it('redacts the private Webhook token in a reflected error message', async () => {
-    const { service, fetchMock } = await setup();
+    const { service, fetchMock, channel } = await setup();
     fetchMock.mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -407,42 +400,23 @@ describe('Feishu bot delivery', () => {
         }),
       ),
     );
-    await expect(service.test('owner')).rejects.toThrow(
+    await expect(service.test('owner', channel.id)).rejects.toThrow(
       '飞书机器人拒收（1）：Invalid [已隐藏] [已隐藏]',
     );
   });
 });
 
 describe('explicit notification format', () => {
-  it('keeps a legacy Feishu configuration working without requiring another save', async () => {
-    const { service, rows, fetchMock } = fixture();
-    rows.set('old-settings', {
-      id: 'old-settings',
-      ownerUid: 'owner',
-      kind: 'automation_webhook_settings',
-      value: JSON.stringify({
-        url: 'https://open.feishu.cn/open-apis/bot/v2/hook/legacy',
-        secret: '',
-        reportBaseURL: 'http://localhost:3000',
-      }),
-    });
-    expect((await service.get('owner')).format).toBe('feishu');
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 0 })));
-    await service.test('owner');
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).msg_type).toBe(
-      'text',
-    );
-  });
   it('respects Webhook format even when the URL belongs to Feishu', async () => {
     const { service, fetchMock } = fixture();
-    await service.save('owner', {
+    const channel = await service.saveChannel('owner', {
+      name: 'Channel',
       url: 'https://open.feishu.cn/open-apis/bot/v2/hook/example',
       secret: '',
-      reportBaseURL: 'http://localhost:3000',
       format: 'json',
     });
-    await service.test('owner');
-    expect((await service.get('owner')).format).toBe('json');
+    await service.test('owner', channel.id);
+    expect((await service.channels('owner'))[0].format).toBe('json');
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.event).toBe('automation.webhook_test');
     expect(body).not.toHaveProperty('msg_type');
@@ -451,13 +425,12 @@ describe('explicit notification format', () => {
     const { service, fetchMock } = fixture();
     const input = {
       url: 'http://localhost:3190/relay',
-      reportBaseURL: 'http://localhost:3000',
     };
-    await service.save('owner', { ...input, format: 'feishu' });
-    await service.save('owner', input);
+    const channel = await service.saveChannel('owner', { ...input, name: 'Channel', format: 'feishu' });
+    await service.saveChannel('owner', input, channel.id);
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: 0 })));
-    await service.test('owner');
-    expect((await service.get('owner')).format).toBe('feishu');
+    await service.test('owner', channel.id);
+    expect((await service.channels('owner'))[0].format).toBe('feishu');
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).msg_type).toBe(
       'text',
     );
@@ -467,10 +440,10 @@ describe('explicit notification format', () => {
     async (format) => {
       const { service, db } = fixture();
       await expect(
-        service.save('owner', {
+        service.saveChannel('owner', {
+          name: 'Channel',
           url: 'http://localhost/hook',
-          reportBaseURL: 'http://localhost:3000',
-          format,
+              format,
         }),
       ).rejects.toThrow('Invalid notification format');
       expect(db.upsert).not.toHaveBeenCalled();
@@ -556,26 +529,14 @@ describe('multiple notification channels', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect((await service.deliveries('owner')).get(id)?.status).toBe('failed');
   });
-  it('uses only the previous default channel for legacy plans and does not recreate a deleted default', async () => {
+  it('does not choose a recipient when a plan has no selected channels', async () => {
     const { service, configure, fetchMock } = fixture();
     await configure();
-    const legacy = (await service.channels('owner'))[0];
-    expect(legacy.legacy).toBe(true);
-    await service.saveChannel('owner', {
-      name: 'New channel',
-      format: 'json',
-      url: 'http://localhost/new',
-    });
     await service.notify('owner', report(), {
       enabled: true,
-      includeErrorDetails: false,
+      includeErrorDetails: true,
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:3190/hook');
-    await service.deleteChannel('owner', legacy.id);
-    expect(
-      (await service.channels('owner')).some((channel) => channel.legacy),
-    ).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
   it('preserves unchanged secrets on edit and skips globally disabled channels', async () => {
     const { service, fetchMock } = fixture();

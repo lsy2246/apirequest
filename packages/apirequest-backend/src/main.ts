@@ -119,14 +119,22 @@ export async function bootstrap() {
   ) => {
     const workspaceImport =
       /^\/v1\/workbench-mcp\/data\/workspace\/import\/?$/i.test(req.path);
+    const automationRun = /^\/v1\/workbench-mcp\/automation\/runs\/?$/i.test(req.path);
+    const limit = capacity.jsonBodyLimit(req.path);
     json({
-      limit: capacity.jsonBodyLimit(req.path),
+      limit,
       verify: (_request, _response, body) => {
         if (req.path.startsWith('/mock/'))
           req.rawBody = Buffer.from(body);
         if (workspaceImport) req.workbenchImportBytes = body.length;
       },
-    })(req, res, next);
+    })(req, res, (error?: { type?: string }) => {
+      if (automationRun && error?.type === 'entity.too.large') {
+        res.status(413).json({ code: 'AUTOMATION_RUN_TOO_LARGE', limit });
+        return;
+      }
+      next(error);
+    });
   };
   app.use(parseJson);
 
@@ -221,7 +229,7 @@ export async function bootstrap() {
       },
     });
     app.use((req, res, next) => {
-      const apiPath = isMockEndpoint(req.path) || /^\/(v1|graphql|health)(\/|$)/.test(req.path);
+      const apiPath = isMockEndpoint(req.path) || /^\/(v1|graphql|health|assets)(\/|$)/.test(req.path);
       if (req.method === 'GET' && !apiPath && req.accepts('html'))
         return res.sendFile(resolve(root, 'index.html'));
       next();

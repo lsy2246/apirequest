@@ -10,7 +10,8 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma } from 'src/generated/prisma/client';
 
-export const MIB = 1024 * 1024;
+export const KIB = 1024;
+export const MIB = KIB * 1024;
 const id = 'workbench:service-capacity';
 
 const defaultValues = {
@@ -38,6 +39,7 @@ const defaultValues = {
   syncFileMiB: 90,
   syncTimeoutSeconds: 45,
   mockBodyMiB: 20,
+  mockRegexInputKiB: 64,
   mockRuleCount: 1000,
   mockRulesMiB: 1,
   mockFilesMiB: 20,
@@ -138,6 +140,8 @@ export class CapacityService implements OnModuleInit {
       if (setting === 'loadMaxTimeoutMs' && value > maxTimerMs)
         throw new BadRequestException(`${key} 超出系统计时器可表示的时长`);
       if (key.endsWith('MiB') && !Number.isSafeInteger(value * 2 * MIB + MIB))
+        throw new BadRequestException(`${key} 超出系统可表示的字节数`);
+      if (key.endsWith('KiB') && !Number.isSafeInteger(value * KIB))
         throw new BadRequestException(`${key} 超出系统可表示的字节数`);
       overrides[setting] = value;
     }

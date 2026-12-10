@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import { z } from "zod"
 import { cloneDeep, isEqual, toPath } from "lodash"
 import type { HoppRESTRequest } from "./rest"
@@ -126,7 +127,7 @@ export type CaseVariableChoice = {
 
 export function newRequestCase(): RequestCase {
   return CaseSchema.parse({
-    id: crypto.randomUUID(),
+    id: uuidV4(),
     name: "New case",
     variables: {},
     scripts: "inherit",

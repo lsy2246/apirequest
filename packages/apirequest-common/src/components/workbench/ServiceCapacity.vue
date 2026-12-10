@@ -115,6 +115,7 @@ const groups = [
       ["jsonBodyMaxMiB", "普通 JSON 请求体", "MiB"],
       ["syncFileMiB", "同步文件大小", "MiB"],
       ["mockBodyMiB", "Mock 请求体大小", "MiB"],
+      ["mockRegexInputKiB", "Mock 正则条件输入上限", "KiB"],
       ["mockRulesMiB", "Mock 规则元数据", "MiB"],
       ["mockFilesMiB", "单个 Mock 的文件总量", "MiB"],
       ["mcpConfigMiB", "单份配置内容上限", "MiB"],

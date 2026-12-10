@@ -1,21 +1,6 @@
-import { getAutomationWebhookFormat } from '@apirequest/data';
 import { feishuWebhookBody } from './feishu-webhook';
 
 describe('Feishu notification formatting', () => {
-  it('detects only official bot Webhooks and preserves generic JSON destinations', () => {
-    expect(
-      getAutomationWebhookFormat(
-        'https://open.feishu.cn/open-apis/bot/v2/hook/token',
-      ),
-    ).toBe('feishu');
-    for (const url of [
-      '',
-      'https://example.com/hook',
-      'https://open.feishu.cn.evil.com/open-apis/bot/v2/hook/token',
-      'https://open.feishu.cn/other',
-    ])
-      expect(getAutomationWebhookFormat(url)).toBe('json');
-  });
   it('keeps a large Chinese failure report under the request size limit and retains its report link', () => {
     const body = feishuWebhookBody(
       {

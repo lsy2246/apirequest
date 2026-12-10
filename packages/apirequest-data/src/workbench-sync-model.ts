@@ -131,7 +131,7 @@ export function restoreOmitted(incoming: Entry, local?: Entry): Entry {
     for (const part of path.slice(0, -1)) {
       owner = target
       ownerKey = part
-      const item = target?.[part]
+      const item = target && Object.hasOwn(target, part) ? target[part] : undefined
       if (
         Array.isArray(target) &&
         Array.isArray(source) &&
@@ -154,7 +154,7 @@ export function restoreOmitted(incoming: Entry, local?: Entry): Entry {
               : match
                 ? source.find((candidate) => candidate?.[match] === item[match])
                 : source[part as number]
-      } else source = source?.[part]
+      } else source = source && Object.hasOwn(source, part) ? source[part] : undefined
       target = item
     }
     const key = path.at(-1)
@@ -171,7 +171,7 @@ export function restoreOmitted(incoming: Entry, local?: Entry): Entry {
       if (owner && ownerKey !== undefined) delete owner[ownerKey]
       continue
     }
-    if (target && key !== undefined && source?.[key] !== undefined)
+    if (target && key !== undefined && source && Object.hasOwn(source, key) && source[key] !== undefined)
       target[key] = cloneDeep(source[key])
   }
   return result
@@ -362,7 +362,7 @@ export async function decodePackage(
   const parseJSON = (value: string) => {
     try {
       return JSON.parse(value, (key, item) => {
-        if (["__proto__", "prototype", "constructor"].includes(key))
+        if (key === "__proto__")
           throw new Error("配置包含有非法字段")
         return item
       })

@@ -219,6 +219,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { v4 as uuidV4 } from "uuid"
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
 import type { AutomationOverview } from "~/helpers/workbench-page-data"
 import WorkbenchState from "~/components/workbench/State.vue"
@@ -336,7 +337,7 @@ function reconcileSubmittedRuns() {
 watch(() => props.backendReports, reconcileSubmittedRuns)
 
 async function enqueuePlan(planID: string) {
-  const requestID = requestIDs.get(planID) ?? crypto.randomUUID()
+  const requestID = requestIDs.get(planID) ?? uuidV4()
   requestIDs.set(planID, requestID)
   try {
     const accepted = await workbenchMcpAPI<{ id: string; status: string }>(
@@ -638,7 +639,7 @@ const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
       pendingRunners.value = [
         ...pendingRunners.value,
         {
-          key: crypto.randomUUID(),
+          key: uuidV4(),
           plan: currentPlan,
           runner: runnerData,
           selection,

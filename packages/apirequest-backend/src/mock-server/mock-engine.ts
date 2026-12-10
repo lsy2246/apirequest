@@ -7,7 +7,7 @@ import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
 import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
-import { capacityLimit, MIB } from 'src/capacity/capacity.service';
+import { capacityLimit, KIB, MIB } from 'src/capacity/capacity.service';
 const excludedHeaders = new Set([
   'connection',
   'content-length',
@@ -693,6 +693,31 @@ function subset(actual: unknown, expected: unknown): boolean {
     );
   return actual === expected;
 }
+function regexCondition(
+  actual: unknown,
+  pattern: RegExp,
+  limitBytes: number,
+): boolean | undefined {
+  if (actual === undefined) return false;
+  if (Array.isArray(actual)) {
+    let skipped = false;
+    for (const value of actual) {
+      const matched = regexCondition(value, pattern, limitBytes);
+      if (matched) return true;
+      if (matched === undefined) skipped = true;
+    }
+    return skipped ? undefined : false;
+  }
+  const text = mockValueText(actual);
+  return Buffer.byteLength(text) <= limitBytes ? pattern.test(text) : undefined;
+}
+
+function mockValueText(value: unknown): string {
+  return typeof value === 'object' && value !== null
+    ? JSON.stringify(value)
+    : String(value);
+}
+
 export function compareMockValue(
   actual: unknown,
   operator: string,
@@ -700,6 +725,12 @@ export function compareMockValue(
 ): boolean {
   if (operator === 'exists') return actual !== undefined;
   if (operator === 'absent') return actual === undefined;
+  if (operator === 'regex')
+    return regexCondition(
+      actual,
+      safeRegex(expected),
+      capacityLimit('mockRegexInputKiB') * KIB,
+    ) === true;
   if (operator === 'not_equals')
     return (
       actual !== undefined && !compareMockValue(actual, 'equals', expected)
@@ -714,17 +745,12 @@ export function compareMockValue(
   if (Array.isArray(actual))
     return actual.some((v) => compareMockValue(v, operator, expected));
   if (actual === undefined) return false;
-  const text =
-    typeof actual === 'object' && actual !== null
-      ? JSON.stringify(actual)
-      : String(actual);
+  const text = mockValueText(actual);
   switch (operator) {
     case 'equals':
       return text === expected;
     case 'contains':
       return text.includes(expected);
-    case 'regex':
-      return safeRegex(expected).test(text.slice(0, 65536));
     case 'gt':
     case 'gte':
     case 'lt':
@@ -827,6 +853,7 @@ export type MockTrace = {
   reasons: {
     code: string;
     field?: string;
+    limitKiB?: number;
     actual?: unknown;
     expected?: unknown;
   }[];
@@ -847,6 +874,7 @@ export function explainMock(
   request: IncomingMock,
   now = Date.now(),
 ) {
+  const regexLimitKiB = capacityLimit('mockRegexInputKiB');
   let selection: {
     rule: Rule;
     step: Step;
@@ -895,24 +923,25 @@ export function explainMock(
               : condition.source === 'query'
                 ? request.query
                 : request.headers)[condition.key];
-      if (
-        !(structureOperators.includes(condition.operator ?? '')
+      const operator = condition.operator ?? 'equals';
+      const matched = operator === 'regex'
+        ? regexCondition(actual, safeRegex(condition.value), regexLimitKiB * KIB)
+        : structureOperators.includes(operator)
           ? matchStructure(
-              condition.operator!,
+              operator,
               actual,
               condition.key,
               condition.value,
               condition.namespaces,
             )
-          : compareMockValue(
-              actual,
-              condition.operator ?? 'equals',
-              condition.value,
-            ))
-      )
+          : compareMockValue(actual, operator, condition.value);
+      const field = `${condition.source}.${condition.key} ${operator}`;
+      if (matched === undefined)
+        reasons.push({ code: 'regex_input_limit', field, limitKiB: regexLimitKiB });
+      else if (!matched)
         reasons.push({
           code: 'condition',
-          field: `${condition.source}.${condition.key} ${condition.operator ?? 'equals'}`,
+          field,
           actual: actual ?? null,
           expected: condition.value,
         });

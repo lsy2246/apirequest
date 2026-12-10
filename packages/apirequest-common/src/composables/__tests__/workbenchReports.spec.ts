@@ -1,14 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import * as E from "fp-ts/Either"
 import type { WorkbenchReport } from "../workbenchReports"
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), legacy: vi.fn() }))
+const mocks = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock("~/kernel/store", () => ({
   NATIVE_STORE_SCOPE: "localhost.apirequest.store",
 }))
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }))
 vi.mock("~/platform", () => ({ platform: { localDesktop: true } }))
-vi.mock("~/services/persistence", () => ({ PersistenceService: class {} }))
-vi.mock("~/modules/dioc", () => ({ getService: () => ({ get: mocks.legacy }) }))
 const report = (id: string, status = "completed"): WorkbenchReport => ({
   id,
   kind: "automation",
@@ -36,7 +33,6 @@ const report = (id: string, status = "completed"): WorkbenchReport => ({
 beforeEach(() => {
   vi.resetModules()
   vi.clearAllMocks()
-  mocks.legacy.mockResolvedValue(E.right(undefined))
   mocks.invoke.mockImplementation(async (_command, { action }) =>
     action.type === "page" ? [] : undefined
   )
@@ -97,13 +93,9 @@ describe("durable automation reports", () => {
         .currentValue
     ).toBe("private-current-value")
   })
-  it("migrates every legacy report and retains more than 20 full failed reports across restart", async () => {
+  it("retains full failed reports across restart and reads beyond one page", async () => {
     const disk = new Map<string, WorkbenchReport>()
-    mocks.legacy.mockResolvedValue(
-      E.right(
-        JSON.stringify(Array.from({ length: 25 }, (_, i) => report(String(i))))
-      )
-    )
+    for (let index = 0; index < 25; index++) disk.set(String(index), report(String(index)))
     mocks.invoke.mockImplementation(async (_command, { action }) => {
       if (action.type === "page")
         return [...disk.values()].slice(action.skip, action.skip + action.take)
@@ -145,31 +137,29 @@ describe("durable automation reports", () => {
     expect(storage.storageError.value).toBe("")
   })
   it("does not replace unreadable history with an empty history", async () => {
-    mocks.legacy.mockResolvedValue(E.left({ message: "read failed" }))
+    mocks.invoke.mockRejectedValueOnce(new Error("read failed"))
     const storage = (await import("../workbenchReports")).useWorkbenchReports()
     await expect(storage.ready).rejects.toThrow("read failed")
-    expect(mocks.invoke).not.toHaveBeenCalled()
+    expect(mocks.invoke).toHaveBeenCalledTimes(1)
     expect(storage.storageError.value).toBe("read failed")
     await expect(storage.add(report("1"))).rejects.toThrow("read failed")
     expect(storage.reports.value[0]).toEqual(report("1"))
-    expect(mocks.invoke).not.toHaveBeenCalled()
+    expect(mocks.invoke).toHaveBeenCalledTimes(1)
   })
 })
 
-it("deletes the full saved report and prevents legacy migration or a late callback from restoring it", async () => {
-  const disk = new Map<string, any>()
-  mocks.legacy.mockResolvedValue(
-    E.right(JSON.stringify([report("1"), report("2")]))
-  )
+it("deletes the full saved report and prevents a late callback from restoring it", async () => {
+  const disk = new Map([["1", report("1")], ["2", report("2")]])
   mocks.invoke.mockImplementation(async (_command, { action }) => {
     if (action.type === "page")
       return [...disk.values()].slice(action.skip, action.skip + action.take)
-    disk.set(action.key, structuredClone(action.value))
+    if (action.type === "remove") disk.delete(action.key)
+    else disk.set(action.key, structuredClone(action.value))
   })
   let storage = (await import("../workbenchReports")).useWorkbenchReports()
   await storage.ready
   await storage.remove("1")
-  expect(disk.get("1")).toEqual({ id: "1", deleted: true })
+  expect(disk.has("1")).toBe(false)
   expect(storage.reports.value.map((item) => item.id)).toEqual(["2"])
   await storage.add(report("1"))
   expect(storage.reports.value.map((item) => item.id)).toEqual(["2"])

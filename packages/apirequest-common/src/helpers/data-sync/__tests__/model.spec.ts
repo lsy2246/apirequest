@@ -97,6 +97,14 @@ describe("selective configuration packages", () => {
       decodePackage(JSON.stringify({ ...makePackage([]), version: 99 }))
     ).rejects.toThrow()
   })
+  it("round trips valid Mock forwarding headers named prototype or constructor", async () => {
+    const pack = makePackage([{
+      ...entry("mock:forward"),
+      kind: "mock",
+      data: { options: { forward: { headers: { prototype: "sample", constructor: "sample" } } } },
+    }])
+    expect(await decodePackage(await encodePackage(pack))).toEqual(pack)
+  })
   it("includes selected dependencies without including unrelated requests", () => {
     const parent: Entry = { ...entry("collection:parent"), kind: "collection" },
       child: Entry = {

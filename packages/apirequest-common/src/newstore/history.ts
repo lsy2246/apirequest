@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import { isEqual } from "lodash-es"
 import { pluck } from "rxjs/operators"
 import {
@@ -244,7 +245,7 @@ export function setRESTHistoryEntries(entries: RESTHistoryEntry[]) {
 }
 
 export function addRESTHistoryEntry(entry: RESTHistoryEntry) {
-  if (window.__APIREQUEST_NATIVE__) entry.id ??= crypto.randomUUID()
+  if (window.__APIREQUEST_NATIVE__) entry.id ??= uuidV4()
   restHistoryStore.dispatch({
     dispatcher: "addEntry",
     payload: { entry },
@@ -280,7 +281,7 @@ export function setGraphqlHistoryEntries(entries: GQLHistoryEntry[]) {
 }
 
 export function addGraphqlHistoryEntry(entry: GQLHistoryEntry) {
-  if (window.__APIREQUEST_NATIVE__) entry.id ??= crypto.randomUUID()
+  if (window.__APIREQUEST_NATIVE__) entry.id ??= uuidV4()
   graphqlHistoryStore.dispatch({
     dispatcher: "addEntry",
     payload: { entry },

@@ -208,6 +208,7 @@ export type MockTrace = {
   reasons: {
     code: string
     field?: string
+    limitKiB?: number
     actual?: unknown
     expected?: unknown
   }[]

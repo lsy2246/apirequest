@@ -5,7 +5,6 @@ export type NotificationChannel = {
   enabled: boolean
   url: string
   hasSecret: boolean
-  legacy?: boolean
 }
 export type NotificationDelivery = {
   status: "pending" | "sent" | "failed" | "skipped" | "partial"

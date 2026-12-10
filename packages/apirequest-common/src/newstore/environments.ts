@@ -762,13 +762,6 @@ export function setSelectedEnvironmentIndex(
     },
   })
 }
-export function getLegacyGlobalEnvironment(): Environment | null {
-  const envs = environmentsStore.value.environments
-  const el = envs.find(
-    (env) => env.name === "globals" || env.name === "Globals"
-  )
-  return el ?? null
-}
 export function getGlobalVariables(): GlobalEnvironmentVariable[] {
   // Defensive `?? []` — the dispatcher normalizes `state.globals` to a
   // valid wrapper, but if state somehow ended up corrupt (e.g. before

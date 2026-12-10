@@ -474,28 +474,6 @@ export class WorkbenchMcpController {
     return this.webhooks.test(req.user.uid, id);
   }
 
-  @Get('automation/webhook')
-  @CapacityRate('workspaceReads')
-  @UseGuards(JwtAuthGuard)
-  webhook(@Req() req: OwnerRequest) {
-    this.owner(req);
-    return this.webhooks.get(req.user.uid);
-  }
-
-  @Post('automation/webhook')
-  @UseGuards(JwtAuthGuard)
-  saveWebhook(@Req() req: OwnerRequest, @Body() body: unknown) {
-    this.owner(req);
-    return this.webhooks.save(req.user.uid, body);
-  }
-
-  @Post('automation/webhook/test')
-  @UseGuards(JwtAuthGuard)
-  testWebhook(@Req() req: OwnerRequest) {
-    this.owner(req);
-    return this.webhooks.test(req.user.uid);
-  }
-
   @Post('automation/webhook/notify')
   @UseGuards(JwtAuthGuard)
   notifyWebhook(@Req() req: OwnerRequest, @Body() body: unknown) {
@@ -513,9 +491,9 @@ export class WorkbenchMcpController {
 
   @Get('execution/load')
   @UseGuards(JwtAuthGuard)
-  listLoadTests(@Req() req: OwnerRequest) {
+  listLoadTests(@Req() req: OwnerRequest, @Query('cursor') cursor?: unknown) {
     this.owner(req);
-    return this.loadTests.list(req.user.uid);
+    return this.loadTests.list(req.user.uid, cursor);
   }
 
   @Post('execution/load')

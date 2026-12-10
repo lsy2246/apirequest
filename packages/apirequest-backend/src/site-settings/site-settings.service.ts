@@ -35,14 +35,6 @@ export class SiteSettingsService implements OnModuleInit {
       this.configuredURL = normalizeSiteURL(
         JSON.parse(decrypt(row.value)).siteURL,
       );
-    else {
-      // Preserve the public address already used in notification links.
-      const legacy = await this.prisma.workbenchConfig.findFirst({
-        where: { kind: 'automation_webhook_settings' },
-      });
-      const url = legacy ? JSON.parse(decrypt(legacy.value)).reportBaseURL : '';
-      if (url) this.configuredURL = normalizeSiteURL(url);
-    }
   }
   get() {
     const defaultURL = normalizeSiteURL(

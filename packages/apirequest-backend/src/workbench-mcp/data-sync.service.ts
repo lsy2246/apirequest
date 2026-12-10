@@ -340,7 +340,6 @@ export class WorkbenchDataSyncService {
               entry.data.delayInMs > 30000))
         )
           throw new BadRequestException('无效的 Mock 选项');
-        if (entry.data.rules) parseMockRules(entry.data.rules);
       } else {
         const { id: _id, revision: _revision, ...data } = entry.data;
         validateData(entry.kind, data);

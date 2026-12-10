@@ -11,7 +11,6 @@ import { decrypt, encrypt } from 'src/utils';
 import {
   AutomationWebhookReportSchema,
   AutomationConfigSchema,
-  getAutomationWebhookFormat,
   type AutomationConfig,
 } from '@apirequest/data';
 import { workbenchEvents } from '../workbench-events';
@@ -24,17 +23,10 @@ import {
   WebhookDeliveryError,
 } from './feishu-webhook';
 
-const settingsKind = 'automation_webhook_settings';
 const channelKind = 'automation_notification_channel';
 const deliveryKind = 'automation_webhook_delivery';
 const encode = (value: unknown) => encrypt(JSON.stringify(value));
 const decode = (value: string) => JSON.parse(decrypt(value));
-type Settings = {
-  url: string;
-  secret: string;
-  reportBaseURL: string;
-  format: 'json' | 'feishu';
-};
 type Channel = {
   id: string;
   name: string;
@@ -61,8 +53,7 @@ type DeliverySummary = {
   channels?: ChannelDelivery[];
 };
 
-function httpURL(value: unknown, optional = false) {
-  if (optional && value === '') return '';
+function httpURL(value: unknown) {
   if (typeof value !== 'string' || value.length > 4096)
     throw new BadRequestException('Invalid Webhook URL');
   try {
@@ -176,52 +167,20 @@ export class AutomationWebhookService {
     private readonly site: SiteSettingsService,
   ) {}
 
-  private async settings(ownerUid: string): Promise<Settings> {
-    const row = await this.prisma.workbenchConfig.findFirst({
-      where: { ownerUid, kind: settingsKind },
-    });
-    const settings = row
-      ? decode(row.value)
-      : { url: '', secret: '', reportBaseURL: '' };
-    // Keep existing configurations working until their explicit format is saved.
-    return {
-      ...settings,
-      format: settings.format ?? getAutomationWebhookFormat(settings.url),
-    };
-  }
-  private legacyID(ownerUid: string) {
-    return `${ownerUid}:legacy-notification`;
-  }
-
   private async channelConfigs(ownerUid: string): Promise<Channel[]> {
     const rows = await this.prisma.workbenchConfig.findMany({
       where: { ownerUid, kind: channelKind },
     });
-    const channels = rows.map((row) => ({
-      ...decode(row.value),
-      id: row.id,
-    })) as (Channel & { deleted?: boolean })[];
-    const legacyID = this.legacyID(ownerUid);
-    if (!channels.some((channel) => channel.id === legacyID)) {
-      const legacy = await this.settings(ownerUid);
-      if (legacy.url)
-        channels.push({
-          id: legacyID,
-          name: '默认通知',
-          enabled: true,
-          format: legacy.format,
-          url: legacy.url,
-          secret: legacy.secret,
-        });
-    }
-    return channels.filter((channel) => !channel.deleted);
+    return rows.flatMap((row) => {
+      const channel = decode(row.value);
+      return typeof channel.url === 'string' ? [{ ...channel, id: row.id }] : [];
+    });
   }
   async channels(ownerUid: string) {
     return (await this.channelConfigs(ownerUid)).map(
       ({ secret, ...channel }) => ({
         ...channel,
         hasSecret: !!secret,
-        legacy: channel.id === this.legacyID(ownerUid),
       }),
     );
   }
@@ -279,69 +238,18 @@ export class AutomationWebhookService {
       )
     )
       throw new NotFoundException('Notification channel not found');
-    if (id === this.legacyID(ownerUid)) {
-      // A tombstone prevents the old single-channel configuration reappearing.
-      const value = encode({ deleted: true });
-      await this.prisma.workbenchConfig.upsert({
-        where: { id },
-        create: { id, ownerUid, kind: channelKind, value },
-        update: { value },
-      });
-    } else
-      await this.prisma.workbenchConfig.deleteMany({
-        where: { id, ownerUid, kind: channelKind },
-      });
-    return { deleted: true };
+    await this.prisma.workbenchConfig.deleteMany({
+      where: { id, ownerUid, kind: channelKind },
+    });
+    return { id, deleted: true };
   }
 
-  async get(ownerUid: string) {
-    const { secret, ...settings } = await this.settings(ownerUid);
-    return { ...settings, hasSecret: !!secret };
-  }
-  async save(ownerUid: string, input: unknown) {
-    object(input);
-    const url = httpURL(input.url, true);
-    const reportBaseURL = httpURL(input.reportBaseURL);
-    if (
-      input.secret !== undefined &&
-      (typeof input.secret !== 'string' || input.secret.length > 4096)
-    )
-      throw new BadRequestException('Invalid Webhook signing secret');
-    const before = await this.settings(ownerUid);
-    if (
-      input.format !== undefined &&
-      input.format !== 'json' &&
-      input.format !== 'feishu'
-    )
-      throw new BadRequestException('Invalid notification format');
-    const value = encode({
-      url,
-      reportBaseURL,
-      secret: input.secret ?? before.secret,
-      format: input.format ?? before.format,
-    });
-    await this.prisma.workbenchConfig.upsert({
-      where: { id: `${ownerUid}:automation-webhook` },
-      create: {
-        id: `${ownerUid}:automation-webhook`,
-        ownerUid,
-        kind: settingsKind,
-        value,
-      },
-      update: { value, revision: { increment: 1 } },
-    });
-    return this.get(ownerUid);
-  }
-  async test(ownerUid: string, channelID?: string) {
-    const settings = channelID
-      ? (await this.channelConfigs(ownerUid)).find(
-          (channel) => channel.id === channelID,
-        )
-      : await this.settings(ownerUid);
+  async test(ownerUid: string, channelID: string) {
+    const settings = (await this.channelConfigs(ownerUid)).find(
+      (channel) => channel.id === channelID,
+    );
     if (!settings)
       throw new NotFoundException('Notification channel not found');
-    if (!settings.url)
-      throw new BadRequestException('Configure a Webhook URL first');
     try {
       await this.send(
         settings,
@@ -363,7 +271,7 @@ export class AutomationWebhookService {
   }
 
   private async send(
-    settings: Pick<Settings, 'url' | 'secret' | 'format'>,
+    settings: Pick<Channel, 'url' | 'secret' | 'format'>,
     payload: Record<string, any>,
     id: string,
   ) {
@@ -411,10 +319,7 @@ export class AutomationWebhookService {
     const result = new Map<string, DeliverySummary>();
     for (const row of rows) {
       const delivery = decode(row.value);
-      if (!delivery.reportID) {
-        result.set(row.id.slice('webhook:'.length), delivery);
-        continue;
-      }
+      if (!delivery.reportID) continue;
       const list = grouped.get(delivery.reportID) ?? [];
       list.push(delivery);
       grouped.set(delivery.reportID, list);
@@ -444,16 +349,9 @@ export class AutomationWebhookService {
     report: any,
     options: AutomationConfig['webhook'],
   ) {
-    if (!options?.enabled) return;
-    // Do not repeat a notification already sent by the previous single-channel sender.
-    if (
-      await this.prisma.workbenchConfig.findFirst({
-        where: { id: `webhook:${report.id}`, ownerUid, kind: deliveryKind },
-      })
-    )
-      return;
+    if (!options?.enabled || !options.channelIDs?.length) return;
     const channels = await this.channelConfigs(ownerUid);
-    const ids = [...new Set(options.channelIDs ?? [this.legacyID(ownerUid)])];
+    const ids = [...new Set(options.channelIDs)];
     const operations = await Promise.allSettled(
       ids.map(async (channelID) => {
         const channel = channels.find((item) => item.id === channelID);

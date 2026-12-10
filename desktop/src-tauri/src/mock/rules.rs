@@ -1547,6 +1547,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
     #[test]
+    fn evaluates_only_complete_regex_inputs_within_the_byte_limit() {
+        let state = test_state(json!([
+            rule("rule-0001", json!({"conditions":[{
+                "source":"body", "key":"value", "operator":"regex", "value":"A$"
+            }]}))
+        ]));
+        let full = format!("{}A", "中".repeat(21_845));
+        let oversized = format!("{full}B");
+        let trace = |value| {
+            let request = normalize(&json!({"path":"/users/5", "body":{"value":value}}))
+                .unwrap();
+            explain(&state, &request)
+        };
+        assert_eq!(trace(full)["trace"][0]["matched"], true);
+        let result = trace(oversized);
+        assert_eq!(result["trace"][0]["matched"], false);
+        assert_eq!(result["trace"][0]["reasons"][0]["code"], "regex_input_limit");
+        assert_eq!(result["trace"][0]["reasons"][0]["limitKiB"], 64);
+    }
+
+    #[test]
     fn matches_priority_expiry_and_typed_templates() {
         let state = test_state(json!([
             rule("rule-0001", json!({})),

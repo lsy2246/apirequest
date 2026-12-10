@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 
 type GraphQLHandshake = { init: string; subscribe: string }
@@ -17,7 +18,7 @@ class BackendSocket implements Socket {
   onmessage: Socket["onmessage"] = null
   onclose: Socket["onclose"] = null
   readyState: number = WebSocket.CONNECTING
-  private readonly id = crypto.randomUUID()
+  private readonly id = uuidV4()
   private readonly abort = new AbortController()
   private sending = Promise.resolve()
 

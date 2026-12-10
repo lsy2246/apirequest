@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { shallowRef, ref } from "vue"
 import { readLocal, writeLocal } from "~/helpers/native-workbench-config"
@@ -276,7 +277,7 @@ export function startAutoSync() {
 
 export function duplicateEntry(entry: Entry): Entry {
   const copy = JSON.parse(JSON.stringify(entry)) as Entry
-  copy.id = `${copy.kind}:${crypto.randomUUID()}`
+  copy.id = `${copy.kind}:${uuidV4()}`
   copy.name = `${copy.name}（导入副本）`
   if (copy.kind === "request") {
     const request = copy.data.request as Record<string, unknown>

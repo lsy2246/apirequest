@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import {
   AutomationConfigSchema,
   Environment,
@@ -297,7 +298,7 @@ export function newConfigID(entity: Domain) {
     ? generateUniqueRefId("coll")
     : entity === "request"
       ? generateUniqueRefId("req")
-      : crypto.randomUUID()
+      : uuidV4()
 }
 
 export function validatePortablePlan(

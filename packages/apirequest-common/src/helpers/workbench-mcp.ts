@@ -99,21 +99,25 @@ export async function workbenchMcpAPI<T>(
     return nativeMcpAPI<T>(path, body)
   }
   const base = import.meta.env.VITE_BACKEND_API_URL.replace(/\/$/, "")
-  const send = () =>
-    fetch(`${base}/workbench-mcp/${path}`, {
-      credentials: "omit",
-      cache: "no-store",
-      signal,
-      method: body === undefined ? "GET" : "POST",
-      headers: {
-        "X-Workbench-Local": "1",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    })
-  const response = await send()
+  const payload = body === undefined ? undefined : JSON.stringify(body)
+  const response = await fetch(`${base}/workbench-mcp/${path}`, {
+    credentials: "omit",
+    cache: "no-store",
+    signal,
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      "X-Workbench-Local": "1",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: payload,
+  })
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
+    if (data.code === "AUTOMATION_RUN_TOO_LARGE" && payload) {
+      const size = new TextEncoder().encode(payload).byteLength / (1024 * 1024)
+      const limit = data.limit / (1024 * 1024)
+      throw new Error(`运行数据大小为 ${size.toFixed(2)} MiB，超过服务端 ${limit} MiB 上限。`)
+    }
     throw new Error(
       serviceLimitMessage(response.status, data, response.headers?.get("Retry-After")) ??
         (typeof data.message === "string" ? data.message : `HTTP ${response.status}`)

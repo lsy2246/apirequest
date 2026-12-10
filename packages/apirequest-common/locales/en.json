@@ -3417,6 +3417,7 @@
     "method": "Method differs",
     "path": "Path differs",
     "condition": "Condition differs",
+    "regex_input_limit": "Regex condition skipped because the input exceeds {limitKiB} KiB",
     "exhausted": "Hit limit reached",
     "shadowed": "Shadowed by an earlier match",
     "protocol": "Protocol differs",

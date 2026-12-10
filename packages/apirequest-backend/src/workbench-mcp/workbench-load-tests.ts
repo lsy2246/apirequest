@@ -18,6 +18,7 @@ import { object } from './contract';
 import { workbenchEvents } from '../workbench-events';
 
 const kind = 'load_test_report';
+const pageSize = 100;
 type Record = {
   id: string;
   name: string;
@@ -124,22 +125,46 @@ export class WorkbenchLoadTests implements OnModuleDestroy {
     return { id: jobID };
   }
 
-  async list(owner: string) {
+  async list(owner: string, cursor?: unknown) {
+    let before: { createdOn: Date; id: string } | undefined;
+    if (cursor !== undefined) {
+      const [time, id, ...extra] = typeof cursor === 'string' ? cursor.split('~') : [];
+      const createdOn = new Date(time);
+      if (!id || id.length > 256 || extra.length || !Number.isFinite(createdOn.getTime()))
+        throw new BadRequestException('Invalid load report cursor');
+      before = { createdOn, id };
+    }
     const rows = await this.prisma.workbenchConfig.findMany({
-      where: { ownerUid: owner, kind },
-      orderBy: { createdOn: 'desc' }, take: 100,
+      where: {
+        ownerUid: owner,
+        kind,
+        ...(before && { OR: [
+          { createdOn: { lt: before.createdOn } },
+          { createdOn: before.createdOn, id: { lt: before.id } },
+        ] }),
+      },
+      orderBy: [{ createdOn: 'desc' }, { id: 'desc' }],
+      take: pageSize + 1,
     });
-    return rows.map((row) => {
+    const page = rows.slice(0, pageSize);
+    const items = page.map((row) => {
       const record = this.read(row.id, row.value);
       const { load: _load, ...summary } = record;
-      return summary;
+      return { ...summary, backendStored: true };
     });
+    const last = page.at(-1);
+    return {
+      items,
+      nextCursor: rows.length > pageSize && last
+        ? `${last.createdOn.toISOString()}~${last.id}`
+        : null,
+    };
   }
 
   async detail(owner: string, id: string) {
     const row = await this.prisma.workbenchConfig.findFirst({ where: { ownerUid: owner, id, kind } });
     if (!row) throw new NotFoundException('Load test not found');
-    return this.read(id, row.value);
+    return { ...this.read(id, row.value), backendStored: true };
   }
 
   private read(id: string, value: string): Record {

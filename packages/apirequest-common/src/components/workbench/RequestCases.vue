@@ -544,6 +544,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 as uuidV4 } from "uuid"
 import { useRouter } from "vue-router"
 import { makeCollection } from "@apirequest/data"
 import { combineScriptsWithIIFE } from "@apirequest/js-sandbox/scripting"
@@ -823,7 +824,7 @@ function setScriptMode(mode: RequestCase["scripts"]) {
 }
 function addAssertion() {
   draft.value?.assertions.push({
-    id: crypto.randomUUID(),
+    id: uuidV4(),
     target: "json",
     path: "",
     operator: "eq",
@@ -832,7 +833,7 @@ function addAssertion() {
 }
 function addFormField() {
   draft.value?.overrides.body.fields.push({
-    id: crypto.randomUUID(),
+    id: uuidV4(),
     key: "",
     value: "",
     kind: "text",
@@ -929,7 +930,7 @@ async function runCases(entries: RequestCase[]) {
   if (workbenchSchedulesAvailable() && entries.length) {
     running.value = entries[0].id
     try {
-      const id = props.requestId ?? base.id ?? crypto.randomUUID()
+      const id = props.requestId ?? base.id ?? uuidV4()
       const root = makeCollection({
         name: base.name,
         description: null,

@@ -6,10 +6,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it("consumes the connection opened during HTML loading and starts a save synchronously", async () => {
-  const put = vi.fn()
-  const transaction = { objectStore: () => ({ put }), oncomplete: undefined as undefined | (() => void) }
-  const database = { transaction: vi.fn(() => transaction), close: vi.fn() }
+it("consumes the connection opened during HTML loading", async () => {
+  const database = { close: vi.fn() }
   const open = vi.fn()
   vi.stubGlobal("indexedDB", { open })
   window.__WORKBENCH_TAB_DATABASE__ = Promise.resolve(database as unknown as IDBDatabase)
@@ -17,11 +15,6 @@ it("consumes the connection opened during HTML loading and starts a save synchro
   expect(open).not.toHaveBeenCalled()
   expect(window.__WORKBENCH_TAB_DATABASE__).toBeUndefined()
 
-  const pending = store.write({ lastActiveTabID: "draft", orderedDocs: [] })
-  expect(database.transaction).toHaveBeenCalledWith("tabs", "readwrite")
-  expect(put).toHaveBeenCalledWith(expect.stringContaining('"draft"'), "current")
-  transaction.oncomplete?.()
-  await pending
   store.close()
   expect(database.close).toHaveBeenCalledOnce()
 })
@@ -73,7 +66,7 @@ it("keeps journal records until their consolidated directory has been queued", a
   vi.stubGlobal("IDBKeyRange", { bound: vi.fn() })
   window.__WORKBENCH_TAB_DATABASE__ = Promise.resolve({ transaction: () => transaction, close: vi.fn() } as unknown as IDBDatabase)
   const store = await openBrowserTabStore()
-  const pending = store.readDirectory()
+  const pending = store.initialize()
   current.onsuccess?.()
   cursor.onsuccess?.()
   expect(operations).toEqual([])

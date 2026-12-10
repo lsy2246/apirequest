@@ -3417,6 +3417,7 @@
     "method": "请求方法不符",
     "path": "路径不符",
     "condition": "条件不符",
+    "regex_input_limit": "输入超过 {limitKiB} KiB，未评估正则条件",
     "exhausted": "次数已耗尽",
     "shadowed": "被优先匹配的规则覆盖",
     "protocol": "请求协议不符",

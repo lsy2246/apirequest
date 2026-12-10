@@ -49,14 +49,14 @@ describe('shared public site settings', () => {
       'https://site.example.com/tools',
     );
   });
-  it('preserves the previous report base URL on upgrade and prioritizes explicit site settings thereafter', async () => {
+  it('uses only the deployment URL and explicit site settings', async () => {
     const { service, rows } = fixture();
     rows.set('legacy', {
       kind: 'automation_webhook_settings',
       value: JSON.stringify({ reportBaseURL: 'https://public.example.com' }),
     });
     await service.onModuleInit();
-    expect(service.get().siteURL).toBe('https://public.example.com');
+    expect(service.get().siteURL).toBe('http://127.0.0.1:3000');
     await service.save('owner', { siteURL: 'https://new.example.com' });
     await service.onModuleInit();
     expect(service.get().siteURL).toBe('https://new.example.com');

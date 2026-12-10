@@ -30,7 +30,7 @@
       <HoppButtonSecondary
         :label="t('action.retry')"
         outline
-        @click="refreshScheduled"
+        @click="refreshScheduled()"
       />
     </WorkbenchState>
     <WorkbenchState
@@ -158,6 +158,18 @@
         </ul>
       </details>
     </div>
+    <div v-if="kind === 'load' && (loadPage > 0 || nextLoadCursor)" class="flex justify-end gap-2 px-5 py-3">
+      <HoppButtonSecondary
+        :label="t('workbench.previous_page')"
+        :disabled="loading || loadPage === 0"
+        @click="refreshScheduled(loadPage - 1)"
+      />
+      <HoppButtonSecondary
+        :label="t('workbench.next_page')"
+        :disabled="loading || !nextLoadCursor"
+        @click="refreshScheduled(loadPage + 1)"
+      />
+    </div>
     <WorkbenchReportDetails
       v-if="selectedReport"
       :report="selectedReport"
@@ -259,6 +271,9 @@ const requestDelete = (report: WorkbenchReport) => {
 }
 const deletedScheduledIDs = new Set<string>()
 const scheduledReports = ref<WorkbenchReport[]>(props.initialData ?? [])
+const loadPage = ref(0)
+const loadCursors: (string | undefined)[] = [undefined]
+const nextLoadCursor = ref<string | null>(null)
 const loading = ref(false)
 const initialLoading = ref(!props.initialData && !!props.kind && workbenchSchedulesAvailable())
 const error = ref("")
@@ -266,7 +281,7 @@ const filtered = computed(() =>
   [
     ...new Map([
       ...scheduledReports.value.map((report) => [report.id, report] as const),
-      ...reports.value.map((report) => {
+      ...(loadPage.value === 0 ? reports.value : []).map((report) => {
         const remote = scheduledReports.value.find(
           (item) => item.id === report.id
         )
@@ -339,20 +354,32 @@ const deleteReport = async () => {
     deletingReportID.value = ""
   }
 }
-const refreshScheduled = async () => {
+const refreshScheduled = async (page = loadPage.value) => {
   if (loading.value || controller.signal.aborted) return
   loading.value = true
   const prepared = initialRequest
   initialRequest = undefined
   try {
-    const reports = await (prepared ??
-      workbenchMcpAPI<WorkbenchReport[]>(
-        props.kind === "load" ? "execution/load" : "automation/reports",
-        undefined,
-        controller.signal
-      ))
+    let summaries: WorkbenchReport[]
+    if (props.kind === "load") {
+      const cursor = page > loadPage.value ? nextLoadCursor.value : loadCursors[page]
+      if (page > 0 && !cursor) return
+      const path = cursor ? `execution/load?cursor=${encodeURIComponent(cursor)}` : "execution/load"
+      const result = await workbenchMcpAPI<{ items: WorkbenchReport[]; nextCursor: string | null }>(
+        path, undefined, controller.signal
+      )
+      if (controller.signal.aborted) return
+      loadPage.value = page
+      loadCursors[page] = cursor ?? undefined
+      loadCursors.splice(page + 1)
+      nextLoadCursor.value = result.nextCursor
+      summaries = result.items
+    } else {
+      summaries = await (prepared ??
+        workbenchMcpAPI<WorkbenchReport[]>("automation/reports", undefined, controller.signal))
+    }
     if (controller.signal.aborted) return
-    scheduledReports.value = reports.filter((report) => !deletedScheduledIDs.has(report.id))
+    scheduledReports.value = summaries.filter((report) => !deletedScheduledIDs.has(report.id))
     if (props.kind !== "load") emit("summaries", scheduledReports.value)
     error.value = ""
   } catch (failure) {
@@ -365,7 +392,7 @@ const refreshScheduled = async () => {
     }
   }
 }
-useWorkbenchLiveQuery(["automation"], refreshScheduled, {
+useWorkbenchLiveQuery(["automation"], () => refreshScheduled(), {
   available: !!props.kind && workbenchSchedulesAvailable(),
   immediate: true,
   skipInitial: !!props.initialData,

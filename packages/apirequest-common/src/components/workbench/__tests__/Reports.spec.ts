@@ -117,6 +117,30 @@ const report = {
 }
 
 describe("automation reports and live progress", () => {
+  it("follows the server cursor to an older load report and returns to the first page", async () => {
+    const cursor = "2026-11-13T00:00:00.000Z~load:current"
+    const current = { ...report, id: "load:current", kind: "load", name: "Latest load test" }
+    const older = { ...current, id: "load:older", name: "Earlier load test" }
+    mocks.api.mockImplementation(async (path: string) =>
+      path.includes("cursor=")
+        ? { items: [older], nextCursor: null }
+        : { items: [current], nextCursor: cursor }
+    )
+    const target = mount(Reports, { kind: "load" })
+    await mocks.refresh?.()
+    await nextTick()
+    expect(target.textContent).toContain(current.name)
+
+    const button = (label: string) => Array.from(target.querySelectorAll("button"))
+      .find((element) => element.textContent === label)!
+    button("workbench.next_page").click()
+    await vi.waitFor(() => expect(target.textContent).toContain(older.name))
+    expect(mocks.api).toHaveBeenLastCalledWith(
+      `execution/load?cursor=${encodeURIComponent(cursor)}`, undefined, expect.any(AbortSignal)
+    )
+    button("workbench.previous_page").click()
+    await vi.waitFor(() => expect(target.textContent).toContain(current.name))
+  })
   it("uses the navigation request and shows a static placeholder while it is pending", async () => {
     let finish!: (reports: (typeof report)[]) => void
     const initialRequest = new Promise<(typeof report)[]>((resolve) => { finish = resolve })

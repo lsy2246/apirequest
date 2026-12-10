@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 export async function calculateAkamaiEdgeGridHeader(params: {
   accessToken: string
   clientToken: string
@@ -15,7 +16,7 @@ export async function calculateAkamaiEdgeGridHeader(params: {
   const decoder = new TextDecoder()
 
   const timestamp = params.timestamp || Math.floor(Date.now() / 1000).toString()
-  const nonce = params.nonce || crypto.randomUUID()
+  const nonce = params.nonce || uuidV4()
   const host = params.host || new URL(params.url).host
 
   // 1. Create signing key using clientSecret

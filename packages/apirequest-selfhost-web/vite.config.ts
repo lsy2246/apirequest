@@ -364,7 +364,7 @@ export default defineConfig({
           urlPattern: ({ request, url }) => request.mode === "navigate" &&
             !/^\/(?:v1|graphql|mock|health|assets)(?:\/|$)/.test(url.pathname),
           handler: "NetworkFirst",
-          options: { cacheName: "apirequest-pages", networkTimeoutSeconds: 3 },
+          options: { cacheName: "apirequest-pages", fetchOptions: { cache: "no-store" } },
         }],
         cleanupOutdatedCaches: true,
         maximumFileSizeToCacheInBytes: 15728640, // 15 MB

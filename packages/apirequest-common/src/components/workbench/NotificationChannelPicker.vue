@@ -84,13 +84,6 @@ async function fetchChannels() {
       undefined,
       controller.signal
     )
-    if (props.modelValue === undefined)
-      emit(
-        "update:modelValue",
-        channels.value
-          .filter((channel) => channel.legacy)
-          .map((channel) => channel.id)
-      )
   } catch (failure) {
     if (!controller.signal.aborted) error.value = (failure as Error).message
   } finally {

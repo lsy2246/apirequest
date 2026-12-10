@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 export type LoadTestConfig = {
   mode: "requests" | "duration"
   concurrency: number
@@ -122,7 +123,7 @@ export class LoadTestRunner {
     const latencies: number[] = []
     let durationTimer: ReturnType<typeof setTimeout> | undefined
     const report: LoadTestReport = {
-      id: crypto.randomUUID(),
+      id: uuidV4(),
       startedAt: new Date().toISOString(),
       state: "running",
       config,

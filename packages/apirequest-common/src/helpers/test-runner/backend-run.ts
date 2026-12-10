@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import type { HoppCollection } from "@apirequest/data"
 import type { TestRunnerConfig } from "~/helpers/tab/document"
 import { captureInitialEnvironmentState } from "~/helpers/RequestRunner"
@@ -30,7 +31,7 @@ export function submitBackendRun(
   signal?: AbortSignal
 ) {
   const { dataset, ...config } = options
-  const requestID = crypto.randomUUID()
+  const requestID = uuidV4()
   const environmentID = environment.initialEnvID
   return workbenchMcpAPI<{ id: string; status: string }>(
     "automation/runs",

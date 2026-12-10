@@ -56,6 +56,41 @@ function fixture() {
 }
 
 describe('combined automation settings', () => {
+  it('keeps only the run receipt after claiming a queued execution', async () => {
+    const { service, prisma, tx } = fixture();
+    const job = {
+      id: 'manual-run', planID: 'plan', name: 'Plan', createdAt: '2026-11-13T00:00:00Z',
+      input: { envs: { global: [{ key: 'secret', currentValue: 'private' }] } },
+    };
+    Object.assign(prisma.workbenchConfig, {
+      findMany: jest.fn().mockResolvedValue([{ id: 'manual-run:job', revision: 1, value: JSON.stringify(job) }]),
+    });
+    Object.assign(tx.workbenchConfig, { update: jest.fn() });
+    const execute = jest.spyOn(service as any, 'execute').mockResolvedValue(undefined);
+
+    await (service as any).startQueuedRuns('owner');
+
+    expect(tx.workbenchConfig.updateMany).toHaveBeenCalledWith({
+      where: { id: 'manual-run:job', revision: 1, kind: 'automation_run_queued' },
+      data: { kind: 'automation_run', value: JSON.stringify({ planID: 'plan' }), revision: { increment: 1 } },
+    });
+    expect(execute.mock.calls[0][4]).toEqual(job);
+  });
+
+  it('returns 410 for a retried run after its report was deleted', async () => {
+    const { service, prisma } = fixture();
+    const findFirst = jest.fn()
+      .mockResolvedValueOnce({ value: JSON.stringify({ planID: 'plan' }) })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'past-receipt' });
+    Object.assign(prisma.workbenchConfig, { findFirst });
+
+    await expect(service.enqueue('owner', {
+      planID: 'plan', requestID: 'dd6f912b-ca51-432f-b46e-530e3c917cac',
+    })).rejects.toMatchObject({ status: 410 });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('saves run parameters and schedule in the same transaction', async () => {
     const { service, prisma, tx } = fixture();
     const result = await service.save(

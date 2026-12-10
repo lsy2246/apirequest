@@ -1,10 +1,7 @@
 import { ref } from "vue"
 import { platform } from "~/platform"
-import { getService } from "~/modules/dioc"
 import { invoke } from "@tauri-apps/api/core"
 import { NATIVE_STORE_SCOPE } from "~/kernel/store"
-import * as E from "fp-ts/Either"
-import { PersistenceService } from "~/services/persistence"
 import type { LoadTestReport } from "~/helpers/load-test/runner"
 import { redactReportEnvironmentValues } from "~/helpers/test-runner/redact-report"
 
@@ -82,10 +79,8 @@ const reports = ref<WorkbenchReport[]>([])
 const storageError = ref("")
 let ready: Promise<void> | undefined
 let pendingWrite = Promise.resolve()
-const storageKey = "workbench-reports-v1"
 const reportScope = `${NATIVE_STORE_SCOPE}.reports.v2`
-type StoredReport = WorkbenchReport | { id: string; deleted: true }
-let deletedIDs = new Set<string>()
+const deletedIDs = new Set<string>()
 let database: Promise<IDBDatabase> | undefined
 
 function browserDB() {
@@ -101,21 +96,26 @@ function browserDB() {
   })
   return database
 }
-async function browserReports(value?: StoredReport): Promise<StoredReport[]> {
+async function browserReports(action?: { put: WorkbenchReport } | { remove: string }): Promise<unknown[]> {
   const db = await browserDB()
   return new Promise((resolve, reject) => {
-    const tx = db.transaction("reports", value ? "readwrite" : "readonly")
+    const tx = db.transaction("reports", action ? "readwrite" : "readonly")
     const store = tx.objectStore("reports")
-    const request = value ? store.put(value) : store.getAll()
-    tx.oncomplete = () =>
-      resolve(value ? [] : (request.result as StoredReport[]))
+    if (action) {
+      if ("put" in action) store.put(action.put)
+      else store.delete(action.remove)
+      tx.oncomplete = () => resolve([])
+    } else {
+      const request = store.getAll()
+      tx.oncomplete = () => resolve(request.result)
+    }
     tx.onerror = tx.onabort = () =>
       reject(tx.error ?? new Error("Report storage failed"))
   })
 }
-async function write(report: StoredReport) {
+async function write(report: WorkbenchReport) {
   if (!platform.localDesktop) {
-    await browserReports(report)
+    await browserReports({ put: report })
     return
   }
   await invoke("workbench_store", {
@@ -137,31 +137,18 @@ function validate(values: unknown): WorkbenchReport[] {
 const inProgress = (report: WorkbenchReport) =>
   ["running", "pausing", "paused"].includes(report.automation?.status ?? "")
 async function load() {
-  // Read failures must not be treated as an empty history and overwrite saved reports.
-  const legacy = await getService(PersistenceService).get<string>(storageKey)
-  if (E.isLeft(legacy)) throw new Error(legacy.left.message)
-  const previous = validate(legacy.right ? JSON.parse(legacy.right) : [])
-  let values: StoredReport[]
+  let values: unknown[]
   if (platform.localDesktop) {
     values = []
     for (let skip = 0; ; skip += 100) {
-      const page = await invoke<StoredReport[]>("workbench_store", {
+      const page = await invoke<unknown[]>("workbench_store", {
         action: { type: "page", scope: reportScope, skip, take: 100 },
       })
       values.push(...page)
       if (page.length < 100) break
     }
   } else values = await browserReports()
-  deletedIDs = new Set(
-    values
-      .filter((value) => value && "deleted" in value && value.deleted === true)
-      .map((value) => value.id)
-  )
-  const byID = new Map(
-    validate(values)
-      .filter((report) => !deletedIDs.has(report.id))
-      .map((report) => [report.id, report])
-  )
+  const byID = new Map(validate(values).map((report) => [report.id, report]))
   for (const [id, report] of byID) {
     const redacted = redactReportEnvironmentValues(report)
     if (redacted !== report) {
@@ -169,12 +156,6 @@ async function load() {
       byID.set(id, redacted)
     }
   }
-  for (const report of previous)
-    if (!byID.has(report.id) && !deletedIDs.has(report.id)) {
-      const redacted = redactReportEnvironmentValues(report)
-      await write(redacted)
-      byID.set(report.id, redacted)
-    }
   // A restarted process cannot resume an old in-memory execution. Keep all recorded results.
   for (const report of byID.values())
     if (inProgress(report)) {
@@ -242,8 +223,11 @@ export function useWorkbenchReports() {
           ["running", "pausing"].includes(report.automation?.status ?? "")
         )
           throw new Error("Cannot delete an active report")
-        // Erase the content and retain only the ID so legacy migration cannot restore it.
-        await write({ id, deleted: true })
+        if (platform.localDesktop) {
+          await invoke("workbench_store", {
+            action: { type: "remove", scope: reportScope, key: id },
+          })
+        } else await browserReports({ remove: id })
         deletedIDs.add(id)
         reports.value = reports.value.filter((item) => item.id !== id)
       })

@@ -7,7 +7,7 @@ vi.mock("~/helpers/workbench-mcp", () => ({ workbenchMcpAPI: mocks.api }))
 vi.mock("~/composables/i18n", () => ({ useI18n: () => (key: string) => key }))
 let app: App | undefined
 const rows = [
-  { id: "old", name: "Old bot", format: "feishu", legacy: true, enabled: true },
+  { id: "old", name: "Old bot", format: "feishu", enabled: true },
   { id: "new", name: "New webhook", format: "json", enabled: true },
   { id: "paused", name: "Paused", format: "json", enabled: false },
 ]
@@ -42,17 +42,17 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 describe("automation notification channel selection", () => {
-  it("preserves only the legacy channel by default and supports selecting more recipients", async () => {
+  it("leaves recipients unselected until the user selects a channel", async () => {
     mocks.api.mockResolvedValue(rows)
     const { el, selected, picker } = await mount()
-    expect(selected.value).toEqual(["old"])
+    expect(selected.value).toBeUndefined()
     const checkbox = el.querySelector<HTMLInputElement>(
       'input[aria-label="New webhook"]'
     )!
     checkbox.checked = true
     checkbox.dispatchEvent(new Event("change"))
     await settle()
-    expect(selected.value).toEqual(["old", "new"])
+    expect(selected.value).toEqual(["new"])
     expect(await picker.value!.validate()).toBe(true)
     expect(
       el.querySelector<HTMLInputElement>('input[aria-label="Paused"]')!.disabled

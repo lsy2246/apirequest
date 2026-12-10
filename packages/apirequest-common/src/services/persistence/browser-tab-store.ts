@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import superjson from "superjson"
 import type { PersistableTabState } from "../tab"
 import type { HoppTabDocument } from "~/helpers/tab/document"
@@ -92,7 +93,7 @@ export async function openBrowserTabStore() {
   })
   db.onversionchange = () => db.close()
   let baseline: WorkspaceTabDirectory | undefined
-  const writerID = crypto.randomUUID()
+  const writerID = uuidV4()
   let changeSequence = 0
 
   const read = (key: string): Promise<unknown> => new Promise((resolve, reject) => {
@@ -102,27 +103,9 @@ export async function openBrowserTabStore() {
   })
   return {
     close() { db.close() },
-    read: () => read("current"),
     readTab: (id: string) => read(contentKey(id)),
     setDirectoryBaseline(directory: WorkspaceTabDirectory | undefined) {
       baseline = decode(superjson.stringify(directory)) as WorkspaceTabDirectory | undefined
-    },
-    readDirectory(): Promise<WorkspaceTabDirectory | undefined> {
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction("tabs", "readwrite")
-        drainDirectoryChanges(tx.objectStore("tabs"), (directory) => { baseline = directory })
-        tx.oncomplete = () => resolve(baseline)
-        tx.onerror = tx.onabort = () => reject(tx.error)
-      })
-    },
-    write(value: unknown, key = "current"): Promise<void> {
-      const serialized = superjson.stringify(value)
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction("tabs", "readwrite")
-        tx.objectStore("tabs").put(serialized, key)
-        tx.oncomplete = () => resolve()
-        tx.onerror = tx.onabort = () => reject(tx.error)
-      })
     },
     // Called in the restore worker. All contents and the directory commit
     // together. A failed or interrupted conversion leaves the old data intact.

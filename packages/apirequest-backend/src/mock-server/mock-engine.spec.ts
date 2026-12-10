@@ -1,3 +1,5 @@
+import { ConfigService } from '@nestjs/config';
+import { CapacityService } from 'src/capacity/capacity.service';
 import { mockRequestHeaders } from './mock-headers';
 import { gzipSync } from 'node:zlib';
 import {
@@ -8,6 +10,7 @@ import {
   renderStep,
   ruleFromLog,
   parseOptions,
+  compareMockValue,
 } from './mock-engine';
 const make = (id = 'rule-0001', patch: any = {}) => ({
   id,
@@ -44,6 +47,46 @@ const request = (patch: any = {}) =>
     ...patch,
   });
 describe('Mock workflows', () => {
+  it('evaluates full regex inputs within 64 KiB and explains an oversized condition', () => {
+    const s = state([make('rule-0001', {
+      conditions: [{ source: 'body', key: 'value', operator: 'regex', value: 'A$' }],
+    })]);
+    const full = '中'.repeat(21_845) + 'A';
+    expect(explainMock(s, request({ body: { value: full } })).selection).not.toBeNull();
+    const oversized = explainMock(s, request({ body: { value: full + 'B' } }));
+    expect(oversized.selection).toBeNull();
+    expect(oversized.trace[0].reasons).toEqual([
+      { code: 'regex_input_limit', field: 'body.value regex', limitKiB: 64 },
+    ]);
+  });
+
+  it('applies a saved regex input limit immediately to matching and preview', async () => {
+    const capacity = new CapacityService({
+      workbenchConfig: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({}),
+      },
+    } as any, new ConfigService());
+    const mock = state([make('rule-0001', {
+      conditions: [{ source: 'body', key: 'value', operator: 'regex', value: 'A$' }],
+    })]);
+    const value = '中'.repeat(30_000) + 'A';
+    const sample = request({ body: { value } });
+
+    try {
+      expect(compareMockValue(value, 'regex', 'A$')).toBe(false);
+      await capacity.save('owner', { mockRegexInputKiB: 128 }, 0);
+      expect(compareMockValue(value, 'regex', 'A$')).toBe(true);
+      expect(explainMock(mock, sample).selection?.rule.id).toBe('rule-0001');
+
+      const oversize = request({ body: { value: value + '中'.repeat(20_000) } });
+      expect(explainMock(mock, oversize).trace[0].reasons).toEqual([
+        { code: 'regex_input_limit', field: 'body.value regex', limitKiB: 128 },
+      ]);
+    } finally {
+      await capacity.onModuleInit();
+    }
+  });
   it('distinguishes an empty request from a JSON null body in preview and templates', () => {
     const blank = normalizeIncoming({ path: '/', body: null, rawBody: '' });
     const nil = normalizeIncoming({ path: '/', body: null, rawBody: 'null' });

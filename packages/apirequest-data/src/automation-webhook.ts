@@ -1,19 +1,5 @@
 import { z } from "zod"
 
-export function getAutomationWebhookFormat(url: string): "feishu" | "json" {
-  try {
-    const parsed = new URL(url)
-    if (
-      parsed.hostname === "open.feishu.cn" &&
-      /^\/open-apis\/bot\/v2\/hook\/[^/]+\/?$/.test(parsed.pathname)
-    )
-      return "feishu"
-  } catch {
-    // A draft URL may still be incomplete while the user is typing.
-  }
-  return "json"
-}
-
 const text = z.string().max(8192)
 const errorSchema = z.object({ code: text, data: z.unknown().optional() })
 

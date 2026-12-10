@@ -1,3 +1,4 @@
+import { v4 as uuidV4 } from "uuid"
 import { invoke } from "@tauri-apps/api/core"
 import { notifyWorkbenchChange } from "~/services/workbench-realtime.service"
 import { listen } from "@tauri-apps/api/event"
@@ -136,7 +137,7 @@ async function propose(args: unknown) {
   const after = await prepareChange(change, before)
   const automatic = !(await approvalRequired())
   const proposal: Proposal = {
-    id: crypto.randomUUID(),
+    id: uuidV4(),
     status: "pending",
     automatic,
     createdAt: Date.now(),

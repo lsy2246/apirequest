@@ -437,8 +437,24 @@ export function runRESTRequest$(
     E.Left<Error | "cancellation"> | E.Right<Observable<HoppRESTResponse>>
   >,
 ] {
+  const { request, inheritedProperties } = tab.value.document
+  const requestAuth =
+    request.auth.authType === "inherit" && request.auth.authActive
+      ? inheritedProperties?.auth.inheritedAuth
+      : request.auth
+  const inheritedHeaders = inheritedProperties?.headers
+    ?.filter((header) => header.inheritedHeader)
+    .map((header) => header.inheritedHeader!)
+  const requestHeaders: HoppRESTHeaders = [
+    ...(inheritedHeaders ?? []),
+    ...request.headers,
+  ]
+  const resolvedRequest: HoppRESTRequest = {
+    ...request,
+    auth: requestAuth ?? { authType: "none", authActive: false },
+    headers: requestHeaders,
+  }
   if (import.meta.env.VITE_WORKBENCH_WEB) {
-    const { request, inheritedProperties } = tab.value.document
     const inherited = inheritedProperties?.scripts ?? []
     if ([request.preRequestScript, request.testScript, ...inherited.flatMap((script) => [
       script.preRequestScript, script.testScript,
@@ -448,15 +464,8 @@ export function runRESTRequest$(
       const isolated = runOptions?.isolatedEnvs
       const environment = isolated ? emptyInitialEnvironmentState() : captureInitialEnvironmentState()
       const result = new BehaviorSubject<HoppRESTResponse>({ type: "loading", req: snapshot })
-      const draft = {
-        ...snapshot,
-        auth: snapshot.auth.authType === "inherit"
-          ? (inheritedProperties?.auth.inheritedAuth ?? { authType: "none" as const, authActive: false }) as HoppRESTRequest["auth"]
-          : snapshot.auth,
-        headers: [...(inheritedProperties?.headers.map(({ inheritedHeader }) => inheritedHeader) ?? []), ...snapshot.headers] as HoppRESTRequest["headers"],
-      }
       void executeBackendRequest({
-        draft,
+        draft: cloneDeep(resolvedRequest),
         envs: environment.initialEnvs,
         ancestorPre: inherited.map((script) => script.preRequestScript),
         ancestorPost: inherited.map((script) => script.testScript),
@@ -508,23 +517,6 @@ export function runRESTRequest$(
   const cookieJarEntries = runOptions?.isolatedEnvs
     ? null
     : getCookieJarEntries()
-  const { request, inheritedProperties } = tab.value.document
-  const requestAuth =
-    request.auth.authType === "inherit" && request.auth.authActive
-      ? inheritedProperties?.auth.inheritedAuth
-      : request.auth
-  const inheritedHeaders = inheritedProperties?.headers
-    ?.filter((header) => header.inheritedHeader)
-    .map((header) => header.inheritedHeader!)
-  const requestHeaders: HoppRESTHeaders = [
-    ...(inheritedHeaders ?? []),
-    ...request.headers,
-  ]
-  const resolvedRequest = {
-    ...tab.value.document.request,
-    auth: requestAuth ?? { authType: "none", authActive: false },
-    headers: requestHeaders,
-  }
   const {
     initialGlobalEnvs,
     initialEnvID,

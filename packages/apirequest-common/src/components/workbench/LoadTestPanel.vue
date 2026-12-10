@@ -181,6 +181,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { v4 as uuidV4 } from "uuid"
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
@@ -322,7 +323,7 @@ const start = async () => {
   if (import.meta.env.VITE_WORKBENCH_WEB && relay.value) {
     try {
       const job = await workbenchMcpAPI<{ id: string }>("execution/load", {
-        id: crypto.randomUUID(), name: runName, request: relay.value, config: confirmedConfig,
+        id: uuidV4(), name: runName, request: relay.value, config: confirmedConfig,
       })
       backendID = job.id
       sessionStorage.setItem("workbench-active-load-test", backendID)

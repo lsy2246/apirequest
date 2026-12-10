@@ -1092,6 +1092,7 @@
 </template>
 
 <script setup lang="ts">
+import { v4 as uuidV4 } from "uuid"
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import "./fields.css"
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
@@ -1400,7 +1401,7 @@ function setOperator(condition: MockRule["conditions"][number], value: string) {
 }
 function newStep(): DraftStep {
   return {
-    key: crypto.randomUUID(),
+    key: uuidV4(),
     action: "http",
     intervalMs: 250,
     disconnectAfter: false,
@@ -1496,7 +1497,7 @@ function setState(value: MockRuleState) {
       })),
       steps: rule.steps.map(({ headers, delayMs, ...step }) => ({
         ...step,
-        key: crypto.randomUUID(),
+        key: uuidV4(),
         headersText: JSON.stringify(headers, null, 2),
         cookiesText: (step.cookies ?? []).join("\n"),
         delayMs: delayMs ?? "",
@@ -1690,7 +1691,7 @@ async function copyURL(server: RuleServer, rule?: MockRulePreview) {
 }
 function newDraft(name = ""): Draft {
   return {
-    id: crypto.randomUUID(),
+    id: uuidV4(),
     name,
     method: "GET",
     path: "/hello",
@@ -1751,7 +1752,7 @@ async function captureRule(server: RuleServer, captured: MockRule) {
       ...captured,
       steps: captured.steps.map(({ headers, delayMs, ...step }) => ({
         ...step,
-        key: crypto.randomUUID(),
+        key: uuidV4(),
         headersText: JSON.stringify(headers, null, 2),
         cookiesText: (step.cookies ?? []).join("\n"),
         delayMs: delayMs ?? "",

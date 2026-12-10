@@ -19,7 +19,7 @@
         :key="index"
         class="mt-1 break-all text-secondaryLight"
       >
-        {{ reasonText(reason.code) }} <code>{{ reason.field }}</code
+        {{ reasonText(reason) }} <code>{{ reason.field }}</code
         ><span v-if="reason.expected !== undefined">
           · {{ display(reason.actual) }} → {{ display(reason.expected) }}</span
         >
@@ -32,7 +32,9 @@ import { useI18n } from "~/composables/i18n"
 import type { MockTrace } from "~/helpers/mockServer/rules"
 defineProps<{ trace: MockTrace[] }>()
 const t = useI18n()
-function reasonText(code: string) {
+function reasonText({ code, limitKiB }: MockTrace["reasons"][number]) {
+  if (code === "regex_input_limit")
+    return t("mock_tools.regex_input_limit", { limitKiB })
   return t(`mock_tools.${code === "scenario" ? "scenario_reason" : code}`)
 }
 function display(value: unknown) {

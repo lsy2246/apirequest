@@ -30,13 +30,14 @@
   </div>
 </template>
 <script setup lang="ts">
+import { v4 as uuidV4 } from "uuid"
 import { ref } from "vue";
 import { useI18n } from "~/composables/i18n";
 import { readCaseFile, type CaseFile } from "~/helpers/request-cases/model";
 import IconFile from "~icons/lucide/file";
 const file = defineModel<CaseFile>()
 const emit = defineEmits<{ busy: [boolean] }>()
-const id = `case-file-${crypto.randomUUID()}`
+const id = `case-file-${uuidV4()}`
 const t = useI18n(),
   reading = ref(false),
   error = ref("")

@@ -31,6 +31,10 @@ enum StoreAction {
         key: String,
         value: Value,
     },
+    Remove {
+        scope: String,
+        key: String,
+    },
     Page {
         scope: String,
         skip: usize,
@@ -51,6 +55,9 @@ async fn workbench_store(
                 .store_page_without(&scope, namespace, skip, take.min(100), &[])
                 .map(|values| Some(Value::Array(values))),
             StoreAction::Get { scope, key } => database.store_get(&scope, namespace, &key),
+            StoreAction::Remove { scope, key } => database
+                .store_remove(&scope, namespace, &key)
+                .map(|_| None),
             StoreAction::Put { scope, key, value } => database
                 .store_put(&StoreEntry {
                     scope,
