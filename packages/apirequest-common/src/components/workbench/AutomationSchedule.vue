@@ -19,18 +19,18 @@
         @submit.prevent="save()"
       >
         <div class="min-w-0" :aria-busy="catalogLoading">
-          <p v-if="catalogLoading" role="status" class="text-sm text-secondaryLight">
+          <p v-if="catalogLoading && !catalogReady" role="status" class="text-sm text-secondaryLight">
             {{ t("automation_cases.title") }} · {{ t("state.loading") }}
           </p>
-          <p v-else-if="planError || catalogError" role="alert" class="text-sm text-red-500">
+          <p v-if="planError || catalogError" role="alert" class="text-sm text-red-500">
             {{ planError || catalogError }}
             <button type="button" class="ml-2 underline" @click="loadCatalog">
               {{ t("action.retry") }}
             </button>
           </p>
           <AutomationCaseSelector
-            v-else
-            v-model="selectedCaseIDs"
+            v-if="catalogReady"
+            :model-value="selectedCaseIDs"
             :collections="selectorCollections"
             :cases="availableCases"
             :remote="!nativeCases"
@@ -41,6 +41,7 @@
             :failed-folders="failedFolders"
             :searching="catalogSearching"
             :selecting-group="selectingCaseGroup"
+            @update:model-value="updateSelection"
             @browse-folder="loadFolder"
             @search="catalogSearch = $event"
             @select-group="selectCaseGroup"
@@ -76,8 +77,6 @@
         <fieldset
           class="min-w-0 space-y-4"
           :aria-busy="planLoading"
-          :disabled="planLoading || !!planError"
-          :inert="planLoading || !!planError"
         >
           <label class="block space-y-1">
             <span>{{ t("workbench_schedule.dimension") }}</span>
@@ -279,6 +278,7 @@ import {
   shallowRef,
   watch,
 } from "vue"
+import { isEqual } from "lodash-es"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import FormFrame from "./FormFrame.vue"
 import WorkbenchSelect from "./Select.vue"
@@ -309,6 +309,8 @@ import { platform } from "~/platform"
 import {
   workbenchMcpAPI,
   workbenchSchedulesAvailable,
+  automationCatalogSelection as catalogSelection,
+  type AutomationCaseCatalog,
   type AutomationSchedule,
   type AutomationScheduleRule,
   type SavedWorkbenchPlan,
@@ -320,6 +322,7 @@ import { SecretEnvironmentService } from "~/services/secret-environment.service"
 const props = defineProps<{
   plan?: SavedWorkbenchPlan
   schedule?: AutomationSchedule
+  initialCatalog?: Promise<AutomationCaseCatalog>
   verifyPlan?: (
     id: string,
     signal: AbortSignal
@@ -351,7 +354,8 @@ const catalogCases = shallowRef<Record<string, RequestCaseSummary[]>>({})
 const catalogRevisions = shallowRef<Record<string, number>>({})
 const planLoading = ref(!!(props.plan && props.verifyPlan))
 const planError = ref("")
-const catalogLoading = ref(!nativeCases || planLoading.value)
+const catalogLoading = ref(!nativeCases)
+const catalogReady = ref(nativeCases)
 const catalogComplete = ref(false)
 const catalogError = ref("")
 const catalogBrowseError = ref("")
@@ -370,6 +374,7 @@ const requestsByID = new Map<
   RemoteCollectionIndex["requests"][number]
 >()
 const catalogController = new AbortController()
+let preparedCatalog = props.initialCatalog
 const selectorCollections = computed(() =>
   nativeCases ? collections.value : editorCollections.value
 )
@@ -383,13 +388,7 @@ function fetchCatalog(
   scope?: CatalogScope,
   signal = catalogController.signal
 ) {
-  return workbenchMcpAPI<{
-    index: RemoteCollectionIndex
-    cases: Record<string, RequestCaseSummary[]>
-    revisions: Record<string, number>
-    coverage?: { folderIDs: string[]; requestIDs: string[] }
-    truncated?: boolean
-  }>("request-cases/catalog", { selectedRequestIDs, scope }, signal)
+  return workbenchMcpAPI<AutomationCaseCatalog>("request-cases/catalog", { selectedRequestIDs, scope }, signal)
 }
 
 function applyCatalog(
@@ -415,19 +414,28 @@ function applyCatalog(
   }
   for (const request of result.index.requests)
     requestsByID.set(request.id, request)
-  for (const id of new Set([...coveredRequests, ...Object.keys(result.cases)])) {
+  const partial = scope?.type === "search" ||
+    (scope?.type === "selection" && scope.caseIDs !== undefined)
+  for (const id of new Set([...coveredRequests, ...Object.keys(result.revisions), ...Object.keys(result.cases)])) {
     const incoming = result.cases[id] ?? []
     const prior = revisions[id]
     const revision = result.revisions[id] ?? 0
     if (prior !== undefined && prior > revision) continue
-    if (scope?.type === "search" && prior !== undefined) {
-      if (prior !== revision) continue
+    if (scope?.type === "search" && prior !== undefined && prior !== revision) continue
+    if (partial && prior === revision) {
       cases[id] = [
         ...new Map(
           [...(cases[id] ?? []), ...incoming].map((entry) => [entry.id, entry])
         ).values(),
       ]
-    } else cases[id] = incoming
+    } else {
+      cases[id] = incoming
+      if (partial && prior !== undefined) {
+        loadedRequests.value = new Set([...loadedRequests.value].filter((requestID) => requestID !== id))
+        const folderID = requestsByID.get(id)?.collectionID
+        loadedFolders.value = new Set([...loadedFolders.value].filter((id) => id !== folderID))
+      }
+    }
     revisions[id] = revision
   }
   editorCollections.value = buildRemoteCollectionTree({
@@ -449,16 +457,6 @@ async function readCatalog(
   return result
 }
 
-function catalogSelection(plan?: SavedWorkbenchPlan) {
-  const selectedRequestIDs =
-    plan?.config?.selectedRequestIDs ?? Object.keys(plan?.config?.requestCases ?? {})
-  const caseIDs = plan?.config?.selectedCaseIDs
-  const scope =
-    plan && !selectedRequestIDs.length && caseIDs === undefined
-      ? undefined
-      : { type: "selection" as const, caseIDs }
-  return [selectedRequestIDs, scope] as const
-}
 async function loadFolder(collectionID: string) {
   if (loadedFolders.value.has(collectionID) || loadingFolders.value.has(collectionID))
     return
@@ -496,7 +494,7 @@ async function selectCaseGroup(group: AutomationCaseGroup) {
     for (const requestID of coverage.requestIDs) {
       for (const entry of catalogCases.value[requestID] ?? []) selected.add(entry.id)
     }
-    selectedCaseIDs.value = [...selected]
+    updateSelection([...selected])
   } catch (cause) {
     if (!signal.aborted) {
       failedCaseGroup.value = group
@@ -560,6 +558,7 @@ function editorConfig(plan?: SavedWorkbenchPlan) {
   }
 }
 const config = ref(editorConfig(props.plan))
+const initialConfig = editorConfig(props.plan)
 const dimensionOptions = (
   ["model", "pricing", "gateway", "sichen"] as const
 ).map((value) => ({ value, label: t(`workbench_schedule.dimension_${value}`) }))
@@ -602,15 +601,21 @@ const allChoices = computed(() =>
 )
 const selectedCaseIDs = ref<string[]>(props.plan?.config?.selectedCaseIDs ?? [])
 const missingSelectedCases = computed(() => {
-  if (catalogLoading.value || catalogError.value) return []
+  if (planLoading.value || catalogLoading.value || catalogError.value) return []
   const available = new Set(allChoices.value.map(({ entry }) => entry.id))
   return selectedCaseIDs.value.filter((id) => !available.has(id))
 })
 let initializedSelection = !!props.plan?.config?.selectedCaseIDs
+let selectionEdited = false
+function updateSelection(ids: string[]) {
+  selectionEdited = true
+  initializedSelection = true
+  selectedCaseIDs.value = ids
+}
 watch(
-  [allChoices, catalogLoading],
-  ([choices, loading]) => {
-    if (loading || initializedSelection || !choices.length) return
+  [allChoices, catalogLoading, planLoading],
+  ([choices, loading, verifying]) => {
+    if (loading || verifying || initializedSelection || !choices.length) return
     initializedSelection = true
     const current = plan.value
     if (!current) return
@@ -659,7 +664,7 @@ const selectedTarget = computed(() => {
 const minutes = ref(rule.value?.type === "interval" ? rule.value.minutes : 30)
 const time = ref(rule.value && rule.value.type !== "interval" ? rule.value.time : "09:00")
 const weekday = ref(rule.value?.type === "weekly" ? rule.value.weekday : 1)
-const timezone = computed(() =>
+const timezone = ref(
   rule.value && rule.value.type !== "interval"
     ? rule.value.timezone
     : Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -690,61 +695,109 @@ const environmentID = ref(
     : (props.plan?.environmentID ?? "")
 )
 
+function scheduleFields(currentPlan?: SavedWorkbenchPlan, currentSchedule?: AutomationSchedule) {
+  const fallback = currentSchedule?.rule ?? currentSchedule?.draftRule
+  return {
+    rule: {
+      type: currentSchedule?.rule?.type ?? ("off" as const),
+      draftType: fallback?.type ?? ("interval" as const),
+      minutes: fallback?.type === "interval" ? fallback.minutes : 30,
+      time: fallback && fallback.type !== "interval" ? fallback.time : "09:00",
+      weekday: fallback?.type === "weekly" ? fallback.weekday : 1,
+      timezone: fallback && fallback.type !== "interval"
+        ? fallback.timezone
+        : Intl.DateTimeFormat().resolvedOptions().timeZone,
+    },
+    environmentID: currentSchedule
+      ? (currentSchedule.environmentID ?? "")
+      : (currentPlan?.environmentID ?? ""),
+  }
+}
+const initialScheduleFields = scheduleFields(props.plan, props.schedule)
+
+// Verification can finish after editing begins. Only replace untouched fields.
+function mergeUnedited<T extends object>(current: T, initial: T, latest: T): T {
+  return {
+    ...latest,
+    ...Object.fromEntries(
+      Object.entries(current).filter(([key, value]) => !isEqual(value, initial[key as keyof T]))
+    ),
+  }
+}
+
+let catalogLoad = 0
+async function loadSelectedCatalog(selection: ReturnType<typeof catalogSelection>) {
+  if (nativeCases) return
+  const load = ++catalogLoad
+  catalogLoading.value = true
+  catalogError.value = ""
+  try {
+    const pending = preparedCatalog
+    preparedCatalog = undefined
+    const result = await (pending ?? fetchCatalog(...selection))
+    if (catalogController.signal.aborted || load !== catalogLoad) return
+    applyCatalog(result, selection[1])
+    catalogComplete.value = selection[1] === undefined
+    catalogReady.value = true
+  } catch (cause) {
+    if (!catalogController.signal.aborted && load === catalogLoad)
+      catalogError.value = (cause as Error).message || t("workbench.load_failed")
+  } finally {
+    if (!catalogController.signal.aborted && load === catalogLoad)
+      catalogLoading.value = false
+  }
+}
+
 async function loadCatalog() {
   const verify = planLoading.value || !!planError.value
   if (nativeCases && !verify) return
-  catalogLoading.value = true
-  catalogError.value = ""
   planLoading.value = verify
   planError.value = ""
   const signal = catalogController.signal
+  const initial: ReturnType<typeof catalogSelection> = selectionEdited
+    ? [[...new Set(selectedChoices.value.map(({ requestID }) => requestID))],
+        { type: "selection", caseIDs: selectedCaseIDs.value }]
+    : catalogSelection(plan.value)
+  let catalog = loadSelectedCatalog(initial)
   try {
-    const initial = catalogSelection(plan.value)
-    const catalog = nativeCases ? undefined : fetchCatalog(...initial).then(
-      (result) => ({ result } as const),
-      (error: unknown) => ({ error } as const)
-    )
     if (verify && props.plan && props.verifyPlan) {
       const verified = await props.verifyPlan(props.plan.id, signal)
       if (signal.aborted) return
       plan.value = verified.plan
       schedule.value = verified.schedule
-      config.value = editorConfig(verified.plan)
-      type.value = verified.schedule?.rule?.type ?? "off"
-      const fallback = rule.value
-      draftType.value = fallback?.type ?? "interval"
-      minutes.value = fallback?.type === "interval" ? fallback.minutes : 30
-      time.value = fallback && fallback.type !== "interval" ? fallback.time : "09:00"
-      weekday.value = fallback?.type === "weekly" ? fallback.weekday : 1
-      environmentID.value = verified.schedule
-        ? (verified.schedule.environmentID ?? "")
-        : (verified.plan.environmentID ?? "")
-      selectedCaseIDs.value = verified.plan.config?.selectedCaseIDs ?? []
-      initializedSelection = verified.plan.config?.selectedCaseIDs !== undefined
-      planLoading.value = false
-    }
-    if (catalog) {
-      const current = catalogSelection(plan.value)
-      const outcome = JSON.stringify(initial) === JSON.stringify(current)
-        ? await catalog
-        : { result: await fetchCatalog(...current) }
-      if (signal.aborted) return
-      if ("error" in outcome) throw outcome.error
-      applyCatalog(outcome.result, current[1])
-      catalogComplete.value = current[1] === undefined
+      config.value = mergeUnedited(config.value, initialConfig, editorConfig(verified.plan))
+      const fields = mergeUnedited({
+        rule: {
+          type: type.value,
+          draftType: draftType.value,
+          minutes: minutes.value,
+          time: time.value,
+          weekday: weekday.value,
+          timezone: timezone.value,
+        },
+        environmentID: environmentID.value,
+      }, initialScheduleFields, scheduleFields(verified.plan, verified.schedule))
+      type.value = fields.rule.type
+      draftType.value = fields.rule.draftType
+      minutes.value = fields.rule.minutes
+      time.value = fields.rule.time
+      weekday.value = fields.rule.weekday
+      timezone.value = fields.rule.timezone
+      environmentID.value = fields.environmentID
+      if (!selectionEdited && !selectingCaseGroup.value) {
+        selectedCaseIDs.value = verified.plan.config?.selectedCaseIDs ?? []
+        initializedSelection = verified.plan.config?.selectedCaseIDs !== undefined
+        const current = catalogSelection(verified.plan)
+        if (!isEqual(initial, current)) catalog = loadSelectedCatalog(current)
+      }
     }
   } catch (cause) {
-    if (!signal.aborted) {
-      const message = (cause as Error).message || t("workbench.load_failed")
-      if (planLoading.value) planError.value = message
-      else catalogError.value = message
-    }
+    if (!signal.aborted)
+      planError.value = (cause as Error).message || t("workbench.load_failed")
   } finally {
-    if (!signal.aborted) {
-      planLoading.value = false
-      catalogLoading.value = false
-    }
+    if (!signal.aborted) planLoading.value = false
   }
+  await catalog
 }
 onMounted(loadCatalog)
 

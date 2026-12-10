@@ -98,11 +98,41 @@ export async function loadAutomationOverview() {
   return takeWorkbenchPageData("/automation")
 }
 
-export function prepareAutomationReports() {
+export async function loadAIAccessPageData(query: { tab?: unknown } = {}) {
+  await prepareWorkbenchPage("/ai-access", query)
+  return takeWorkbenchPageData("/ai-access")
+}
+
+const reportSnapshots = new WeakMap<Promise<WorkbenchReport[]>, WorkbenchReport[]>()
+let preparedReports: { request: Promise<WorkbenchReport[]>; controller: AbortController } | undefined
+
+function requestAutomationReports(signal?: AbortSignal) {
   const request = import("./workbench-mcp").then(({ workbenchMcpAPI }) =>
-    workbenchMcpAPI<WorkbenchReport[]>("automation/reports")
+    signal
+      ? workbenchMcpAPI<WorkbenchReport[]>("automation/reports", undefined, signal)
+      : workbenchMcpAPI<WorkbenchReport[]>("automation/reports")
   )
-  // The reports panel handles failures once it mounts and consumes the request.
-  void request.catch(() => {})
+  void request.then((reports) => reportSnapshots.set(request, reports), () => {})
   return request
+}
+
+export function prefetchAutomationReports() {
+  if (visited.has("/automation") || preparedReports) return
+  const controller = new AbortController()
+  preparedReports = { request: requestAutomationReports(controller.signal), controller }
+}
+
+export function clearPreparedAutomationReports() {
+  preparedReports?.controller.abort()
+  preparedReports = undefined
+}
+
+export function prepareAutomationReports() {
+  const request = preparedReports?.request ?? requestAutomationReports()
+  preparedReports = undefined
+  return request
+}
+
+export function getPreparedAutomationReports(request?: Promise<WorkbenchReport[]>) {
+  return request ? reportSnapshots.get(request) : undefined
 }

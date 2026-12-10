@@ -62,7 +62,8 @@
     />
     <WorkbenchReports
       kind="automation"
-      :initial-request="route.meta?.automationReports"
+      :initial-request="initialReportRequest"
+      :initial-data="initialReports"
       @summaries="backendReports = $event"
       @loaded="checkingRunStatus = false"
     />
@@ -93,7 +94,7 @@ import {
 import WorkbenchState from "~/components/workbench/State.vue"
 import IconArrowLeft from "~icons/lucide/arrow-left"
 import { useI18n } from "~/composables/i18n"
-import { loadAutomationOverview, takeWorkbenchPageData } from "~/helpers/workbench-page-data"
+import { getPreparedAutomationReports, loadAutomationOverview, takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 
 provideWorkbenchLive()
 const HttpTestRunner = defineAsyncComponent(() =>
@@ -105,8 +106,11 @@ const route = useRoute(),
   tabs = useService(WorkspaceTabsService)
 const { reports, ready } = useWorkbenchReports()
 const initialOverview = ref(takeWorkbenchPageData("/automation"))
-const backendReports = ref<WorkbenchReport[]>([])
-const checkingRunStatus = ref(workbenchSchedulesAvailable())
+const initialReportRequest = route.meta?.automationReports
+const initialReports = getPreparedAutomationReports(initialReportRequest)
+if (route.meta) route.meta.automationReports = undefined
+const backendReports = ref<WorkbenchReport[]>(initialReports ?? [])
+const checkingRunStatus = ref(workbenchSchedulesAvailable() && !initialReports)
 const runTabs = computed(() =>
   tabs
     .getActiveTabs()

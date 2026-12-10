@@ -2927,6 +2927,7 @@
     "view": "查看结果"
   },
   "workbench_mcp": {
+    "page_number": "第 {page} 页",
     "manage_connection": "管理连接",
     "require_approval": "需要审批",
     "direct_notice": "关闭后，所有新增、修改和删除（包括文档变更）都将直接执行并保留变更记录。",

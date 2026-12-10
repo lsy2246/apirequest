@@ -30,6 +30,7 @@
     "view": "查看結果"
   },
   "workbench_mcp": {
+    "page_number": "第 {page} 頁",
     "description": "透過 MCP 連接外部 AI，管理工作區設定與變更。",
     "manage_connection": "管理連線",
     "require_approval": "需要核准",

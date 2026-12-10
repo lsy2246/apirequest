@@ -2927,6 +2927,7 @@
     "view": "View result"
   },
   "workbench_mcp": {
+    "page_number": "Page {page}",
     "manage_connection": "Manage connection",
     "require_approval": "Require approval",
     "direct_notice": "When off, all new changes, including creates, edits, deletions and documentation changes, apply immediately and are recorded.",

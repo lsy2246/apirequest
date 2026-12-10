@@ -8,6 +8,10 @@
         class="workbench-nav-link"
         :class="{ selected: isSelected(item.to) }"
         :aria-current="isSelected(item.to) ? 'page' : undefined"
+        @pointerenter="prepareNavigation(item.to)"
+        @focus="prepareNavigation(item.to)"
+        @pointerleave="clearPreparedAutomationReports"
+        @blur="clearPreparedAutomationReports"
       >
         <component :is="item.icon" class="h-[19px] w-[19px]" />
         <span>{{ t(item.label) }}</span>
@@ -27,10 +31,15 @@ import { useWorkbenchNavigation } from "~/composables/workbenchNavigation";
 import WorkbenchLiveUpdates from "~/components/workbench/LiveUpdates.vue";
 import { isLocalWorkbench } from "~/platform";
 import { subscribeWorkbench } from "~/services/workbench-realtime.service";
+import { clearPreparedAutomationReports, prefetchAutomationReports } from "~/helpers/workbench-page-data"
 
 const { t, locale } = useFullI18n()
 const colorMode = useColorMode()
 const route = useRoute()
+const prepareNavigation = (path: string) => {
+  if (import.meta.env.VITE_WORKBENCH_WEB && path === "/automation" && route.path !== path)
+    prefetchAutomationReports()
+}
 const liveSource = computed(() =>
   route.path.startsWith("/capture") ? "capture" : "backend"
 )
@@ -40,7 +49,10 @@ onMounted(() => {
   // Keep one shared owner connection across page navigation, without fetching data.
   stopLiveConnection = subscribeWorkbench("backend", [], () => {})
 })
-onBeforeUnmount(() => stopLiveConnection?.())
+onBeforeUnmount(() => {
+  stopLiveConnection?.()
+  clearPreparedAutomationReports()
+})
 const { navigation } = useWorkbenchNavigation()
 const visibleItems = computed(() =>
   navigation.value.filter(({ visible }) => visible)

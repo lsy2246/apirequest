@@ -1,4 +1,6 @@
 import type { AutomationConfig } from "@apirequest/data"
+import type { RemoteCollectionIndex } from "./remote-collections"
+import type { RequestCaseSummary } from "./request-cases/automation"
 import { serviceLimitMessage } from "./service-limit-error"
 import { platform } from "~/platform"
 
@@ -59,6 +61,29 @@ export type AutomationSchedule = {
   rule: AutomationScheduleRule | null
   draftRule?: AutomationScheduleRule | null
   nextRunAt: number | null
+}
+
+export type AutomationCaseCatalog = {
+  index: RemoteCollectionIndex
+  cases: Record<string, RequestCaseSummary[]>
+  revisions: Record<string, number>
+  coverage?: { folderIDs: string[]; requestIDs: string[] }
+  truncated?: boolean
+}
+
+export function automationCatalogSelection(plan?: SavedWorkbenchPlan) {
+  const selectedRequestIDs =
+    plan?.config?.selectedRequestIDs ?? Object.keys(plan?.config?.requestCases ?? {})
+  const caseIDs = plan?.config?.selectedCaseIDs
+  const scope = plan && !selectedRequestIDs.length && caseIDs === undefined
+    ? undefined
+    : { type: "selection" as const, caseIDs }
+  return [selectedRequestIDs, scope] as const
+}
+
+export function loadAutomationCaseCatalog(plan: SavedWorkbenchPlan, signal: AbortSignal) {
+  const [selectedRequestIDs, scope] = automationCatalogSelection(plan)
+  return workbenchMcpAPI<AutomationCaseCatalog>("request-cases/catalog", { selectedRequestIDs, scope }, signal)
 }
 
 export const workbenchSchedulesAvailable = () =>

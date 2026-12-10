@@ -357,3 +357,16 @@ it("offers a decision before resuming an interrupted report with an unknown requ
     choice: "skip",
   })
 })
+
+it("renders prepared reports on the first render and still accepts later server refreshes", async () => {
+  const target = mount(Reports, { kind: "automation", initialData: [report] })
+  const row = target.querySelector('.report-open')!
+  expect(row.textContent).toContain(report.name)
+  expect(target.querySelector('[aria-busy="true"]')).toBeNull()
+  expect(mocks.api).not.toHaveBeenCalled()
+  mocks.api.mockResolvedValue([{ ...report, name: "Updated report" }])
+  await mocks.refresh?.()
+  await nextTick()
+  expect(target.querySelector('.report-open')).toBe(row)
+  expect(row.textContent).toContain("Updated report")
+})

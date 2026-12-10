@@ -11,6 +11,34 @@
           </p>
         </div>
       </header>
+      <nav
+        class="mb-3 flex flex-wrap gap-1 border-b border-divider"
+        :aria-label="t('workbench_mcp.title')"
+      >
+        <button
+          v-for="tab in views"
+          :key="tab.id"
+          type="button"
+          :aria-pressed="view === tab.id"
+          class="flex items-center gap-2 border-b-2 px-3 py-2 font-medium"
+          :class="
+            view === tab.id
+              ? 'border-accent text-secondaryDark'
+              : 'border-transparent text-secondaryLight hover:text-secondaryDark'
+          "
+          @pointerenter="prepareView(tab.id)"
+          @focus="prepareView(tab.id)"
+          @click="view = tab.id"
+        >
+          {{ t(tab.label) }}
+          <span
+            v-if="tab.id === 'pending' && pendingCount"
+            class="rounded bg-primary px-2 py-0.5 text-tiny text-accent"
+          >
+            {{ pendingCount }}
+          </span>
+        </button>
+      </nav>
       <div
         v-if="error"
         role="alert"
@@ -149,32 +177,6 @@
           </details>
         </div>
       </section>
-      <nav
-        class="mb-3 flex flex-wrap gap-1 border-b border-divider"
-        :aria-label="t('workbench_mcp.title')"
-      >
-        <button
-          v-for="tab in views"
-          :key="tab.id"
-          type="button"
-          :aria-pressed="view === tab.id"
-          class="flex items-center gap-2 border-b-2 px-3 py-2 font-medium"
-          :class="
-            view === tab.id
-              ? 'border-accent text-secondaryDark'
-              : 'border-transparent text-secondaryLight hover:text-secondaryDark'
-          "
-          @click="view = tab.id"
-        >
-          {{ t(tab.label) }}
-          <span
-            v-if="tab.id === 'pending' && pendingCount"
-            class="rounded bg-primary px-2 py-0.5 text-tiny text-accent"
-          >
-            {{ pendingCount }}
-          </span>
-        </button>
-      </nav>
       <section
         v-if="view === 'pending' || view === 'changes'"
         class="rounded-lg border border-divider bg-primary"
@@ -218,12 +220,12 @@
           {{ t("workbench_mcp.batch_result", batchResult) }}
         </p>
         <WorkbenchState
-          v-if="listLoading && !visibleProposals.length"
+          v-if="!currentList.loaded && !listError"
           kind="loading"
           :title="t('state.loading')"
         />
         <WorkbenchState
-          v-else-if="listError"
+          v-else-if="listError && !currentList.loaded"
           kind="error"
           :title="t('workbench.load_failed')"
           :description="t('workbench.load_failed_description')"
@@ -235,8 +237,11 @@
             @click="refreshList()"
           />
         </WorkbenchState>
+        <p v-if="listError && currentList.loaded" role="alert" class="px-4 pb-3 text-red-500">
+          {{ t("workbench.refresh_failed") }} · {{ listError }}
+        </p>
         <WorkbenchState
-          v-else-if="!visibleProposals.length"
+          v-if="currentList.loaded && !visibleProposals.length"
           :title="
             t(
               view === 'pending'
@@ -246,7 +251,8 @@
           "
         />
         <div
-          v-else
+          v-else-if="currentList.loaded"
+          ref="proposalListElement"
           tabindex="0"
           :aria-label="t('workbench_mcp.proposals')"
           class="max-h-[min(55vh,32rem)] divide-y divide-divider overflow-y-auto overscroll-contain border-t border-divider"
@@ -384,7 +390,7 @@
           </details>
         </div>
         <div
-          v-if="nextCursor && !listError"
+          v-if="view === 'pending' && nextCursor && !listError"
           class="border-t border-divider px-4 py-2"
         >
           <HoppButtonSecondary
@@ -394,8 +400,27 @@
             @click="refreshList(true)"
           />
         </div>
+        <div
+          v-if="view === 'changes' && currentList.loaded"
+          class="flex items-center justify-end gap-3 border-t border-divider px-4 py-2"
+          data-testid="changes-pagination"
+        >
+          <HoppButtonSecondary
+            :label="t('workbench.previous_page')"
+            :disabled="busy || listLoading || changesPage === 0"
+            outline
+            @click="refreshList(false, 'changes', changesPage - 1)"
+          />
+          <span aria-live="polite">{{ t("workbench_mcp.page_number", { page: changesPage + 1 }) }}</span>
+          <HoppButtonSecondary
+            :label="t('workbench.next_page')"
+            :disabled="busy || listLoading || !nextCursor"
+            outline
+            @click="refreshList(false, 'changes', changesPage + 1)"
+          />
+        </div>
       </section>
-      <template v-else-if="view === 'configs'">
+      <div v-show="view === 'configs'">
         <WorkbenchSelect
           v-model="planKind"
           :label="t('workbench_mcp.saved_plans')"
@@ -407,14 +432,18 @@
           "
           class="mb-3 w-56 max-w-full"
         />
-        <WorkbenchSavedPlans
-          :key="planKind"
-          :kind="planKind"
-          :initial-data="planKind === 'automation' ? initialState?.plans : undefined"
-          class="max-h-[min(55vh,32rem)] overflow-y-auto overscroll-contain"
-          hide-heading
-        />
-      </template>
+        <!-- Prepare the list behind the tab and retain its live subscription. -->
+        <KeepAlive>
+          <WorkbenchSavedPlans
+            :key="planKind"
+            :kind="planKind"
+            :initial-data="planKind === 'automation' ? initialState?.plans : undefined"
+            :load-initial-data="loadInitialPlans.bind(null, planKind)"
+            class="max-h-[min(55vh,32rem)] overflow-y-auto overscroll-contain"
+            hide-heading
+          />
+        </KeepAlive>
+      </div>
       <HoppSmartConfirmModal
         :show="confirmDirect"
         :title="t('workbench_mcp.direct_notice')"
@@ -440,12 +469,13 @@ import {
 import WorkbenchPage from "~/components/workbench/Page.vue"
 import WorkbenchState from "~/components/workbench/State.vue"
 import WorkbenchSelect from "~/components/workbench/Select.vue"
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue"
+import WorkbenchLoadingRows from "~/components/workbench/LoadingRows.vue"
+import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { useRoute } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import { platform } from "~/platform"
 import { useClipboard } from "~/composables/clipboard"
-import { takeWorkbenchPageData, type AIAccessState } from "~/helpers/workbench-page-data"
+import { loadAIAccessPageData, takeWorkbenchPageData, type AIAccessState } from "~/helpers/workbench-page-data"
 import {
   workbenchMcpAPI,
   type McpProposal,
@@ -455,7 +485,12 @@ import {
 import IconChevronRight from "~icons/lucide/chevron-right"
 import IconCopy from "~icons/lucide/copy"
 import IconCheck from "~icons/lucide/check"
-const WorkbenchSavedPlans = defineAsyncComponent(() => import("~/components/workbench/SavedPlans.vue"))
+const WorkbenchSavedPlans = defineAsyncComponent({
+  loader: () => import("~/components/workbench/SavedPlans.vue")
+    .then(({ default: component }) => component),
+  loadingComponent: WorkbenchLoadingRows,
+  delay: 0,
+})
 const { copy: copyToClipboard, copied, copying } = useClipboard()
 const live = provideWorkbenchLive()
 const t = useI18n()
@@ -468,6 +503,22 @@ const views = [
 const planKinds = ["automation", "load_test", "websocket"] as const
 const route = useRoute()
 const initialState = takeWorkbenchPageData("/ai-access")
+const initialRequest = initialState || platform.localDesktop ? undefined : loadAIAccessPageData(route.query)
+// Each panel reports preparation failures through its existing retry UI.
+void initialRequest?.catch(() => {})
+let preparedState = initialRequest
+type PlanKind = (typeof planKinds)[number]
+let initialPlansRequest = route.query.tab === "configs"
+  ? initialRequest?.then((data) => data?.plans)
+  : undefined
+void initialPlansRequest?.catch(() => {})
+
+function loadInitialPlans(kind: PlanKind) {
+  if (kind !== "automation") return Promise.resolve(undefined)
+  const request = initialPlansRequest
+  initialPlansRequest = undefined
+  return request ?? Promise.resolve(undefined)
+}
 const view = ref(views.find(({ id }) => id === route.query.tab)?.id ?? "connect")
 watch(() => route.query.tab, (tab) => {
   if (route.path !== "/ai-access") return
@@ -486,10 +537,44 @@ const enabled = ref(initialState?.enabled ?? false),
 const guide = ref<unknown>(initialState?.guide)
 const pendingCount = ref(initialState?.pendingCount ?? 0)
 const initialProposals = initialState?.proposals?.view === view.value ? initialState.proposals.page : undefined
-const visibleProposals = ref<McpProposalSummary[]>(initialProposals?.items ?? [])
-const nextCursor = ref<string | null>(initialProposals?.nextCursor ?? null)
-const listLoading = ref(!initialProposals)
-const listError = ref("")
+type ProposalView = "pending" | "changes"
+const proposalLists = reactive({
+  pending: {
+    items: [] as McpProposalSummary[],
+    nextCursor: null as string | null,
+    loaded: false,
+    loading: false,
+    error: "",
+  },
+  changes: {
+    items: [] as McpProposalSummary[],
+    nextCursor: null as string | null,
+    loaded: false,
+    loading: false,
+    error: "",
+  },
+})
+if (initialState?.proposals) {
+  const { view, page } = initialState.proposals
+  Object.assign(proposalLists[view], page, { loaded: true })
+}
+const currentList = computed(() => proposalLists[view.value === "changes" ? "changes" : "pending"])
+const visibleProposals = computed(() => currentList.value.items)
+const nextCursor = computed(() => currentList.value.nextCursor)
+const listLoading = computed(() => currentList.value.loading)
+const listError = computed(() => currentList.value.error)
+const listRequests = new Map<ProposalView, Promise<void>>()
+const listSequences = { pending: 0, changes: 0 }
+const changesPage = ref(0)
+const changesCursors: (string | undefined)[] = [undefined]
+const proposalListElement = ref<HTMLElement>()
+const preparedLists = new Map<ProposalView, Promise<McpProposalPage | undefined>>()
+if (initialRequest && (view.value === "pending" || view.value === "changes")) {
+  const tab = view.value
+  const request = initialRequest.then((data) => data?.proposals?.view === tab ? data.proposals.page : undefined)
+  void request.catch(() => {})
+  preparedLists.set(tab, request)
+}
 const openProposalID = ref<string>()
 const proposalDetail = ref<McpProposal>()
 const detailError = ref("")
@@ -498,8 +583,8 @@ const batchResult = ref<{ applied: number; unconfirmed: number }>()
 const controller = new AbortController()
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
 let alive = true
+let stateRequest: Promise<void> | undefined
 let refreshSequence = 0
-let listSequence = 0
 let detailSequence = 0
 
 function closeDetail() {
@@ -534,62 +619,78 @@ function togglePreview(id: string, event: Event) {
   else if (openProposalID.value === id) closeDetail()
 }
 
-async function refreshList(append = false) {
-  if (
-    (view.value !== "pending" && view.value !== "changes") ||
-    (append && (listLoading.value || !nextCursor.value))
-  )
-    return
-  const sequence = ++listSequence
-  const query = new URLSearchParams({ view: view.value })
-  if (append && nextCursor.value) query.set("cursor", nextCursor.value)
-  listLoading.value = true
-  listError.value = ""
-  try {
-    const page = await workbenchMcpAPI<McpProposalPage>(
-      `proposals?${query}`,
-      undefined,
-      controller.signal
-    )
-    if (!alive || sequence !== listSequence) return
-    if (append) {
-      const loadedIDs = new Set(visibleProposals.value.map((entry) => entry.id))
-      visibleProposals.value.push(
-        ...page.items.filter((entry) => !loadedIDs.has(entry.id))
+function refreshList(append = false, selectedView = view.value, pageIndex = changesPage.value): Promise<void> {
+  if (selectedView !== "pending" && selectedView !== "changes") return Promise.resolve()
+  const list = proposalLists[selectedView]
+  const existing = listRequests.get(selectedView)
+  if (existing) return existing
+  if (append && !list.nextCursor) return Promise.resolve()
+  if (selectedView === "changes" && (pageIndex < 0 || pageIndex > changesPage.value + 1)) return Promise.resolve()
+  let cursor: string | null | undefined
+  if (selectedView === "changes")
+    cursor = pageIndex > changesPage.value ? list.nextCursor : changesCursors[pageIndex]
+  else if (append) cursor = list.nextCursor
+  if (selectedView === "changes" && pageIndex > 0 && !cursor) return Promise.resolve()
+  const sequence = ++listSequences[selectedView]
+  const query = new URLSearchParams({ view: selectedView })
+  if (cursor) query.set("cursor", cursor)
+  const prepared = preparedLists.get(selectedView)
+  preparedLists.delete(selectedView)
+  list.loading = true
+  list.error = ""
+  const request = (async () => {
+    try {
+      const page = (await prepared) ?? await workbenchMcpAPI<McpProposalPage>(
+        `proposals?${query}`,
+        undefined,
+        controller.signal
       )
-    } else {
-      visibleProposals.value = page.items
-      if (openProposalID.value) {
-        const entry = page.items.find(
-          (item) => item.id === openProposalID.value
-        )
-        if (!entry) closeDetail()
-        else if (
-          proposalDetail.value &&
-          proposalDetail.value.status !== entry.status
-        )
-          void loadDetail(entry.id)
+      if (!alive || sequence !== listSequences[selectedView]) return
+      if (selectedView === "changes") {
+        if (changesPage.value !== pageIndex && view.value === "changes") {
+          closeDetail()
+          if (proposalListElement.value) proposalListElement.value.scrollTop = 0
+        }
+        changesPage.value = pageIndex
+        changesCursors[pageIndex] = cursor ?? undefined
+        changesCursors.splice(pageIndex + 1)
+      }
+      if (append) {
+        const loadedIDs = new Set(list.items.map((entry) => entry.id))
+        list.items.push(...page.items.filter((entry) => !loadedIDs.has(entry.id)))
+      } else {
+        list.items = page.items
+        if (view.value === selectedView && openProposalID.value) {
+          const entry = page.items.find((item) => item.id === openProposalID.value)
+          if (!entry) closeDetail()
+          else if (proposalDetail.value && proposalDetail.value.status !== entry.status)
+            void loadDetail(entry.id)
+        }
+      }
+      list.nextCursor = page.nextCursor
+      list.loaded = true
+    } catch (e) {
+      if (alive && sequence === listSequences[selectedView]) list.error = (e as Error).message
+    } finally {
+      if (sequence === listSequences[selectedView]) {
+        list.loading = false
+        listRequests.delete(selectedView)
       }
     }
-    nextCursor.value = page.nextCursor
-  } catch (e) {
-    if (alive && sequence === listSequence)
-      listError.value = (e as Error).message
-  } finally {
-    if (alive && sequence === listSequence) listLoading.value = false
-  }
+  })()
+  listRequests.set(selectedView, request)
+  return request
 }
 
-watch(view, (_, previous) => {
-  if (previous === "configs" && initialState) initialState.plans = undefined
-  listSequence++
+function prepareView(tab: typeof view.value) {
+  if ((tab === "pending" || tab === "changes") && !proposalLists[tab].loaded)
+    void refreshList(false, tab)
+}
+
+watch(view, () => {
   closeDetail()
-  visibleProposals.value = []
-  nextCursor.value = null
-  listError.value = ""
   void refreshVisibleView()
 })
-watch(planKind, () => { if (initialState) initialState.plans = undefined })
 
 function scheduleExpiry(state: AIAccessState) {
   clearTimeout(expiryTimer)
@@ -607,11 +708,18 @@ function scheduleExpiry(state: AIAccessState) {
     )
 }
 
-const refreshState = async () => {
+const refreshState = (): Promise<void> => {
+  if (stateRequest) return stateRequest
+  stateRequest = readState().finally(() => { stateRequest = undefined })
+  return stateRequest
+}
+const readState = async () => {
   const sequence = ++refreshSequence
   if (!loaded.value) loading.value = true
   try {
-    const state = await workbenchMcpAPI<AIAccessState>("state", undefined, controller.signal)
+    const prepared = preparedState
+    preparedState = undefined
+    const state = (await prepared) ?? await workbenchMcpAPI<AIAccessState>("state", undefined, controller.signal)
     if (!alive || sequence !== refreshSequence) return
     enabled.value = state.enabled
     approvalRequired.value = state.approvalRequired !== false
@@ -630,8 +738,10 @@ const refreshState = async () => {
   }
 }
 const refresh = () => Promise.all([refreshState(), refreshList()])
-const refreshVisibleView = () =>
-  view.value === "connect" ? refreshState() : refreshList()
+const refreshVisibleView = () => {
+  if (!loaded.value) return refresh()
+  return view.value === "connect" ? refreshState() : refreshList()
+}
 const setApprovalPolicy = async (required: boolean) => {
   if (busy.value) return
   confirmDirect.value = false
@@ -692,8 +802,15 @@ const submitDecision = async (id: string, approve: boolean) => {
     { approve },
     controller.signal
   )
-  if (alive && view.value === "pending" && result.status !== "pending") {
-    visibleProposals.value = visibleProposals.value.filter(
+  if (!alive) return result
+  for (const tab of ["pending", "changes"] as const) {
+    listSequences[tab]++
+    listRequests.delete(tab)
+    preparedLists.delete(tab)
+    proposalLists[tab].loading = false
+  }
+  if (result.status !== "pending") {
+    proposalLists.pending.items = proposalLists.pending.items.filter(
       (proposal) => proposal.id !== id
     )
     if (openProposalID.value === id) closeDetail()
@@ -776,7 +893,15 @@ const clientConfig = computed(() => {
 })
 const copyConfig = () => copyToClipboard(clientConfig.value)
 if (initialState) scheduleExpiry(initialState)
-useWorkbenchLiveQuery(["ai"], refreshVisibleView, {
+useWorkbenchLiveQuery(["ai"], async () => {
+  const selectedView = view.value
+  const inFlight = selectedView === "pending" || selectedView === "changes"
+    ? listRequests.get(selectedView)
+    : stateRequest
+  // A server invalidation needs a new read after any tab-triggered request.
+  if (inFlight) await inFlight
+  if (alive && view.value === selectedView) await refreshVisibleView()
+}, {
   context: live,
   blocked: busy,
   immediate: true,

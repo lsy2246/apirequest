@@ -294,6 +294,7 @@ declare module 'vue' {
     WorkbenchFormFrame: typeof import('./components/workbench/FormFrame.vue')['default']
     WorkbenchLiveRuns: typeof import('./components/workbench/LiveRuns.vue')['default']
     WorkbenchLiveUpdates: typeof import('./components/workbench/LiveUpdates.vue')['default']
+    WorkbenchLoadingRows: typeof import('./components/workbench/LoadingRows.vue')['default']
     WorkbenchLoadTestPanel: typeof import('./components/workbench/LoadTestPanel.vue')['default']
     WorkbenchNotificationChannelPicker: typeof import('./components/workbench/NotificationChannelPicker.vue')['default']
     WorkbenchPage: typeof import('./components/workbench/Page.vue')['default']

@@ -134,8 +134,8 @@ export default <HoppModule>{
           (to.path !== "/automation" || automationOverview)) {
         const preparation = prepareWorkbenchPage(to.path, to.query)
           ?.catch((error) => console.error("Unable to prepare page data", error))
-        if (automationOverview) {
-          if (preparation) to.meta.automationReports = prepareAutomationReports()
+        if (automationOverview || to.path === "/ai-access") {
+          if (automationOverview && preparation) to.meta.automationReports = prepareAutomationReports()
           onBeforeRouteChangePromises.push(loadRouteLocation(to))
         } else if (preparation) {
           onBeforeRouteChangePromises.push(preparation)

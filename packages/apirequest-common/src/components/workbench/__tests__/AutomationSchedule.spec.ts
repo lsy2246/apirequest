@@ -51,7 +51,8 @@ vi.mock("~/composables/workbenchRequestCases", async () => {
     }),
   }
 })
-vi.mock("~/helpers/workbench-mcp", () => ({
+vi.mock("~/helpers/workbench-mcp", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/helpers/workbench-mcp")>()),
   workbenchMcpAPI: (path: string, ...args: unknown[]) =>
     path === "request-cases/catalog"
       ? mocks.catalog(path, ...args)
@@ -220,7 +221,7 @@ beforeEach(() => {
   mocks.scheduling = true
   mocks.api.mockResolvedValue({})
   mocks.catalog.mockImplementation(async () => ({
-    index: {},
+    index: { requests: [] },
     cases: mocks.caseData,
     revisions: {},
   }))
@@ -308,7 +309,7 @@ describe("hierarchical automation plan editor", () => {
     expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeTruthy()
   })
 
-  it("loads selected cases while verifying the plan and fetches again if selection changed", async () => {
+  it("allows editing and shows cases before verification, preserving edits when server selection changes", async () => {
     mocks.native = false
     const saved = {
       ...plan,
@@ -316,7 +317,7 @@ describe("hierarchical automation plan editor", () => {
     }
     const updated = {
       ...saved,
-      config: { ...saved.config, selectedCaseIDs: ["case-second"] },
+      config: { ...saved.config, iterations: 9, delay: 400, selectedCaseIDs: ["case-second"] },
     }
     let confirm!: (value: { plan: typeof updated }) => void
     const verifyPlan = vi.fn(() => new Promise<{ plan: typeof updated }>((resolve) => {
@@ -343,25 +344,96 @@ describe("hierarchical automation plan editor", () => {
     expect(dialog?.textContent).toContain("state.loading")
     const iterations = target.querySelector<HTMLInputElement>('input[name="iterations"]')!
     expect(iterations).toBeTruthy()
-    expect(iterations.matches(":disabled")).toBe(true)
+    expect(iterations.matches(":disabled")).toBe(false)
+    iterations.value = "6"
+    iterations.dispatchEvent(new Event("input"))
+    await vi.waitFor(() => expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeTruthy())
+    const selector = target.querySelector('[data-testid="automation-case-selector"]')
+    expect(target.textContent).not.toContain("state.loading")
+    await submit(target)
+    expect(mocks.api).not.toHaveBeenCalled()
 
     confirm({ plan: updated })
-    await vi.waitFor(() => expect(iterations.matches(":disabled")).toBe(false))
-    expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeNull()
+    await vi.waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2))
+    expect(iterations.value).toBe("6")
+    expect(target.querySelector<HTMLInputElement>('input[name="delay"]')!.value).toBe("400")
+    expect(target.querySelector('[data-testid="automation-case-selector"]')).toBe(selector)
     expect(target.querySelector('[role="dialog"]')).toBe(dialog)
     expect(mocks.catalog.mock.calls.map(([, { scope }]) => scope.caseIDs)).toEqual([
       ["case-first"],
       ["case-second"],
     ])
-    iterations.value = "6"
-    iterations.dispatchEvent(new Event("input"))
     await submit(target)
     expect(mocks.api).not.toHaveBeenCalled()
     finishCases()
-    await vi.waitFor(() => expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeTruthy())
+    await vi.waitFor(() => expect(target.querySelector('[data-testid="automation-case-selection-count"]')?.textContent?.trim()).toBe("1 / 2"))
     await submit(target)
     expect(mocks.api.mock.calls[0][1].config).toMatchObject({
-      selectedCaseIDs: ["case-second"], iterations: 6,
+      selectedCaseIDs: ["case-second"], iterations: 6, delay: 400,
+    })
+  })
+
+  it("reuses a prepared catalog without sending a second catalog request", async () => {
+    mocks.native = false
+    const target = mount({
+      plan,
+      initialCatalog: Promise.resolve({ index: { requests: [] }, cases: mocks.caseData, revisions: {} }),
+    })
+    await vi.waitFor(() => expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeTruthy())
+    expect(mocks.catalog).not.toHaveBeenCalled()
+  })
+
+  it("preserves case and schedule edits while a failed verification is retried", async () => {
+    mocks.native = false
+    const saved = {
+      ...plan,
+      config: { ...plan.config, selectedRequestIDs: ["request"], selectedCaseIDs: ["case-first"] },
+    }
+    let confirm!: (value: unknown) => void
+    let reject!: (cause: Error) => void
+    const verifyPlan = vi.fn()
+      .mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+      .mockImplementationOnce(() => new Promise((resolve) => { confirm = resolve }))
+    const target = mount({ plan: saved, verifyPlan })
+    await vi.waitFor(() => expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeTruthy())
+    const selector = target.querySelector('[data-testid="automation-case-selector"]')
+    await tickCheckbox(target, "automation_cases.select_loaded")
+    await choose(target, "workbench_schedule.rule", "daily")
+    await choose(target, "workbench_schedule.environment", "env")
+    reject(new Error("offline"))
+    await vi.waitFor(() => expect(target.textContent).toContain("offline"))
+    expect(target.querySelector('[data-testid="automation-case-selector"]')).toBe(selector)
+    await submit(target)
+    expect(mocks.api).not.toHaveBeenCalled()
+    Array.from(target.querySelectorAll("button"))
+      .find((button) => button.textContent === "action.retry")!.click()
+    confirm({ plan: { ...saved, config: { ...saved.config, selectedCaseIDs: ["case-second"] } },
+      schedule: { rule: { type: "interval", minutes: 60 }, environmentID: "" } })
+    await vi.waitFor(() => expect(target.textContent).not.toContain("offline"))
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1]).toMatchObject({
+      environmentID: "env",
+      rule: { type: "daily" },
+      config: { selectedCaseIDs: ["case-first", "case-second", "case-other"] },
+    })
+  })
+
+  it("discards a stale catalog response when verified selection starts a newer request", async () => {
+    mocks.native = false
+    const saved = { ...plan, config: { ...plan.config, selectedRequestIDs: ["request"], selectedCaseIDs: ["case-first"] } }
+    let finish!: (value: unknown) => void
+    mocks.catalog.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    mocks.catalog.mockResolvedValueOnce({ index: { requests: [] }, cases: { request: [mocks.caseData.request[1]] }, revisions: { request: 2 } })
+    const target = mount({
+      plan: saved,
+      verifyPlan: async () => ({ plan: { ...saved, config: { ...saved.config, selectedCaseIDs: ["case-second"] } } }),
+    })
+    await vi.waitFor(() => expect(target.querySelector('[data-testid="automation-case-selector"]')).toBeTruthy())
+    finish({ index: { requests: [] }, cases: { request: [mocks.caseData.request[0]] }, revisions: { request: 1 } })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1]).toMatchObject({
+      caseRevisions: { request: 2 }, config: { selectedCaseIDs: ["case-second"] },
     })
   })
 

@@ -6,10 +6,12 @@ import SavedPlans from "../SavedPlans.vue"
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   list: vi.fn(),
+  catalog: vi.fn(),
   navigate: vi.fn(),
   start: vi.fn(),
   refresh: undefined as undefined | (() => Promise<void>),
   verifyPlan: undefined as undefined | ((id: string, signal: AbortSignal) => Promise<unknown>),
+  initialCatalog: undefined as Promise<unknown> | undefined,
   reports: undefined as any,
 }))
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: mocks.navigate }) }))
@@ -29,6 +31,7 @@ vi.mock("~/composables/workbenchLive", () => ({
 }))
 vi.mock("~/helpers/workbench-mcp", () => ({
   listWorkbenchConfigs: mocks.list,
+  loadAutomationCaseCatalog: mocks.catalog,
   workbenchMcpAPI: mocks.api,
   workbenchSchedulesAvailable: () => true,
 }))
@@ -53,9 +56,10 @@ vi.mock("~/newstore/collections", () => ({
 }))
 vi.mock("../AutomationSchedule.vue", () => ({
   default: defineComponent({
-    props: ["verifyPlan"],
+    props: ["verifyPlan", "initialCatalog"],
     setup(props) {
       mocks.verifyPlan = props.verifyPlan
+      mocks.initialCatalog = props.initialCatalog
       return () => h("div", { role: "dialog" })
     },
   }),
@@ -155,13 +159,60 @@ beforeEach(() => {
   mocks.reports = ref([pausedReport])
   mocks.list.mockResolvedValue([plan])
   mocks.api.mockResolvedValue([])
+  mocks.catalog.mockResolvedValue({})
 })
 afterEach(() => {
   app?.unmount()
   app = undefined
   mocks.refresh = undefined
   mocks.verifyPlan = undefined
+  mocks.initialCatalog = undefined
   vi.clearAllMocks()
+})
+
+it("prepares cases on settings focus and hands the same request to the editor", async () => {
+  const target = mountPlans({ initialData: { plans: [plan], schedules: [] } })
+  const settings = Array.from(target.querySelectorAll("button")).find(
+    (button) => button.textContent === "workbench_schedule.settings"
+  )!
+  settings.dispatchEvent(new Event("focus"))
+  expect(mocks.catalog).toHaveBeenCalledExactlyOnceWith(plan, expect.any(AbortSignal))
+  settings.dispatchEvent(new Event("pointerenter"))
+  expect(mocks.catalog).toHaveBeenCalledOnce()
+  settings.click()
+  await nextTick()
+  expect(mocks.initialCatalog).toBe(mocks.catalog.mock.results[0].value)
+  settings.dispatchEvent(new Event("blur"))
+  expect(mocks.catalog.mock.calls[0][1].aborted).toBe(false)
+})
+
+it("cancels unused preparation when leaving settings and starts fresh on return", async () => {
+  const target = mountPlans({ initialData: { plans: [plan], schedules: [] } })
+  const settings = Array.from(target.querySelectorAll("button")).find(
+    (button) => button.textContent === "workbench_schedule.settings"
+  )!
+  settings.dispatchEvent(new Event("pointerenter"))
+  settings.dispatchEvent(new Event("pointerleave"))
+  expect(mocks.catalog.mock.calls[0][1].aborted).toBe(true)
+  settings.dispatchEvent(new Event("pointerenter"))
+  expect(mocks.catalog).toHaveBeenCalledTimes(2)
+})
+
+it("retains prepared cases across an unchanged list refresh and discards them when the plan changes", async () => {
+  const target = mountPlans({ initialData: { plans: [plan], schedules: [] } })
+  const settings = Array.from(target.querySelectorAll("button")).find(
+    (button) => button.textContent === "workbench_schedule.settings"
+  )!
+  settings.dispatchEvent(new Event("pointerenter"))
+  mocks.list.mockResolvedValueOnce(JSON.parse(JSON.stringify([plan])))
+  await mocks.refresh?.()
+  await nextTick()
+  expect(mocks.catalog.mock.calls[0][1].aborted).toBe(false)
+  settings.dispatchEvent(new Event("focus"))
+  expect(mocks.catalog).toHaveBeenCalledOnce()
+  mocks.list.mockResolvedValueOnce([{ ...plan, config: { ...plan.config, selectedCaseIDs: ["new-case"] } }])
+  await mocks.refresh?.()
+  expect(mocks.catalog.mock.calls[0][1].aborted).toBe(true)
 })
 
 it("shows the latest paused status but starts a new run from the plan", async () => {
@@ -289,6 +340,8 @@ it("replaces the static placeholder as soon as plans arrive and keeps the pendin
   await vi.waitFor(() => expect(target.textContent).toContain("workbench_schedule.settings"))
   expect(placeholder()).toBeNull()
   expect(target.textContent).not.toContain("workbench_schedule.next_run")
+  const summary = target.querySelector("h3 + p")!
+  const summaryClass = summary.className
 
   const settings = Array.from(target.querySelectorAll("button")).find(
     (button) => button.textContent === "workbench_schedule.settings"
@@ -304,6 +357,8 @@ it("replaces the static placeholder as soon as plans arrive and keeps the pendin
   await refresh
   await nextTick()
   expect(target.textContent).toContain("workbench_schedule.next_run")
+  expect(target.querySelector("h3 + p")).toBe(summary)
+  expect(summary.className).toBe(summaryClass)
   expect(mocks.list).not.toHaveBeenCalled()
 })
 

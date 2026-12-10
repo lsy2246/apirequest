@@ -24,21 +24,12 @@
         @click="scheduleEditor = {}"
       />
     </div>
-    <template v-if="initialLoading && !plans.length">
-      <div v-if="managePlans" role="status" aria-busy="true" data-testid="automation-plans-loading">
-        <span class="sr-only">{{ t("state.loading") }}</span>
-        <div
-          v-for="row in 2"
-          :key="row"
-          class="space-y-2 border-b border-dividerLight py-4"
-          aria-hidden="true"
-        >
-          <div class="h-4 w-36 rounded bg-primaryLight" />
-          <div class="h-3 w-52 max-w-full rounded bg-primaryLight" />
-        </div>
-      </div>
-      <WorkbenchState v-else kind="loading" :title="t('state.loading')" />
-    </template>
+    <WorkbenchLoadingRows
+      v-if="initialLoading && !plans.length"
+      :panel="false"
+      :kind="kind"
+      data-testid="automation-plans-loading"
+    />
     <WorkbenchState
       v-else-if="error && !plans.length"
       kind="error"
@@ -85,31 +76,30 @@
               : plan.name
           }}
         </h3>
-        <p
-          v-if="schedules[plan.id]?.nextRunAt"
-          class="mt-1 text-tiny text-secondaryLight"
-        >
-          {{
-            t("workbench_schedule.next_run", {
-              time: new Date(schedules[plan.id].nextRunAt!).toLocaleString(),
-            })
-          }}
-          · {{ scheduleEnvironment(schedules[plan.id].environmentID) }}
-        </p>
-        <p v-else class="mt-1 break-words text-xs text-secondaryLight">
-          {{
-            kind === "automation" && plan.config?.selectedCaseIDs
-              ? t("automation_cases.summary", {
-                  count: plan.config.selectedCaseIDs.length,
-                  iterations: plan.config.iterations ?? 1,
-                })
-              : kind === "automation"
-                ? t("ui_detail.plan_summary", {
-                    iterations: plan.config?.iterations ?? 1,
-                    delay: plan.config?.delay ?? 0,
+        <p class="mt-1 min-h-4 break-words text-xs text-secondaryLight">
+          <template v-if="schedules[plan.id]?.nextRunAt">
+            {{
+              t("workbench_schedule.next_run", {
+                time: new Date(schedules[plan.id].nextRunAt!).toLocaleString(),
+              })
+            }}
+            · {{ scheduleEnvironment(schedules[plan.id].environmentID) }}
+          </template>
+          <template v-else>
+            {{
+              kind === "automation" && plan.config?.selectedCaseIDs
+                ? t("automation_cases.summary", {
+                    count: plan.config.selectedCaseIDs.length,
+                    iterations: plan.config.iterations ?? 1,
                   })
-                : (plan.url ?? plan.name)
-          }}
+                : kind === "automation"
+                  ? t("ui_detail.plan_summary", {
+                      iterations: plan.config?.iterations ?? 1,
+                      delay: plan.config?.delay ?? 0,
+                    })
+                  : (plan.url ?? plan.name)
+            }}
+          </template>
         </p>
         <p
           v-if="kind === 'automation'"
@@ -150,6 +140,10 @@
           "
           :disabled="loading"
           outline
+          @pointerenter="prepareSettings(plan)"
+          @focus="prepareSettings(plan)"
+          @pointerleave="clearPreparedCatalog"
+          @blur="clearPreparedCatalog"
           @click="load(plan)"
         />
         <HoppButtonPrimary
@@ -191,6 +185,7 @@
         scheduleEditor.plan ? schedules[scheduleEditor.plan.id] : undefined
       "
       :verify-plan="verifyAutomationPlan"
+      :initial-catalog="scheduleEditor.catalog"
       @close="scheduleEditor = undefined"
       @saved="scheduleSaved"
     />
@@ -227,7 +222,9 @@
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
 import type { AutomationOverview } from "~/helpers/workbench-page-data"
 import WorkbenchState from "~/components/workbench/State.vue"
+import WorkbenchLoadingRows from "./LoadingRows.vue"
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from "vue"
+import { isEqual } from "lodash-es"
 import { useService } from "dioc/vue"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
 import IconWorkflow from "~icons/lucide/workflow"
@@ -237,9 +234,11 @@ import { useI18n } from "~/composables/i18n"
 import { useWorkbenchCollections } from "~/composables/workbenchCollections"
 import {
   listWorkbenchConfigs,
+  loadAutomationCaseCatalog,
   workbenchMcpAPI,
   workbenchSchedulesAvailable,
   type AutomationSchedule,
+  type AutomationCaseCatalog,
   type SavedWorkbenchPlan,
 } from "~/helpers/workbench-mcp"
 import { getRequestSelectionID } from "~/helpers/runner/selection"
@@ -411,7 +410,28 @@ const initialSchedules = props.initialData?.schedules
 const schedules = ref<Record<string, AutomationSchedule>>(Object.fromEntries(
   (Array.isArray(initialSchedules) ? initialSchedules : []).map((row) => [row.planID, row])
 ))
-const scheduleEditor = ref<{ plan?: SavedWorkbenchPlan }>()
+const scheduleEditor = shallowRef<{ plan?: SavedWorkbenchPlan; catalog?: Promise<AutomationCaseCatalog> }>()
+let preparedCatalog: {
+  plan: SavedWorkbenchPlan
+  catalog: Promise<AutomationCaseCatalog>
+  controller: AbortController
+} | undefined
+
+function clearPreparedCatalog() {
+  preparedCatalog?.controller.abort()
+  preparedCatalog = undefined
+}
+
+function prepareSettings(plan: SavedWorkbenchPlan) {
+  if (!automationScheduling || preparedCatalog?.plan === plan) return
+  clearPreparedCatalog()
+  const controller = new AbortController()
+  const catalog = loadAutomationCaseCatalog(plan, controller.signal)
+  preparedCatalog = { plan, catalog, controller }
+  void catalog.catch(() => {
+    if (preparedCatalog?.catalog === catalog) clearPreparedCatalog()
+  })
+}
 let schedulesReady = Array.isArray(initialSchedules)
 let pendingSchedules: Promise<void> | undefined
 const scheduleError = ref("")
@@ -479,6 +499,12 @@ const refresh = async () => {
       await listWorkbenchConfigs<SavedWorkbenchPlan>(props.kind, controller.signal)
     if (alive) {
       plans.value = rows
+      if (preparedCatalog) {
+        const preparedPlan = preparedCatalog.plan
+        const current = plans.value.find(({ id }) => id === preparedPlan.id)
+        if (current && isEqual(current, preparedCatalog.plan)) preparedCatalog.plan = current
+        else clearPreparedCatalog()
+      }
       error.value = ""
     }
   } catch (e) {
@@ -526,7 +552,10 @@ const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
     if (automationScheduling) return enqueuePlan(plan.id)
   } else if (loading.value) return
   else if (props.kind === "automation") {
-    scheduleEditor.value = { plan }
+    const catalog = preparedCatalog?.plan === plan ? preparedCatalog.catalog : undefined
+    if (catalog) preparedCatalog = undefined
+    else clearPreparedCatalog()
+    scheduleEditor.value = { plan, catalog }
     return
   }
   if (!immediately) loading.value = true
@@ -672,5 +701,6 @@ useWorkbenchLiveQuery(["plans"], refresh, {
 onBeforeUnmount(() => {
   alive = false
   controller.abort()
+  clearPreparedCatalog()
 })
 </script>
