@@ -260,7 +260,7 @@ export async function runTestRunnerGQLRequest(
   })
 
   const gqlRequest: HoppGQLRequest = {
-    v: 10,
+
     name: request.name,
     url: finalUrl,
     headers: Object.entries(finalHeaders).map(([key, value]) => ({

@@ -1,4 +1,4 @@
-import { restRequestPayload } from 'src/rest-request-payload';
+import { requestPayload } from 'src/request-payload';
 import {
   isGQLRequest,
   publicationID,
@@ -106,7 +106,7 @@ export function publishedRequestWithoutVariableValues(
   rawRequest: unknown,
   keys: ReadonlySet<string>,
 ) {
-  const request = restRequestPayload(rawRequest);
+  const request = requestPayload(rawRequest);
   if (
     !keys.size ||
     !request ||

@@ -105,8 +105,6 @@ export async function archiveNativeHistory(
   id: string,
   snapshot: HistoryResultSnapshot
 ) {
-  const policy = await nativeHistory<HistoryResultPolicy>({ type: "policy" })
-  if (!policy.enabled) return
   const { body, ...metadata } = snapshot
   const contentType =
     metadata.headers.find(({ key }) => key.toLowerCase() === "content-type")

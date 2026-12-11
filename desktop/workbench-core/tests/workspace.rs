@@ -45,21 +45,8 @@ fn archives_large_responses_and_protects_all_runs_of_an_excluded_request() {
     for (id, request) in [("a", "keep"), ("b", "keep"), ("c", "delete")] {
         workspace.add_history(&history(id, request, 1)).unwrap();
     }
-    assert!(workspace.history_policy().unwrap().enabled);
     workspace
         .update_history_policy(&HistoryPolicyPatch {
-            enabled: Some(false),
-            ..Default::default()
-        })
-        .unwrap();
-    assert!(
-        workspace
-            .save_history_body("a", &response(1), &b"disabled"[..])
-            .is_err()
-    );
-    workspace
-        .update_history_policy(&HistoryPolicyPatch {
-            enabled: Some(true),
             excluded_request_ids: Some(vec!["keep".into()]),
             ..Default::default()
         })
@@ -148,12 +135,6 @@ fn automatic_cleanup_obeys_retention_and_keeps_request_history() {
     let workspace = Workspace::open(directory.path()).unwrap();
     workspace
         .update_history_policy(&HistoryPolicyPatch {
-            enabled: Some(true),
-            ..Default::default()
-        })
-        .unwrap();
-    workspace
-        .update_history_policy(&HistoryPolicyPatch {
             auto_cleanup: Some(true),
             retention_days: Some(1),
             ..Default::default()
@@ -167,7 +148,6 @@ fn automatic_cleanup_obeys_retention_and_keeps_request_history() {
     }
     workspace.maintain_history(86_400_002).unwrap();
     let policy = workspace.history_policy().unwrap();
-    assert!(policy.enabled);
     assert_eq!(policy.last_cleanup_at, Some(86_400_002));
     let report = policy.last_cleanup.unwrap();
     assert_eq!((report.count, report.bytes), (1, 4));

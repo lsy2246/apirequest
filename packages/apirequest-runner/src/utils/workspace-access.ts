@@ -1,7 +1,7 @@
 import {
-  CollectionSchemaVersion,
+
   Environment,
-  EnvironmentSchemaVersion,
+
   HoppCollection,
   HoppCollectionVariable,
   HoppRESTAuth,
@@ -162,7 +162,7 @@ export const transformWorkspaceEnvironment = (
   // The response doesn't include a way to infer the schema version, so it's set to the latest version
   // Any relevant migrations have to be accounted here
   return {
-    v: EnvironmentSchemaVersion,
+
     variables: variables.map(normalizeEnvironmentVariable),
     ...rest,
   };
@@ -214,7 +214,7 @@ export const transformWorkspaceCollections = (
     // Any relevant migrations have to be accounted here
     // `ref_id` field isn't necessary being applicable only to personal workspace and asociates with syncing
     return {
-      v: CollectionSchemaVersion,
+
       id,
       name: title,
       folders: transformWorkspaceCollections(folders),

@@ -48,10 +48,10 @@ export async function prepareWorkbenchRequest(input: WorkbenchRequestInput, sign
 
   const gql = HoppGQLRequest.safeParse(input.draft)
   const rest = HoppRESTRequest.safeParse(input.draft)
-  if (gql.type !== "ok" && rest.type !== "ok") return E.left("Invalid request draft")
-  const request = gql.type === "ok"
-    ? preProcessGQLRequest(gql.value, makeCollection({ name: gql.value.name, description: null, folders: [], requests: [], headers: [], variables: [], preRequestScript: "", testScript: "", auth: { authType: "none", authActive: false } }))
-    : rest.value!
+  if (!gql.success && !rest.success) return E.left("Invalid request draft")
+  const request = gql.success
+    ? preProcessGQLRequest(gql.data, makeCollection({ name: gql.data.name, description: null, folders: [], requests: [], headers: [], variables: [], preRequestScript: "", testScript: "", auth: { authType: "none", authActive: false } }))
+    : rest.data!
   if (isGQLStubRequest(request)) request.gqlRaw.operationName = input.operationName
   const pre = combineScriptsWithIIFE([...input.ancestorPre, request.preRequestScript])
   const post = combineScriptsWithIIFE([request.testScript, ...input.ancestorPost.slice().reverse()])
@@ -64,7 +64,7 @@ export async function prepareWorkbenchRequest(input: WorkbenchRequestInput, sign
   const { updatedEnvs, updatedRequest, consoleEntries } = before.right
   const final = { ...request, ...updatedRequest }
   const variables = [...updatedEnvs.selected, ...updatedEnvs.global]
-  const effective = await getEffectiveRESTRequest(final, { name: "Workbench", v: 2, variables }, input.variables)
+  const effective = await getEffectiveRESTRequest(final, { name: "Workbench", variables }, input.variables)
   signal.throwIfAborted()
   if (E.isLeft(effective)) return E.left(String(effective.left.data ?? effective.left.code))
   const config = createRequest(effective.right.effectiveRequest)

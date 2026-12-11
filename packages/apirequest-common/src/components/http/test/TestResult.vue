@@ -243,7 +243,7 @@ const selectedEnvironmentIndex = useStream(
   setSelectedEnvironmentIndex
 )
 const globalEnvVars = useReadonlyStream(globalEnv$, {
-  v: 2,
+
   variables: [],
 } as GlobalEnvironment)
 const noEnvSelected = computed(

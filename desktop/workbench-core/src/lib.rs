@@ -51,20 +51,8 @@ impl Workspace {
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "foreign_keys", true)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
-        // 版本号和表结构同事务更新，应用退出时可安全重试。
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: u32 =
-            transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        match version {
-            0 => {
-                transaction.execute_batch(include_str!("schema.sql"))?;
-                transaction.pragma_update(None, "user_version", 2)?;
-            }
-            2 => {}
-            _ => {
-                return Err(Error::Invalid("unsupported workspace database format"));
-            }
-        }
+        transaction.execute_batch(include_str!("schema.sql"))?;
         transaction.execute(
             "CREATE INDEX IF NOT EXISTS history_by_time ON history(executed_at DESC, id DESC)",
             [],

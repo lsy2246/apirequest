@@ -6,6 +6,7 @@ import {
   type PublishedDocumentSection,
 } from "./documentation-publication"
 import { parseTemplateString, type EnvironmentVariable } from "./environment"
+import { GlobalEnvironment } from "./global-environment"
 
 export type PublicationVariable = {
   key: string
@@ -47,9 +48,7 @@ function publicationVariableSources(
   globals: unknown
 ) {
   const globalList =
-    globals && typeof globals === "object" && "variables" in globals
-      ? globals.variables
-      : globals
+    globals == null ? [] : GlobalEnvironment.parse(globals).variables
   const sources = new Map(
     publicationEnvironmentVariables(globalList).map((variable) => [
       variable.key,

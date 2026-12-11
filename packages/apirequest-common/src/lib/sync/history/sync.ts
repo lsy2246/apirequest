@@ -62,11 +62,7 @@ export const gqlHistoryStoreSyncDefinition: StoreSyncDefinitionOf<
     historyResultSnapshots.delete(entry)
     const res = await createUserHistory(
       JSON.stringify(entry.request),
-      JSON.stringify(
-        snapshot
-          ? { statusCode: snapshot.statusCode, duration: snapshot.duration }
-          : entry.response
-      ),
+      JSON.stringify(entry.responseMeta),
       ReqType.Gql
     )
 

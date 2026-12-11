@@ -9,7 +9,6 @@ import {
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
-  prepare: vi.fn(),
   error: vi.fn(),
   refresh: vi.fn(),
 }))
@@ -20,7 +19,6 @@ vi.mock("~/composables/toast", () => ({ useToast: () => mocks }))
 vi.mock("~/platform", () => ({ platform: { localDesktop: false } }))
 vi.mock("~/helpers/workbench-history-results", () => ({
   historyResultAPI: mocks.api,
-  ensureFullHistoryStorage: mocks.prepare,
 }))
 vi.mock("~/lib/sync/history", () => ({ refreshHistory: mocks.refresh }))
 let app: App | undefined
@@ -32,7 +30,6 @@ function mount() {
 }
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.prepare.mockResolvedValue(undefined)
   recording.value = true
   isHistoryStoreEnabled.value = true
   isFetchingHistoryStoreStatus.value = false
@@ -41,27 +38,11 @@ beforeEach(() => {
 afterEach(() => app?.unmount())
 
 describe("history recording control", () => {
-  it("enables complete response storage before turning recording back on", async () => {
+  it("resumes recording when the backend already accepts history", () => {
     recording.value = false
-    let complete!: () => void
-    mocks.prepare.mockReturnValueOnce(
-      new Promise<void>((resolve) => (complete = resolve))
-    )
-    const toggle = mount()
-    toggle.click()
-    expect(recording.value).toBe(false)
-    expect(mocks.prepare).toHaveBeenCalledTimes(1)
-    complete()
-    await vi.waitFor(() => expect(recording.value).toBe(true))
-  })
-  it("keeps recording off if complete storage cannot be enabled", async () => {
-    recording.value = false
-    mocks.prepare.mockRejectedValueOnce(new Error("Storage unavailable"))
     mount().click()
-    await vi.waitFor(() =>
-      expect(mocks.error).toHaveBeenCalledWith("history.record_failed")
-    )
-    expect(recording.value).toBe(false)
+    expect(recording.value).toBe(true)
+    expect(mocks.api).not.toHaveBeenCalled()
   })
   it("pauses new recording locally without deleting or changing server data", async () => {
     mount().click()

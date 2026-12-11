@@ -441,6 +441,7 @@ import {
 } from "~/helpers/data-sync/engine"
 import {
   selectModules,
+  moduleFor,
   normalizeModules,
   groupRows,
   resolveModuleConflicts,
@@ -680,7 +681,7 @@ async function readFile(event: Event) {
       throw new Error(`配置包 ${(file.size / (1024 * 1024)).toFixed(1)} MiB，当前导入上限为 ${limitMiB} MiB。`)
     imported.value = await decodePackage(await file.text())
     fileName.value = file.name
-    selected.value = normalizeModules(imported.value.entries.map((e) => e.id))
+    selected.value = normalizeModules(imported.value.entries.map(({ kind }) => moduleFor(kind)))
     invalidate()
   })
   input.value = ""

@@ -2,6 +2,7 @@
 
 import * as E from "fp-ts/Either"
 import { z } from "zod"
+import type { HoppCollection } from "@apirequest/data"
 import { markRaw, toRaw } from "vue"
 
 import { Service } from "dioc"
@@ -12,15 +13,6 @@ import {
   watchDebounced,
   watchWithFilter,
 } from "@vueuse/core"
-import {
-  CollectionSchemaVersion,
-  EnvironmentSchemaVersion,
-  GQL_REQ_SCHEMA_VERSION,
-  GlobalEnvironmentVariable,
-  HoppCollection,
-  RESTReqSchemaVersion,
-} from "@apirequest/data"
-
 import { StoreError } from "@apirequest/kernel"
 
 import { openBrowserTabStore } from "./browser-tab-store"
@@ -41,7 +33,6 @@ import {
 } from "../../newstore/collections"
 
 import {
-  addGlobalEnvVariable,
   environments$,
   globalEnv$,
   replaceEnvironments,
@@ -55,14 +46,11 @@ import {
   restHistoryStore,
   setGraphqlHistoryEntries,
   setRESTHistoryEntries,
-  translateToNewGQLHistory,
-  translateToNewRESTHistory,
 } from "../../newstore/history"
 
 import { bulkApplyLocalState, localStateStore } from "../../newstore/localstate"
 import {
   bulkApplySettings,
-  getDefaultSettings,
   settingsStore,
 } from "../../newstore/settings"
 import {
@@ -131,9 +119,7 @@ export class PersistenceService extends Service {
 
   private showErrorToast(key: string) {
     const toast = useToast()
-    toast.error(
-      `Schema validation failed for ${STORE_NAMESPACE}:${key}. A backup has been created with suffix '-backup'`
-    )
+    toast.error(`Unable to read saved data: ${key}`)
   }
 
   async init(): Promise<E.Either<StoreError, void>> {
@@ -158,513 +144,152 @@ export class PersistenceService extends Service {
     return initResult
   }
 
-  private async setupLocalStatePersistence() {
-    const loadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.LOCAL_STATE
-    )
-
-    try {
-      if (E.isRight(loadResult)) {
-        const data = loadResult.right ?? {}
-        const result = LOCAL_STATE_SCHEMA.safeParse(data)
-
-        if (result.success) {
-          bulkApplyLocalState(result.data)
-        } else {
-          this.showErrorToast(STORE_KEYS.LOCAL_STATE)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.LOCAL_STATE}-backup`,
-            data
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(`Failed parsing persisted LOCAL_STATE:`, loadResult)
+  private async restoreStored<T>(
+    key: string,
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    apply: (value: T) => void,
+    initial?: T
+  ) {
+    const stored = await Store.get<unknown>(STORE_NAMESPACE, key)
+    if (E.isLeft(stored)) {
+      this.showErrorToast(key)
+      return false
+    }
+    if (stored.right == null) {
+      if (initial !== undefined) apply(initial)
+      return true
     }
 
+    const parsed = schema.safeParse(stored.right)
+    if (!parsed.success) {
+      this.showErrorToast(key)
+      return false
+    }
+    apply(parsed.data)
+    return true
+  }
+
+  private async setupLocalStatePersistence() {
+    const key = STORE_KEYS.LOCAL_STATE
+    if (!(await this.restoreStored(key, LOCAL_STATE_SCHEMA, bulkApplyLocalState))) return
+
     localStateStore.subject$.subscribe(async (state) => {
-      await Store.set(STORE_NAMESPACE, STORE_KEYS.LOCAL_STATE, state)
+      await Store.set(STORE_NAMESPACE, key, state)
     })
   }
 
   private async setupSettingsPersistence() {
-    diag(
-      "persistence",
-      "setupSettingsPersistence() loading settings from store"
-    )
-    const loadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.SETTINGS
-    )
-
-    try {
-      if (E.isRight(loadResult)) {
-        const data = loadResult.right ?? getDefaultSettings()
-        diag(
-          "persistence",
-          "settings loaded, BG_COLOR:",
-          data?.BG_COLOR,
-          "THEME_COLOR:",
-          data?.THEME_COLOR
-        )
-        diag(
-          "persistence",
-          "settings keys:",
-          data ? Object.keys(data).join(", ") : "(null/default)"
-        )
-        const result = SETTINGS_SCHEMA.safeParse(data)
-
-        if (result.success) {
-          const parsedSettings = result.data
-          diag(
-            "persistence",
-            "settings parsed, BG_COLOR:",
-            parsedSettings?.BG_COLOR,
-            "THEME_COLOR:",
-            parsedSettings?.THEME_COLOR
-          )
-          bulkApplySettings(parsedSettings)
-          diag("persistence", "settings applied via bulkApplySettings")
-        } else {
-          diag(
-            "persistence",
-            "settings schema validation FAILED:",
-            result.error?.message
-          )
-          this.showErrorToast(STORE_KEYS.SETTINGS)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.SETTINGS}-backup`,
-            data
-          )
-        }
-      } else {
-        diag(
-          "persistence",
-          "settings load returned Left (error):",
-          loadResult.left
-        )
-      }
-    } catch (_e) {
-      diag("persistence", "settings parse error:", String(_e))
-      console.error(`Failed parsing persisted SETTINGS:`, loadResult)
-    }
+    const key = STORE_KEYS.SETTINGS
+    if (!(await this.restoreStored(key, SETTINGS_SCHEMA, bulkApplySettings))) return
 
     settingsStore.subject$.subscribe(async (settings) => {
-      await Store.set(STORE_NAMESPACE, STORE_KEYS.SETTINGS, settings)
+      await Store.set(STORE_NAMESPACE, key, settings)
     })
   }
 
   private async setupRESTHistoryPersistence() {
     if (window.__APIREQUEST_NATIVE__) return
-    const restLoadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.REST_HISTORY
-    )
-
-    try {
-      if (E.isRight(restLoadResult)) {
-        const data = restLoadResult.right ?? []
-        const result = z.array(REST_HISTORY_ENTRY_SCHEMA).safeParse(data)
-
-        if (result.success) {
-          const translatedData = result.data.map(translateToNewRESTHistory)
-          setRESTHistoryEntries(translatedData)
-        } else {
-          console.error(
-            `Failed parsing persisted REST_HISTORY:`,
-            result.error.message
-          )
-          this.showErrorToast(STORE_KEYS.REST_HISTORY)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.REST_HISTORY}-backup`,
-            data
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(`Failed parsing persisted REST_HISTORY:`, restLoadResult)
-    }
+    const key = STORE_KEYS.REST_HISTORY
+    if (!(await this.restoreStored(key, z.array(REST_HISTORY_ENTRY_SCHEMA), setRESTHistoryEntries))) return
 
     restHistoryStore.subject$.subscribe(async ({ state }) => {
-      await Store.set(STORE_NAMESPACE, STORE_KEYS.REST_HISTORY, state)
+      await Store.set(STORE_NAMESPACE, key, state)
     })
   }
 
   private async setupGQLHistoryPersistence() {
     if (window.__APIREQUEST_NATIVE__) return
-    const gqlLoadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.GQL_HISTORY
-    )
-
-    try {
-      if (E.isRight(gqlLoadResult)) {
-        const data = gqlLoadResult.right ?? []
-        const result = z.array(GQL_HISTORY_ENTRY_SCHEMA).safeParse(data)
-
-        if (result.success) {
-          const translatedData = result.data.map(translateToNewGQLHistory)
-          setGraphqlHistoryEntries(translatedData)
-        } else {
-          this.showErrorToast(STORE_KEYS.GQL_HISTORY)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.GQL_HISTORY}-backup`,
-            data
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(`Failed parsing persisted GQL_HISTORY:`, gqlLoadResult)
-    }
+    const key = STORE_KEYS.GQL_HISTORY
+    if (!(await this.restoreStored(key, z.array(GQL_HISTORY_ENTRY_SCHEMA), setGraphqlHistoryEntries))) return
 
     graphqlHistoryStore.subject$.subscribe(async ({ state }) => {
-      await Store.set(STORE_NAMESPACE, STORE_KEYS.GQL_HISTORY, state)
+      await Store.set(STORE_NAMESPACE, key, state)
     })
   }
 
   private async setupRESTCollectionsPersistence() {
-    diag(
-      "persistence",
-      "setupRESTCollectionsPersistence() loading REST collections"
-    )
-    // Saved self-hosted collections come from the server. Current device-only
-    // drafts are restored by the remote collection store.
+    // The self-hosted workspace loads its collections from the server.
     if (!window.__APIREQUEST_NATIVE__ && platform.auth.localSessionState) return
-    const restLoadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.REST_COLLECTIONS
-    )
-
-    if (window.__APIREQUEST_NATIVE__ && E.isLeft(restLoadResult)) {
-      this.showErrorToast(STORE_KEYS.REST_COLLECTIONS)
-      return
-    }
-
-    if (window.__APIREQUEST_NATIVE__ && E.isRight(restLoadResult)) {
-      const collections = this.parseNativeCollections(restLoadResult.right)
-      if (!collections) {
-        console.error("Invalid native collections; keeping the SQLite data")
-        return
-      }
-      setRESTCollections(collections)
-      restCollectionStore.subject$.subscribe(async ({ state }) => {
-        await Store.set(STORE_NAMESPACE, STORE_KEYS.REST_COLLECTIONS, state)
-      })
-      return
-    }
-
-    try {
-      if (E.isRight(restLoadResult)) {
-        const data = restLoadResult.right ?? []
-        diag(
-          "persistence",
-          "REST collections loaded, count:",
-          Array.isArray(data) ? data.length : "(not array)",
-          "first name:",
-          Array.isArray(data) && data[0]?.name ? data[0].name : "(none)"
-        )
-        const result = z.array(REST_COLLECTION_SCHEMA).safeParse(data)
-
-        if (result.success) {
-          const translatedData = result.data
-          diag(
-            "persistence",
-            "REST collections translated, count:",
-            translatedData.length
-          )
-          setRESTCollections(translatedData)
-        } else {
-          console.error(`Failed with `, result.error.message)
-          this.showErrorToast(STORE_KEYS.REST_COLLECTIONS)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.REST_COLLECTIONS}-backup`,
-            data
-          )
-          return
-        }
-      }
-    } catch (error) {
-      console.error("Failed parsing persisted REST_COLLECTIONS:", error)
-    }
+    const key = STORE_KEYS.REST_COLLECTIONS
+    if (!(await this.restoreStored(key, z.array(REST_COLLECTION_SCHEMA), setRESTCollections))) return
 
     restCollectionStore.subject$.subscribe(async ({ state }) => {
-      await Store.set(STORE_NAMESPACE, STORE_KEYS.REST_COLLECTIONS, state)
+      await Store.set(STORE_NAMESPACE, key, state)
     })
   }
 
   private async setupEnvironmentsPersistence() {
-    const loadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.ENVIRONMENTS
-    )
-
-    if (window.__APIREQUEST_NATIVE__) {
-      const data = E.isRight(loadResult) ? (loadResult.right ?? []) : null
-      const result = ENVIRONMENTS_SCHEMA.safeParse(
-        Array.isArray(data) &&
-          data.every((env) => env?.v === EnvironmentSchemaVersion)
-          ? data
-          : null
-      )
-      if (!result.success) {
-        console.error("Invalid native environments; keeping the SQLite data")
-        return
-      }
-      replaceEnvironments(result.data)
-      environments$.subscribe(async (envs) => {
-        await Store.set(STORE_NAMESPACE, STORE_KEYS.ENVIRONMENTS, envs)
-      })
-      return
-    }
-
-    try {
-      if (E.isRight(loadResult)) {
-        const data = loadResult.right ?? []
-        const environments = data
-
-        const result = ENVIRONMENTS_SCHEMA.safeParse(environments)
-
-        if (result.success) {
-          // Check for and handle globals
-          const globalIndex = result.data.findIndex(
-            (x) => x.name.toLowerCase() === "globals"
-          )
-
-          if (globalIndex !== -1) {
-            const globalEnv = result.data[globalIndex]
-            globalEnv.variables.forEach((variable: GlobalEnvironmentVariable) =>
-              addGlobalEnvVariable(variable)
-            )
-            result.data.splice(globalIndex, 1)
-          }
-
-          replaceEnvironments(result.data)
-        } else {
-          this.showErrorToast(STORE_KEYS.ENVIRONMENTS)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.ENVIRONMENTS}-backup`,
-            data
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(`Failed parsing persisted ENVIRONMENTS:`, loadResult)
-    }
+    const key = STORE_KEYS.ENVIRONMENTS
+    if (!(await this.restoreStored(key, ENVIRONMENTS_SCHEMA, replaceEnvironments, []))) return
 
     environments$.subscribe(async (envs) => {
-      await Store.set(STORE_NAMESPACE, STORE_KEYS.ENVIRONMENTS, envs)
+      await Store.set(STORE_NAMESPACE, key, envs)
     })
   }
 
   private async setupSecretEnvironmentsPersistence() {
-    const loadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.SECRET_ENVIRONMENTS
+    const key = STORE_KEYS.SECRET_ENVIRONMENTS
+    const loaded = await this.restoreStored(key, SECRET_ENVIRONMENT_VARIABLE_SCHEMA, (values) =>
+      this.secretEnvironmentService.loadSecretEnvironmentsFromPersistedState(values)
     )
-
-    try {
-      if (E.isRight(loadResult) && loadResult.right) {
-        const result = SECRET_ENVIRONMENT_VARIABLE_SCHEMA.safeParse(
-          loadResult.right
-        )
-
-        if (result.success) {
-          this.secretEnvironmentService.loadSecretEnvironmentsFromPersistedState(
-            result.data
-          )
-        } else {
-          this.showErrorToast(STORE_KEYS.SECRET_ENVIRONMENTS)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.SECRET_ENVIRONMENTS}-backup`,
-            loadResult.right
-          )
-          console.error(
-            `Failed parsing persisted SECRET_ENVIRONMENTS:`,
-            JSON.stringify(loadResult.right)
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(`Failed parsing persisted SECRET_ENVIRONMENTS:`, loadResult)
-    }
+    if (!loaded) return
 
     watchDebounced(
       this.secretEnvironmentService.persistableSecretEnvironments,
-      async (newData: Record<string, SecretVariable[]>) => {
-        await Store.set(
-          STORE_NAMESPACE,
-          STORE_KEYS.SECRET_ENVIRONMENTS,
-          newData
-        )
+      async (values: Record<string, SecretVariable[]>) => {
+        await Store.set(STORE_NAMESPACE, key, values)
       },
       { debounce: 500 }
     )
   }
 
   private async setupCurrentEnvironmentValuePersistence() {
-    const loadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.CURRENT_ENVIRONMENT_VALUE
+    const key = STORE_KEYS.CURRENT_ENVIRONMENT_VALUE
+    const loaded = await this.restoreStored(key, CURRENT_ENVIRONMENT_VALUE_SCHEMA, (values) =>
+      this.currentEnvironmentValueService.loadEnvironmentsFromPersistedState(values)
     )
-
-    try {
-      if (E.isRight(loadResult) && loadResult.right) {
-        const result = CURRENT_ENVIRONMENT_VALUE_SCHEMA.safeParse(
-          loadResult.right
-        )
-
-        if (result.success) {
-          this.currentEnvironmentValueService.loadEnvironmentsFromPersistedState(
-            result.data
-          )
-        } else {
-          this.showErrorToast(STORE_KEYS.CURRENT_ENVIRONMENT_VALUE)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.CURRENT_ENVIRONMENT_VALUE}-backup`,
-            loadResult.right
-          )
-          console.error(
-            `Failed parsing persisted CURRENT_ENVIRONMENT_VALUE:`,
-            JSON.stringify(loadResult.right)
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(
-        `Failed parsing persisted CURRENT_ENVIRONMENT_VALUE:`,
-        loadResult
-      )
-    }
+    if (!loaded) return
 
     watchDebounced(
       this.currentEnvironmentValueService.persistableEnvironments,
-      async (newData: Record<string, Variable[]>) => {
-        await Store.set(
-          STORE_NAMESPACE,
-          STORE_KEYS.CURRENT_ENVIRONMENT_VALUE,
-          newData
-        )
+      async (values: Record<string, Variable[]>) => {
+        await Store.set(STORE_NAMESPACE, key, values)
       },
       { debounce: 500 }
     )
   }
 
   private async setupSelectedEnvPersistence() {
-    const loadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.SELECTED_ENV
-    )
-
-    try {
-      if (E.isRight(loadResult)) {
-        const data = loadResult.right ?? { type: "NO_ENV_SELECTED" as const }
-        const result = SELECTED_ENV_INDEX_SCHEMA.safeParse(data)
-
-        if (result.success) {
-          if (result.data !== null) {
-            setSelectedEnvironmentIndex(result.data)
-          } else {
-            setSelectedEnvironmentIndex({ type: "NO_ENV_SELECTED" })
-          }
-        } else {
-          this.showErrorToast(STORE_KEYS.SELECTED_ENV)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.SELECTED_ENV}-backup`,
-            data
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(`Failed parsing persisted SELECTED_ENV:`, loadResult)
-    }
+    const key = STORE_KEYS.SELECTED_ENV
+    if (!(await this.restoreStored(key, SELECTED_ENV_INDEX_SCHEMA, setSelectedEnvironmentIndex))) return
 
     selectedEnvironmentIndex$.subscribe(async (index) => {
-      await Store.set(STORE_NAMESPACE, STORE_KEYS.SELECTED_ENV, index)
+      await Store.set(STORE_NAMESPACE, key, index)
     })
   }
 
   private async setupCurrentSortValuesPersistence() {
-    const loadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.CURRENT_SORT_VALUES
+    const key = STORE_KEYS.CURRENT_SORT_VALUES
+    const loaded = await this.restoreStored(key, CURRENT_SORT_VALUES_SCHEMA, (values) =>
+      this.currentSortValuesService.loadCurrentSortValuesFromPersistedState(values)
     )
-
-    try {
-      if (E.isRight(loadResult) && loadResult.right) {
-        const result = CURRENT_SORT_VALUES_SCHEMA.safeParse(loadResult.right)
-
-        if (result.success) {
-          this.currentSortValuesService.loadCurrentSortValuesFromPersistedState(
-            result.data
-          )
-        } else {
-          this.showErrorToast(STORE_KEYS.CURRENT_SORT_VALUES)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.CURRENT_SORT_VALUES}-backup`,
-            loadResult.right
-          )
-          console.error(
-            `Failed parsing persisted CURRENT_SORT_VALUES:`,
-            JSON.stringify(loadResult.right)
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(`Failed parsing persisted CURRENT_SORT_VALUES:`, loadResult)
-    }
+    if (!loaded) return
 
     watchDebounced(
       this.currentSortValuesService.persistableCurrentSortValues,
-      async (newData: Record<string, CurrentSortOption>) => {
-        await Store.set(
-          STORE_NAMESPACE,
-          STORE_KEYS.CURRENT_SORT_VALUES,
-          newData
-        )
+      async (values: Record<string, CurrentSortOption>) => {
+        await Store.set(STORE_NAMESPACE, key, values)
       },
       { debounce: 500 }
     )
   }
 
   private async setupGlobalEnvsPersistence() {
-    const loadResult = await Store.get<any>(
-      STORE_NAMESPACE,
-      STORE_KEYS.GLOBAL_ENV
-    )
-
-    try {
-      if (E.isRight(loadResult) && loadResult.right != null) {
-        const data = loadResult.right
-        const result = GLOBAL_ENVIRONMENT_SCHEMA.safeParse(data)
-
-        if (result.success) {
-          setGlobalEnvVariables(result.data)
-        } else {
-          this.showErrorToast(STORE_KEYS.GLOBAL_ENV)
-          await Store.set(
-            STORE_NAMESPACE,
-            `${STORE_KEYS.GLOBAL_ENV}-backup`,
-            data
-          )
-        }
-      }
-    } catch (_e) {
-      console.error(`Failed parsing persisted GLOBAL_ENV:`, loadResult)
-    }
+    const key = STORE_KEYS.GLOBAL_ENV
+    if (!(await this.restoreStored(key, GLOBAL_ENVIRONMENT_SCHEMA, setGlobalEnvVariables))) return
 
     globalEnv$.subscribe(async (vars) => {
-      await Store.set(STORE_NAMESPACE, STORE_KEYS.GLOBAL_ENV, vars)
+      await Store.set(STORE_NAMESPACE, key, vars)
     })
   }
 
@@ -678,11 +303,9 @@ export class PersistenceService extends Service {
       : undefined
     if (browserStore) {
       try {
-        await setupSplitWorkspaceTabs(this.workspaceTabsService, browserStore, async () => {
-          const result = await Store.get<unknown>(STORE_NAMESPACE, key)
-          if (E.isLeft(result)) throw new Error(result.left.message)
-          return result.right
-        }, () => useToast().error("接口标签保存失败，请保留当前页面并检查浏览器存储。"))
+        await setupSplitWorkspaceTabs(this.workspaceTabsService, browserStore, () =>
+          useToast().error("接口标签保存失败，请保留当前页面并检查浏览器存储。")
+        )
       } catch (error) {
         console.error("Unable to restore workspace tabs", error)
         useToast().error("读取接口标签失败，请刷新页面重试。")
@@ -690,48 +313,15 @@ export class PersistenceService extends Service {
       }
       return
     }
-    const write = async (value: unknown, backup = false) => {
-      const result = await Store.set(STORE_NAMESPACE, backup ? `${key}-backup` : key, value)
+    const write = async (value: unknown) => {
+      const result = await Store.set(STORE_NAMESPACE, key, value)
       if (E.isLeft(result)) throw new Error(result.left.message)
     }
 
     try {
-      let state: z.infer<typeof WORKSPACE_TABS_STATE_SCHEMA> | undefined
-      {
-        let saved: unknown
-        if (saved === undefined) {
-          // Read the original localStorage (or native SQLite) snapshot on first use.
-          const result = await Store.get<unknown>(STORE_NAMESPACE, key)
-          if (E.isLeft(result)) throw new Error(result.left.message)
-          saved = result.right
-        }
-        if (saved != null) {
-          const result = WORKSPACE_TABS_STATE_SCHEMA.safeParse(saved)
-          if (result.success) {
-            state = result.data
-          } else {
-            if (native) {
-              console.error("Invalid native tabs; keeping the SQLite data")
-              return
-            }
-            // Archive the original, including unreadable drafts, before recovering
-            // individual documents. One stale entry must not disable future saves.
-            await write(saved, true)
-            const envelope = z.object({
-              orderedDocs: z.array(z.unknown()),
-              lastActiveTabID: z.string().catch(""),
-            }).safeParse(saved)
-            const validTabs = []
-            for (const entry of envelope.success ? envelope.data.orderedDocs : []) {
-              const tab = WORKSPACE_TABS_STATE_SCHEMA.shape.orderedDocs.element.safeParse(entry)
-              if (tab.success) validTabs.push(tab.data)
-            }
-            state = { orderedDocs: validTabs, lastActiveTabID: envelope.success ? envelope.data.lastActiveTabID : "" }
-            await write(state)
-            useToast().error("部分旧标签无法读取。已备份原始标签，并恢复可读取的接口。")
-          }
-        }
-      }
+      const saved = await Store.get<unknown>(STORE_NAMESPACE, key)
+      if (E.isLeft(saved)) throw new Error(saved.left.message)
+      const state = saved.right == null ? undefined : WORKSPACE_TABS_STATE_SCHEMA.parse(saved.right)
       performance.mark("workbench-tabs-data-ready")
       if (state) {
         if (!native) {
@@ -823,28 +413,6 @@ export class PersistenceService extends Service {
       }
     )
     if (mergedOpenTabs) void persistTabs(this.workspaceTabsService.persistableTabState.value)
-  }
-
-  private parseNativeCollections(value: unknown): HoppCollection[] | undefined {
-    const currentCollection = (collection: HoppCollection): boolean =>
-      collection?.v === CollectionSchemaVersion &&
-      Array.isArray(collection.requests) &&
-      collection.requests.every(
-        (request) =>
-          request !== null &&
-          typeof request === "object" &&
-          request.v ===
-            ("endpoint" in request
-              ? RESTReqSchemaVersion
-              : GQL_REQ_SCHEMA_VERSION)
-      ) &&
-      Array.isArray(collection.folders) &&
-      collection.folders.every(currentCollection)
-
-    const data = value === undefined ? [] : value
-    if (!Array.isArray(data) || !data.every(currentCollection)) return
-    const result = z.array(REST_COLLECTION_SCHEMA).safeParse(data)
-    if (result.success) return result.data
   }
 
   public async setupFirst() {

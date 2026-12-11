@@ -31,9 +31,8 @@ const dateTimeText = computed(() =>
 )
 
 const entryStatus = computed(() => {
-  const foundStatusGroup = findStatusGroup(
-    props.historyEntry.responseMeta.statusCode
-  )
+  const { statusCode } = props.historyEntry.responseMeta
+  const foundStatusGroup = statusCode == null ? undefined : findStatusGroup(statusCode)
   return (
     foundStatusGroup || {
       className: "",

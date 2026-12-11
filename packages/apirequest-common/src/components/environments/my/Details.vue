@@ -382,7 +382,7 @@ const clearIcon = refAutoReset<typeof IconTrash2 | typeof IconDone>(
 )
 
 const globalEnv = useReadonlyStream(globalEnv$, {
-  v: 2,
+
   variables: [],
 } as GlobalEnvironment)
 
@@ -615,7 +615,7 @@ const saveEnvironment = () => {
   const variables = stripClientLocalValuesForWire(filteredVariables)
 
   const environmentUpdated: Environment = {
-    v: 2,
+
     id: uniqueID(),
     name: editingName.value,
     variables,

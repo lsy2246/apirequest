@@ -34,7 +34,7 @@ describe('MCP request normalization', () => {
 
   test('accepts a request that the editor can parse', async () => {
     await expect(create({ endpoint: 'https://example.com', method: 'POST' }))
-      .resolves.toMatchObject({ request: { v: '17', name: 'Example' } });
+      .resolves.toMatchObject({ request: { name: 'Example' } });
   });
 
   test('accepts a GraphQL request that the editor can parse', async () => {
@@ -54,7 +54,7 @@ describe('MCP request normalization', () => {
       },
       null,
       'owner',
-    )).resolves.toMatchObject({ request: { v: 10, name: 'GraphQL' } });
+    )).resolves.toMatchObject({ request: { name: 'GraphQL' } });
   });
 
   test('omits the removed REST authorization field and keeps explicit headers', async () => {
@@ -75,7 +75,7 @@ describe('MCP request normalization', () => {
   });
 
   test.each([
-    { v: 17 },
+    { method: 17 },
     { body: { contentType: 'application/unknown', body: 'hello' } },
   ])('rejects a request the editor cannot parse: %j', async (request) => {
     await expect(create(request)).rejects.toBeInstanceOf(BadRequestException);

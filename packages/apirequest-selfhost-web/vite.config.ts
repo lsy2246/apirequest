@@ -493,7 +493,7 @@ export default defineConfig({
                       !(page === "/automation" && new URLSearchParams(location.search).has("run"))) return
                   if (typeof Worker !== "function" || typeof indexedDB === "undefined") return
                   window.__WORKBENCH_TAB_DATABASE__ = new Promise((resolve) => {
-                    const request = indexedDB.open("apirequest-workspace-tabs", 2)
+                    const request = indexedDB.open("apirequest-workspace-tabs")
                     request.onupgradeneeded = () => {
                       if (!request.result.objectStoreNames.contains("tabs")) request.result.createObjectStore("tabs")
                     }

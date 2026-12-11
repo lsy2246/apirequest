@@ -64,15 +64,15 @@ describe('MCP 配置边界', () => {
     expect(() => safeJSON({ data: 'x'.repeat(2 * 1024 * 1024) })).toThrow();
   });
   test('默认请求仅保存配置，没有自动执行脚本或请求', () => {
-    expect(defaultRequest('REST', 'HTTP')).toMatchObject({
-      v: '17',
+    const rest = defaultRequest('REST', 'HTTP');
+    const graphql = defaultRequest('GQL', 'GraphQL');
+    expect(rest).toMatchObject({
       method: 'GET',
       preRequestScript: '',
       testScript: '',
     });
-    expect(defaultRequest('GQL', 'GraphQL')).toMatchObject({
-      v: 10,
-      query: '',
-    });
+    expect(graphql).toMatchObject({ query: '' });
+    expect(rest).not.toHaveProperty('v');
+    expect(graphql).not.toHaveProperty('v');
   });
 });

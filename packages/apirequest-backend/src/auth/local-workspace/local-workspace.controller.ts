@@ -193,7 +193,7 @@ export class LocalWorkspaceController {
       uid, JSON.stringify(archive.request),
       JSON.stringify({ statusCode: metadata.status, duration }), archive.protocol,
     );
-    if (entry._tag === 'Left' || !(await this.historyResults.policy(uid)).enabled) return;
+    if (entry._tag === 'Left') return;
     async function* snapshot() {
       yield Buffer.from(JSON.stringify({
         statusCode: metadata.status, statusText: metadata.statusText, duration,

@@ -354,8 +354,8 @@ export async function importEntries(
       requests: existing?.requests ?? [],
     }
     const parsed = HoppCollection.safeParse(value)
-    if (parsed.type !== "ok") throw new Error(`集合配置无效：${entry.name}`)
-    const f = parsed.value
+    if (!parsed.success) throw new Error(`集合配置无效：${entry.name}`)
+    const f = parsed.data
     if (existing) {
       Object.assign(existing, f)
       folders.set(entry.id, existing)
@@ -374,8 +374,8 @@ export async function importEntries(
         ? HoppGQLRequest
         : HoppRESTRequest
     ).safeParse(entry.data.request)
-    if (parsed.type !== "ok") throw new Error(`接口配置无效：${entry.name}`)
-    const request = parsed.value
+    if (!parsed.success) throw new Error(`接口配置无效：${entry.name}`)
+    const request = parsed.data
     request._ref_id = entry.id.slice(8)
     request.name = entry.name
     CaseSchema.array().parse(entry.data.cases ?? [])
@@ -388,7 +388,7 @@ export async function importEntries(
   const envItems = items.filter((e) => e.kind === "environment")
   for (const entry of envItems) {
     const parsed = Environment.safeParse({
-      v: 2,
+
       id:
         entry.id === eid("global")
           ? (getGlobalVariableID() ?? "global")
@@ -396,7 +396,7 @@ export async function importEntries(
       name: entry.data.name,
       variables: entry.data.variables,
     })
-    if (parsed.type !== "ok") throw new Error(`环境配置无效：${entry.name}`)
+    if (!parsed.success) throw new Error(`环境配置无效：${entry.name}`)
   }
   const extras = items.filter((e) =>
     ["mock", "automation", "load_test", "websocket"].includes(e.kind)
@@ -492,13 +492,13 @@ export async function importEntries(
     if (entry.id === eid("global")) {
       setGlobalEnvID(id)
       setGlobalEnvVariables({
-        v: 2,
+
         variables: stripClientLocalValuesForWire(variables),
       })
     } else {
       const index = environments.findIndex((e) => e.id === id),
         value = {
-          v: 2 as const,
+
           id,
           name: String(entry.data.name),
           variables: stripClientLocalValuesForWire(variables),

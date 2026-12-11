@@ -1,45 +1,49 @@
-import { InferredEntity, createVersionedEntity } from "verzod"
-
-import V12_VERSION from "./v/12"
-
-export { CollectionVariable } from "./v/10"
-
 import { z } from "zod"
-import { parseRESTRequest } from "../rest"
-import { HoppRESTRequest } from "../rest"
-import { parseGQLRequest } from "../graphql"
+import { HoppRESTHeaders, HoppRESTRequest } from "../rest"
+import { HoppRESTAuth } from "../rest/auth"
 import { HoppGQLRequest } from "../graphql"
+import { HoppGQLAuth } from "../graphql/auth"
 import { generateUniqueRefId } from "../utils/collection"
+import { EnvironmentVariable } from "../environment"
 
-const versionedObject = z.object({
-  v: z.number(),
+export const CollectionVariable = EnvironmentVariable
+export type CollectionVariable = z.infer<typeof CollectionVariable>
+
+const collectionFields = z.object({
+  id: z.string().optional(),
+  _ref_id: z.string().optional(),
+  name: z.string(),
+  requests: z.array(z.union([HoppRESTRequest, HoppGQLRequest])),
+  auth: z.union([HoppRESTAuth, HoppGQLAuth]),
+  headers: HoppRESTHeaders,
+  variables: z.array(CollectionVariable),
+  description: z.string().nullable(),
+  preRequestScript: z.string(),
+  testScript: z.string(),
+  shareCaseVariables: z.boolean().optional(),
 })
 
-export const HoppCollection = createVersionedEntity({
-  latestVersion: 12,
-  versionMap: { 12: V12_VERSION },
-  getVersion(data) {
-    const result = versionedObject.safeParse(data)
-    return result.success ? result.data.v : null
-  },
-})
+export const CollectionProperties = collectionFields.pick({
+  _ref_id: true,
+  auth: true,
+  headers: true,
+  variables: true,
+  description: true,
+  preRequestScript: true,
+  testScript: true,
+  shareCaseVariables: true,
+}).partial()
 
-export type HoppCollection = InferredEntity<typeof HoppCollection>
+export type HoppCollection = z.output<typeof collectionFields> & { folders: HoppCollection[] }
+type CollectionInput = z.input<typeof collectionFields> & { folders: CollectionInput[] }
 
-export type HoppCollectionVariable = InferredEntity<
-  typeof HoppCollection
->["variables"][number]
+export const HoppCollection: z.ZodType<HoppCollection, z.ZodTypeDef, CollectionInput> =
+  collectionFields.extend({ folders: z.lazy(() => z.array(HoppCollection)) })
 
-export const CollectionSchemaVersion = 12
+export type HoppCollectionVariable = CollectionVariable
 
-/**
- * Generates a Collection object. This ignores the version number object
- * @param x The Collection Data
- * @returns The final collection
- */
-export function makeCollection(x: Omit<HoppCollection, "v">): HoppCollection {
+export function makeCollection(x: HoppCollection): HoppCollection {
   return {
-    v: CollectionSchemaVersion,
     ...x,
     _ref_id: x._ref_id ? x._ref_id : generateUniqueRefId("coll"),
   }
@@ -47,8 +51,8 @@ export function makeCollection(x: Omit<HoppCollection, "v">): HoppCollection {
 
 export function parseCollection(value: unknown): HoppCollection {
   const result = HoppCollection.safeParse(value)
-  if (result.type !== "ok") throw new Error("Invalid current collection")
-  return result.value
+  if (!result.success) throw new Error("Invalid current collection")
+  return result.data
 }
 
 /**

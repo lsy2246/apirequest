@@ -4,7 +4,7 @@ import {
   Environment,
   HoppCollection,
   HoppRESTRequest,
-  RESTReqSchemaVersion,
+
 } from "@apirequest/data";
 import axios, { Method } from "axios";
 import * as A from "fp-ts/Array";
@@ -88,26 +88,24 @@ export const createRequest = (req: EffectiveHoppRESTRequest): RequestConfig => {
   config.url = finalEndpoint(req);
   config.method = req.method as Method;
   config.params = getMetaDataPairs(reqParams);
-  if (req.queryEncoding !== undefined) {
-    config.paramsSerializer = {
-      serialize: (params) =>
-        Object.entries(params)
-          .map(([key, raw]) => {
-            const value = String(raw);
-            let encoded = value;
-            if (req.queryEncoding) {
-              try {
-                if (decodeURIComponent(value) === value)
-                  encoded = encodeURIComponent(value);
-              } catch {
+  config.paramsSerializer = {
+    serialize: (params) =>
+      Object.entries(params)
+        .map(([key, raw]) => {
+          const value = String(raw);
+          let encoded = value;
+          if (req.queryEncoding !== false) {
+            try {
+              if (decodeURIComponent(value) === value)
                 encoded = encodeURIComponent(value);
-              }
+            } catch {
+              encoded = encodeURIComponent(value);
             }
-            return `${encodeURIComponent(key)}=${encoded}`;
-          })
-          .join("&"),
-    };
-  }
+          }
+          return `${encodeURIComponent(key)}=${encoded}`;
+        })
+        .join("&"),
+  };
   config.headers = getMetaDataPairs(reqHeaders);
 
   config.data = finalBody(req);
@@ -449,9 +447,6 @@ export const preProcessRequest = (
   const tempRequest = Object.assign({}, request);
   const { headers: parentHeaders } = collection;
 
-  if (!tempRequest.v) {
-    tempRequest.v = RESTReqSchemaVersion;
-  }
   if (!tempRequest.name) {
     tempRequest.name = "Untitled Request";
   }

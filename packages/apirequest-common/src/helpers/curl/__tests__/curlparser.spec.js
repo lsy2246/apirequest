@@ -1052,8 +1052,8 @@ describe("Parse curl command to Hopp REST Request", () => {
     const restored = HoppRESTRequest.safeParse(
       JSON.parse(JSON.stringify(request))
     )
-    if (restored.type !== "ok") throw new Error("Could not restore request")
-    const code = generateCode("shell-curl", restored.value)
+    if (!restored.success) throw new Error("Could not restore request")
+    const code = generateCode("shell-curl", restored.data)
     expect(code).toMatchObject({
       _tag: "Some",
       value: expect.stringContaining("curl -fsSL --output 'video.mp4'"),

@@ -40,7 +40,7 @@ it("keeps the initial global environment when a browser has no stored snapshot",
 })
 
 it("restores a saved global environment", async () => {
-  const saved = { v: 2, variables: [{ key: "endpoint", initialValue: "https://example.test", currentValue: "https://example.test", secret: false }] }
+  const saved = { variables: [{ key: "endpoint", initialValue: "https://example.test", currentValue: "https://example.test", secret: false }] }
   vi.mocked(Store.get).mockResolvedValue(E.right(saved))
   const service = Object.assign(Object.create(PersistenceService.prototype), { showErrorToast: vi.fn() })
   await service.setupGlobalEnvsPersistence()

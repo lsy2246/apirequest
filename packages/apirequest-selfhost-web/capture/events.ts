@@ -11,7 +11,6 @@ export function createCaptureEvents() {
       return
     }
     const event = {
-      schemaVersion: 1,
       source: "capture",
       epoch,
       seq,

@@ -278,7 +278,7 @@ const publishedEnvironment = computed<Environment | undefined>(() => {
     )
   )
   return {
-    v: 2,
+
     id: "published",
     name: "Published",
     // 在作用域回退完成后保留空值的占位符，避免空值抢占其他作用域的有效值。

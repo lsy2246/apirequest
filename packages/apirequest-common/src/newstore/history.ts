@@ -3,9 +3,7 @@ import { isEqual } from "lodash-es"
 import { pluck } from "rxjs/operators"
 import {
   HoppRESTRequest,
-  parseRESTRequest,
   HoppGQLRequest,
-  parseGQLRequest,
 } from "@apirequest/data"
 import DispatchingStore, { defineDispatchers } from "./DispatchingStore"
 import { executedResponses$ } from "~/helpers/RequestRunner"
@@ -13,78 +11,33 @@ import { captureHistoryResult } from "~/helpers/workbench-history-results"
 import { settingsStore } from "./settings"
 import { isHistoryStoreEnabled } from "~/lib/sync/history/status"
 
-export type RESTHistoryEntry = {
-  v: number
-
-  request: HoppRESTRequest
-
+type HistoryEntryFields = {
   responseMeta: {
     duration: number | null
     statusCode: number | null
   }
-
   star: boolean
-
-  id?: string // For when Firebase Firestore is set
-
+  id?: string
   updatedOn?: Date
 }
 
-export type GQLHistoryEntry = {
-  v: number
-  request: HoppGQLRequest
-
-  response: string
-
-  star: boolean
-
-  id?: string // For when Firestore ID is set
-
-  updatedOn?: Date
-}
+export type RESTHistoryEntry = HistoryEntryFields & { request: HoppRESTRequest }
+export type GQLHistoryEntry = HistoryEntryFields & { request: HoppGQLRequest }
 
 export function makeRESTHistoryEntry(
-  x: Omit<RESTHistoryEntry, "v">
+  entry: RESTHistoryEntry
 ): RESTHistoryEntry {
   return {
-    v: 1,
-    ...x,
+    ...entry,
   }
 }
 
 export function makeGQLHistoryEntry(
-  x: Omit<GQLHistoryEntry, "v">
+  entry: GQLHistoryEntry
 ): GQLHistoryEntry {
   return {
-    v: 1,
-    ...x,
+    ...entry,
     updatedOn: new Date(),
-  }
-}
-
-export function translateToNewRESTHistory(
-  value: Omit<RESTHistoryEntry, "request"> & { request: unknown }
-): RESTHistoryEntry {
-  if (value.v !== 1) throw new Error("Invalid current history entry")
-  return { ...value, request: parseRESTRequest(value.request) }
-}
-
-export function translateToNewGQLHistory(
-  value: GQLHistoryEntry
-): GQLHistoryEntry {
-  if (value.v !== 1) throw new Error("Invalid current history entry")
-  return { ...value, request: parseGQLRequest(value.request) }
-}
-
-// Decodes a JSON-stringified wire value back to a string. Returns the
-// raw value if parsing yields a non-string (object, array, etc.) so
-// callers always receive a string per the GQLHistoryEntry contract.
-export const decodeGQLHistoryResponse = (value: string): string => {
-  try {
-    const parsed = JSON.parse(value)
-    return typeof parsed === "string" ? parsed : value
-  } catch {
-    return value
   }
 }
 

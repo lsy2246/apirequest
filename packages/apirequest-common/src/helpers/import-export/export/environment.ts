@@ -29,13 +29,11 @@ const getEnvironmentJSON = (
 // `currentValue` for all variables.
 export const transformEnvironmentVariables = ({
   id,
-  v,
   name,
   variables,
 }: Environment) => {
   return {
     id,
-    v,
     name,
     variables: stripClientLocalValuesForWire(variables),
   }

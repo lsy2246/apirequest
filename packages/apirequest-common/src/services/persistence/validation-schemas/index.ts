@@ -14,7 +14,6 @@ import {
   CollectionVariable,
   CaseMapSchema,
 } from "@apirequest/data"
-import { entityReference } from "verzod"
 import { z } from "zod"
 
 const ThemeColorSchema = z.enum([
@@ -31,8 +30,6 @@ const ThemeColorSchema = z.enum([
 
 const BgColorSchema = z.enum(["system", "light", "dark", "black"])
 
-const EncodeMode = z.enum(["enable", "disable", "auto"])
-
 const SettingsDefSchema = z.object({
   syncCollections: z.boolean(),
   syncHistory: z.boolean(),
@@ -43,11 +40,10 @@ const SettingsDefSchema = z.object({
     httpUser: z.boolean(),
     httpPassword: z.boolean(),
     bearerToken: z.boolean(),
-    oauth2Token: z.optional(z.boolean()),
+    oauth2Token: z.boolean(),
   }),
   THEME_COLOR: ThemeColorSchema,
   BG_COLOR: BgColorSchema,
-  ENCODE_MODE: EncodeMode.catch("enable"),
   TELEMETRY_ENABLED: z.boolean(),
   EXPAND_NAVIGATION: z.boolean(),
   SIDEBAR: z.boolean(),
@@ -55,28 +51,28 @@ const SettingsDefSchema = z.object({
   COLUMN_LAYOUT: z.boolean(),
   WORKBENCH_NAVIGATION: z
     .array(z.object({ to: z.string(), visible: z.boolean() }))
-    .catch([])
+    .default([])
     .optional(),
 
   WRAP_LINES: z.optional(
     z.object({
-      httpRequestBody: z.boolean().catch(true),
-      httpResponseBody: z.boolean().catch(true),
-      httpHeaders: z.boolean().catch(true),
-      httpParams: z.boolean().catch(true),
-      httpUrlEncoded: z.boolean().catch(true),
-      httpPreRequest: z.boolean().catch(true),
-      httpTest: z.boolean().catch(true),
-      httpRequestVariables: z.boolean().catch(true),
-      graphqlQuery: z.boolean().catch(true),
-      graphqlResponseBody: z.boolean().catch(true),
-      graphqlHeaders: z.boolean().catch(false),
-      graphqlVariables: z.boolean().catch(false),
-      graphqlSchema: z.boolean().catch(true),
-      importCurl: z.boolean().catch(true),
-      codeGen: z.boolean().catch(true),
-      cookie: z.boolean().catch(true),
-      multipartFormdata: z.boolean().catch(true),
+      httpRequestBody: z.boolean().default(true),
+      httpResponseBody: z.boolean().default(true),
+      httpHeaders: z.boolean().default(true),
+      httpParams: z.boolean().default(true),
+      httpUrlEncoded: z.boolean().default(true),
+      httpPreRequest: z.boolean().default(true),
+      httpTest: z.boolean().default(true),
+      httpRequestVariables: z.boolean().default(true),
+      graphqlQuery: z.boolean().default(true),
+      graphqlResponseBody: z.boolean().default(true),
+      graphqlHeaders: z.boolean().default(false),
+      graphqlVariables: z.boolean().default(false),
+      graphqlSchema: z.boolean().default(true),
+      importCurl: z.boolean().default(true),
+      codeGen: z.boolean().default(true),
+      cookie: z.boolean().default(true),
+      multipartFormdata: z.boolean().default(true),
     })
   ),
 
@@ -85,34 +81,24 @@ const SettingsDefSchema = z.object({
   AI_REQUEST_NAMING_STYLE: z
     .string()
     .optional()
-    .catch("DESCRIPTIVE_WITH_SPACES"),
-  CUSTOM_NAMING_STYLE: z.string().optional().catch(""),
+    .default("DESCRIPTIVE_WITH_SPACES"),
+  CUSTOM_NAMING_STYLE: z.string().optional().default(""),
 
   ENABLE_EXPERIMENTAL_MOCK_SERVERS: z.optional(z.boolean()),
   ENABLE_EXPERIMENTAL_DOCUMENTATION: z.optional(z.boolean()),
   ENABLE_GQL_IN_REST_WORKSPACE: z.optional(z.boolean()),
 })
 
-const HoppRESTRequestSchema = entityReference(HoppRESTRequest)
+const HoppRESTRequestSchema = HoppRESTRequest
 
-const HoppGQLRequestSchema = entityReference(HoppGQLRequest)
+const HoppGQLRequestSchema = HoppGQLRequest
 
-/**
- * A protocol-switcher draft: the snapshotted request plus the tab's dirty
- * flag at snapshot time.
- *
- * Drafts written before dirty tracking existed were bare requests, so those
- * are still accepted and normalized to `isDirty: true` — the behaviour they
- * were written under. Without this, an in-flight draft from an older build
- * would fail the tab-state schema on upgrade and take the whole persisted
- * tab list down with it.
- */
 const ProtocolDraftSchema = <T extends z.ZodTypeAny>(requestSchema: T) =>
   z.object({ request: requestSchema, isDirty: z.boolean() })
 
-const HoppRESTCollectionSchema = entityReference(HoppCollection)
+const HoppRESTCollectionSchema = HoppCollection
 
-const HoppGQLCollectionSchema = entityReference(HoppCollection)
+const HoppGQLCollectionSchema = HoppCollection
 
 export const LOCAL_STATE_SCHEMA = z.union([
   z.object({}).strict(),
@@ -128,66 +114,35 @@ export const SETTINGS_SCHEMA = SettingsDefSchema.extend({
   PROXY_ENABLED: z.optional(z.boolean()),
 })
 
-export const REST_HISTORY_ENTRY_SCHEMA = z
-  .object({
-    v: z.number(),
-    //! Versioned entity
-    request: HoppRESTRequestSchema,
-    responseMeta: z
-      .union([
-        z.string().refine((val) => {
-          try {
-            const parsed = JSON.parse(val)
-            return (
-              typeof parsed === "object" &&
-              parsed !== null &&
-              (parsed.duration === undefined ||
-                parsed.duration === null ||
-                typeof parsed.duration === "number") &&
-              (parsed.statusCode === undefined ||
-                parsed.statusCode === null ||
-                typeof parsed.statusCode === "number")
-            )
-          } catch {
-            return false
-          }
-        }),
-        z
-          .object({
-            duration: z.nullable(z.number()),
-            statusCode: z.nullable(z.number()),
-          })
-          .strict(),
-      ])
-      .catch({ duration: null, statusCode: null }),
-    star: z.boolean(),
-    id: z.string().nullish(),
-    updatedOn: z.union([z.date(), z.string()]).nullish(),
-  })
-  .strict()
+const historyFields = {
+  star: z.boolean(),
+  id: z.string().optional(),
+  updatedOn: z.date().optional(),
+  responseMeta: z.object({
+    duration: z.number().nullable(),
+    statusCode: z.number().nullable(),
+  }),
+}
 
-export const GQL_HISTORY_ENTRY_SCHEMA = z
-  .object({
-    v: z.number(),
-    //! Versioned entity
-    request: HoppGQLRequestSchema,
-    response: z.string(),
-    star: z.boolean(),
-    id: z.string().nullish(),
-    updatedOn: z.union([z.date(), z.string()]).nullish(),
-  })
-  .strict()
+export const REST_HISTORY_ENTRY_SCHEMA = z.object({
+  ...historyFields,
+  request: HoppRESTRequestSchema,
+})
+
+export const GQL_HISTORY_ENTRY_SCHEMA = z.object({
+  ...historyFields,
+  request: HoppGQLRequestSchema,
+})
 
 export const REST_COLLECTION_SCHEMA = HoppRESTCollectionSchema
 
 export const GQL_COLLECTION_SCHEMA = HoppGQLCollectionSchema
 
-export const ENVIRONMENTS_SCHEMA = z.array(entityReference(Environment))
+export const ENVIRONMENTS_SCHEMA = z.array(Environment)
 
-export const GLOBAL_ENVIRONMENT_SCHEMA = entityReference(GlobalEnvironment)
+export const GLOBAL_ENVIRONMENT_SCHEMA = GlobalEnvironment
 
-export const SELECTED_ENV_INDEX_SCHEMA = z.nullable(
-  z.discriminatedUnion("type", [
+export const SELECTED_ENV_INDEX_SCHEMA = z.discriminatedUnion("type", [
     z
       .object({
         type: z.literal("NO_ENV_SELECTED"),
@@ -200,7 +155,6 @@ export const SELECTED_ENV_INDEX_SCHEMA = z.nullable(
       })
       .strict(),
   ])
-)
 
 const WORKSPACE_WEBSOCKET_REQUEST_SCHEMA = z.object({
   endpoint: z.string(),
@@ -227,28 +181,6 @@ const OperationTypeSchema = z.enum([
   "teardown",
 ])
 
-const RunQueryOptionsSchema = z
-  .object({
-    name: z.optional(z.string()),
-    url: z.string(),
-    headers: z.array(GQLHeader),
-    query: z.string(),
-    variables: z.string(),
-    auth: HoppGQLAuth,
-    operationName: z.optional(z.string()),
-    operationType: OperationTypeSchema,
-  })
-  .strict()
-
-const validGqlOperations = [
-  "query",
-  "headers",
-  "variables",
-  "authorization",
-  "preRequestScript",
-  "tests",
-] as const
-
 const HoppInheritedPropertySchema = z
   .object({
     auth: z.object({
@@ -272,7 +204,7 @@ const HoppInheritedPropertySchema = z
           inheritedVariables: z.array(CollectionVariable),
         })
       )
-      .catch([]),
+      .default([]),
     scripts: z
       .array(
         z.object({
@@ -282,7 +214,7 @@ const HoppInheritedPropertySchema = z
           testScript: z.string(),
         })
       )
-      .catch([]),
+      .default([]),
   })
   .strict()
 
@@ -314,7 +246,7 @@ export const SECRET_ENVIRONMENT_VARIABLE_SCHEMA = z.union([
         .object({
           key: z.string(),
           value: z.string(),
-          initialValue: z.string().optional().catch(""),
+          initialValue: z.string().optional().default(""),
           varIndex: z.number(),
         })
         .strict()
@@ -333,7 +265,7 @@ export const CURRENT_ENVIRONMENT_VALUE_SCHEMA = z.union([
           key: z.string(),
           currentValue: z.string(),
           varIndex: z.number(),
-          isSecret: z.boolean().catch(false),
+          isSecret: z.boolean().default(false),
         })
         .strict()
     )
@@ -420,7 +352,6 @@ const HoppRESTResponseSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("loading"),
-      // !Versioned entity
       req: HoppRESTRequestSchema,
     })
     .strict(),
@@ -436,7 +367,6 @@ const HoppRESTResponseSchema = z.discriminatedUnion("type", [
           responseDuration: z.number(),
         })
         .strict(),
-      // !Versioned entity
       req: HoppRESTRequestSchema,
     })
     .strict(),
@@ -444,7 +374,6 @@ const HoppRESTResponseSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("network_fail"),
       error: z.unknown(),
-      // !Versioned entity
       req: HoppRESTRequestSchema,
     })
     .strict(),
@@ -466,7 +395,6 @@ const HoppRESTResponseSchema = z.discriminatedUnion("type", [
           responseDuration: z.number(),
         })
         .strict(),
-      // !Versioned entity
       req: HoppRESTRequestSchema,
     })
     .strict(),
@@ -497,7 +425,7 @@ const validRestOperations = [
 
 // The runner-only result fields that live on a request inside a test-runner
 // result collection (`TestRunnerRequest`). All optional and lax — its only job
-// is to re-capture the fields `entityReference` strips during migration.
+// is to re-capture the fields outside the request schema.
 const TestRunnerRequestResultFieldsSchema = z.object({
   requestSnapshot: RequestSnapshotSchema.optional(),
   type: z.optional(z.literal("test-response")),
@@ -512,7 +440,7 @@ const TestRunnerRequestResultFieldsSchema = z.object({
 })
 
 // Mirrors the collection's requests/folders tree, capturing only the runner
-// result fields on each request so it can be merged back onto the migrated
+// result fields on each request so it can be merged back onto the parsed
 // collection.
 const TestRunnerResultOverlaySchema: z.ZodType<unknown> = z.lazy(() =>
   z.object({
@@ -521,10 +449,10 @@ const TestRunnerResultOverlaySchema: z.ZodType<unknown> = z.lazy(() =>
   })
 )
 
-// A test-runner result collection: the version-migrated HoppCollection (via
-// entityReference, which strips runner fields) intersected with the overlay
+// A test-runner result collection: the validated HoppCollection (via
+// the collection schema, which strips runner fields) intersected with the overlay
 // that re-captures them. z.intersection element-wise-merges the two, so an
-// older-version persisted collection is still migrated AND the runner result
+// persisted collection is validated and the runner result
 // fields survive the round-trip.
 export const TestRunnerResultCollectionSchema = z.intersection(
   HoppRESTCollectionSchema,
@@ -534,7 +462,7 @@ export const TestRunnerResultCollectionSchema = z.intersection(
 // Persisted per-tab GQL response events (unified workspace) — mirrors
 // `GQLResponseEvent` in gql-tab-connection.service. Passthrough keeps the
 // optional fields (`document`, `rawQuery`) without pinning their shapes;
-// the legacy `GQLResponseEventSchema` above can't be reused here — it is
+// `GQLResponseEventSchema` above can't be reused here — it is
 // `.strict()` and models neither the `type` discriminant nor error events.
 const GQLTabResponseEventSchema = z.union([
   z
@@ -589,7 +517,7 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
             isDirty: z.literal(false),
           }),
           z.object({
-            type: z.literal("test-runner").catch("test-runner"),
+            type: z.literal("test-runner"),
             config: z.object({
               delay: z.number(),
               iterations: z.number(),
@@ -628,10 +556,6 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
                 z
                   .object({
                     iteration: z.number(),
-                    // Current builds persist no iterations at all (see
-                    // `persistableTabState`); optional so states written by
-                    // earlier builds still validate — and when they carry
-                    // result trees, the runner fields survive the parse.
                     resultCollection: z.optional(
                       TestRunnerResultCollectionSchema
                     ),
@@ -647,8 +571,8 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
             testRunnerMeta: TestRunnerMetaSchema,
             request: z.nullable(
               z.union([
-                entityReference(HoppRESTRequest),
-                entityReference(HoppGQLRequest),
+                HoppRESTRequest,
+                HoppGQLRequest,
               ])
             ),
             response: z.nullable(HoppRESTResponseSchema),
@@ -657,42 +581,36 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
             inheritedProperties: z.optional(HoppInheritedPropertySchema),
           }),
           z.object({
-            // !Versioned entity
-            request: entityReference(HoppRESTRequest),
-            type: z.literal("request").catch("request"),
+            request: HoppRESTRequest,
+            type: z.literal("request"),
             isDirty: z.boolean(),
             saveContext: z.optional(HoppTabSaveContextSchema),
             response: z.optional(z.nullable(HoppRESTResponseSchema)),
             testResults: z.optional(z.nullable(HoppTestResultSchema)),
             requestModePreference: z
               .optional(z.enum(["debug", "design", "documentation", "cases", "load", "settings"]))
-              .catch(undefined),
+              ,
             responseTabPreference: z.optional(z.string()),
-            optionTabPreference: z.optional(z.enum(validRestOperations)).catch(undefined),
+            optionTabPreference: z.optional(z.enum(validRestOperations)),
             inheritedProperties: z.optional(HoppInheritedPropertySchema),
             cancelFunction: z.optional(z.function()),
           }),
           z.object({
-            type: z.literal("example-response").catch("example-response"),
-            response: entityReference(HoppRESTRequestResponse),
+            type: z.literal("example-response"),
+            response: HoppRESTRequestResponse,
             saveContext: z.optional(HoppTabSaveContextSchema),
             isDirty: z.boolean(),
             inheritedProperties: z.optional(HoppInheritedPropertySchema),
           }),
           z.object({
-            // No `.catch()` on the new GQL literals — nothing legacy coerces
-            // into them, and a `.catch()` lets a corrupt gql-request doc
-            // silently morph into an empty gql-example-response doc.
             type: z.literal("gql-request"),
-            request: entityReference(HoppGQLRequest),
+            request: HoppGQLRequest,
             isDirty: z.boolean(),
             cursorPosition: z.optional(z.number()),
             saveContext: z.optional(HoppTabSaveContextSchema),
-            // Field-level catch: a corrupt persisted response degrades to an
-            // empty panel rather than failing the whole tabs-state parse
             response: z
               .optional(z.nullable(z.array(GQLTabResponseEventSchema)))
-              .catch(null),
+              ,
             responseTabPreference: z.optional(z.string()),
             optionTabPreference: z.optional(
               z.enum([
@@ -709,7 +627,7 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
           }),
           z.object({
             type: z.literal("gql-example-response"),
-            response: z.nullable(entityReference(HoppGQLRequestResponse)),
+            response: z.nullable(HoppGQLRequestResponse),
             saveContext: z.optional(HoppTabSaveContextSchema),
             isDirty: z.boolean(),
             inheritedProperties: z.optional(HoppInheritedPropertySchema),

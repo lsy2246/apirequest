@@ -25,22 +25,20 @@ describe("current data formats", () => {
       }).success
     ).toBe(false)
   })
-  it("accepts current requests and rejects old versions", () => {
+  it("writes requests without a format version and validates their structure", () => {
     const rest = getDefaultRESTRequest(),
       gql = getDefaultGQLRequest()
     expect(rest.endpoint).toBe("")
     expect(gql.url).toBe("")
     expect(gql.query).toBe("")
     expect(gql.variables).toBe("{}")
-    expect(HoppRESTRequest.safeParse(rest).type).toBe("ok")
-    expect(HoppGQLRequest.safeParse(gql).type).toBe("ok")
-    expect(HoppRESTRequest.safeParse({ ...rest, v: "16" }).type).not.toBe("ok")
-    expect(HoppGQLRequest.safeParse({ ...gql, v: 9 }).type).not.toBe("ok")
-    expect(
-      HoppRESTRequest.safeParse({ name: "old", method: "GET" }).type
-    ).not.toBe("ok")
+    expect(HoppRESTRequest.parse(rest)).toEqual(rest)
+    expect(HoppGQLRequest.parse(gql)).toEqual(gql)
+    expect(rest).not.toHaveProperty("v")
+    expect(gql).not.toHaveProperty("v")
+    expect(HoppRESTRequest.safeParse({ name: "old", method: "GET" }).success).toBe(false)
   })
-  it("accepts mixed current collections and rejects old collection or environment versions", () => {
+  it("validates mixed collections and a single shape for environment variables", () => {
     const coll = makeCollection({
       name: "fixture",
       folders: [],
@@ -52,22 +50,12 @@ describe("current data formats", () => {
       preRequestScript: "",
       testScript: "",
     })
-    expect(HoppCollection.safeParse(coll).type).toBe("ok")
-    expect(HoppCollection.safeParse({ ...coll, v: 11 }).type).not.toBe("ok")
-    expect(
-      Environment.safeParse({
-        v: 2,
-        id: "fixture",
-        name: "fixture",
-        variables: [],
-      }).type
-    ).toBe("ok")
-    expect(
-      Environment.safeParse({ v: 1, name: "old", variables: [] }).type
-    ).not.toBe("ok")
-    expect(GlobalEnvironment.safeParse({ v: 2, variables: [] }).type).toBe("ok")
-    expect(GlobalEnvironment.safeParse({ v: 1, variables: [] }).type).not.toBe(
-      "ok"
-    )
+    expect(HoppCollection.parse(coll)).toEqual(coll)
+    expect(coll).not.toHaveProperty("v")
+    expect(Environment.safeParse({ id: "env", name: "env", variables: [] }).success).toBe(true)
+    expect(GlobalEnvironment.parse({ variables: [] })).toEqual({ variables: [] })
+    const oldRows = [{ key: "baseURL", value: "https://example.test", secret: false }]
+    expect(Environment.safeParse({ id: "env", name: "env", variables: oldRows }).success).toBe(false)
+    expect(GlobalEnvironment.safeParse({ variables: oldRows }).success).toBe(false)
   })
 })

@@ -167,23 +167,3 @@ export const filterNonEmptyEnvironmentVariables = <
 
   return Array.from(envsMap.values())
 }
-
-/**
- * Defensively normalizes possibly-legacy env rows to the v2 `AggregateEnvironment`
- * shape (preserving any extra fields), so consumers like
- * `filterNonEmptyEnvironmentVariables` / `parseTemplateStringE` always see a
- * `currentValue`/`initialValue`. Legacy rows shaped `{ key, value }` (e.g. older
- * embed callers) lack those fields and would otherwise resolve to an empty string.
- */
-export const normalizeAggregateEnvs = (
-  envs: ReadonlyArray<
-    Partial<AggregateEnvironment> & { key: string; value?: string }
-  >
-): AggregateEnvironment[] =>
-  envs.map((env) => ({
-    ...env,
-    currentValue: env.currentValue ?? env.value ?? "",
-    initialValue: env.initialValue ?? env.value ?? "",
-    sourceEnv: env.sourceEnv ?? "",
-    secret: env.secret ?? false,
-  }))

@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { HoppRESTRequest } from '@apirequest/data';
 
 const generateRefId = () => `${Date.now().toString(36)}_${randomUUID()}`;
 
@@ -8,12 +9,11 @@ export const mockServerCollRequestExample = (
   const baseEnv = '<<mockUrl>>';
   return [
     {
-      v: 10,
+
       name: collectionName,
       folders: [],
-      requests: [
+      requests: HoppRESTRequest.array().parse([
         {
-          v: '16',
           _ref_id: `req_${generateRefId()}`,
           name: 'addPet',
           method: 'POST',
@@ -24,6 +24,7 @@ export const mockServerCollRequestExample = (
             contentType: 'application/json',
             body: '{\n\t"id": 1,\n\t"category": {\n\t\t"id": 1,\n\t\t"name": "string"\n\t},\n\t"name": "doggie",\n\t"photoUrls": [\n\t\t"string"\n\t],\n\t"tags": [],\n\t"status": "available"\n}',
           },
+          description: null,
           preRequestScript: '',
           testScript: '',
           requestVariables: [],
@@ -42,7 +43,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'addPet',
                 body: {
                   contentType: 'application/json',
@@ -58,7 +58,6 @@ export const mockServerCollRequestExample = (
           },
         },
         {
-          v: '16',
           _ref_id: `req_${generateRefId()}`,
           name: 'updatePet',
           method: 'PUT',
@@ -69,6 +68,7 @@ export const mockServerCollRequestExample = (
             contentType: 'application/json',
             body: '{\n\t"id": 1,\n\t"category": {\n\t\t"id": 1,\n\t\t"name": "string"\n\t},\n\t"name": "doggie",\n\t"photoUrls": [\n\t\t"string"\n\t],\n\t"tags": [],\n\t"status": "available"\n}',
           },
+          description: null,
           preRequestScript: '',
           testScript: '',
           requestVariables: [],
@@ -87,7 +87,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'updatePet',
                 body: {
                   contentType: 'application/json',
@@ -114,7 +113,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'updatePet',
                 body: {
                   contentType: 'application/json',
@@ -141,7 +139,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'updatePet',
                 body: {
                   contentType: 'application/json',
@@ -157,7 +154,6 @@ export const mockServerCollRequestExample = (
           },
         },
         {
-          v: '16',
           _ref_id: `req_${generateRefId()}`,
           name: 'findPetsByStatus',
           method: 'GET',
@@ -176,6 +172,7 @@ export const mockServerCollRequestExample = (
             contentType: null,
             body: null,
           },
+          description: null,
           preRequestScript: '',
           testScript: '',
           requestVariables: [],
@@ -194,7 +191,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'findPetsByStatus',
                 body: {
                   contentType: null,
@@ -229,7 +225,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'findPetsByStatus',
                 body: {
                   contentType: null,
@@ -253,7 +248,6 @@ export const mockServerCollRequestExample = (
           },
         },
         {
-          v: '16',
           _ref_id: `req_${generateRefId()}`,
           name: 'getPetById',
           method: 'GET',
@@ -264,6 +258,7 @@ export const mockServerCollRequestExample = (
             contentType: null,
             body: null,
           },
+          description: null,
           preRequestScript: '',
           testScript: '',
           requestVariables: [
@@ -288,7 +283,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'getPetById',
                 body: {
                   contentType: null,
@@ -321,7 +315,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'getPetById',
                 body: {
                   contentType: null,
@@ -354,7 +347,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'getPetById',
                 body: {
                   contentType: null,
@@ -376,7 +368,6 @@ export const mockServerCollRequestExample = (
           },
         },
         {
-          v: '16',
           _ref_id: `req_${generateRefId()}`,
           name: 'updatePetWithForm',
           method: 'POST',
@@ -387,6 +378,7 @@ export const mockServerCollRequestExample = (
             contentType: 'application/x-www-form-urlencoded',
             body: 'name: \nstatus: ',
           },
+          description: null,
           preRequestScript: '',
           testScript: '',
           requestVariables: [
@@ -411,7 +403,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'updatePetWithForm',
                 body: {
                   contentType: 'application/x-www-form-urlencoded',
@@ -433,7 +424,6 @@ export const mockServerCollRequestExample = (
           },
         },
         {
-          v: '16',
           _ref_id: `req_${generateRefId()}`,
           name: 'deletePet',
           method: 'DELETE',
@@ -451,6 +441,7 @@ export const mockServerCollRequestExample = (
             contentType: null,
             body: null,
           },
+          description: null,
           preRequestScript: '',
           testScript: '',
           requestVariables: [
@@ -475,7 +466,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'deletePet',
                 body: {
                   contentType: null,
@@ -515,7 +505,6 @@ export const mockServerCollRequestExample = (
               ],
               body: '',
               originalRequest: {
-                v: '6',
                 name: 'deletePet',
                 body: {
                   contentType: null,
@@ -543,7 +532,7 @@ export const mockServerCollRequestExample = (
             },
           },
         },
-      ],
+      ]),
       data: {
         auth: {
           authType: 'inherit',

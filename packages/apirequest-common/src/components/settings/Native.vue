@@ -264,7 +264,6 @@ import { useCertificatePicker } from "@composables/picker"
 import { KernelInterceptorNativeStore } from "~/platform/std/kernel-interceptors/native/store"
 import { platform } from "~/platform"
 import {
-  proxyURLWithCredentials,
   type InputRequestSettings,
 } from "~/helpers/functional/request-settings"
 
@@ -282,9 +281,7 @@ const settingsReady = ref(false)
 const loadError = ref(false)
 
 const requestSettings = ref(store.getSettings())
-const proxyURL = computed(() =>
-  proxyURLWithCredentials(requestSettings.value.proxy)
-)
+const proxyURL = computed(() => requestSettings.value.proxy?.url ?? "")
 
 const showClientCertModal = ref(false)
 const showCACertModal = ref(false)
@@ -314,7 +311,7 @@ const {
       name: file.name,
       size: file.size,
       lastModified: new Date(file.lastModified).toISOString(),
-      content: new Uint8Array(await file.arrayBuffer()),
+      content: Array.from(new Uint8Array(await file.arrayBuffer())),
     }
 
     updateSettings({
@@ -338,7 +335,7 @@ const {
       name: file.name,
       size: file.size,
       lastModified: new Date(file.lastModified).toISOString(),
-      content: new Uint8Array(await file.arrayBuffer()),
+      content: Array.from(new Uint8Array(await file.arrayBuffer())),
     }
 
     updateSettings({
@@ -361,7 +358,7 @@ const {
       name: file.name,
       size: file.size,
       lastModified: new Date(file.lastModified).toISOString(),
-      content: new Uint8Array(await file.arrayBuffer()),
+      content: Array.from(new Uint8Array(await file.arrayBuffer())),
     }
 
     updateSettings({
@@ -382,7 +379,7 @@ const {
       name: file.name,
       size: file.size,
       lastModified: new Date(file.lastModified).toISOString(),
-      content: new Uint8Array(await file.arrayBuffer()),
+      content: Array.from(new Uint8Array(await file.arrayBuffer())),
     }
 
     const currentCerts = requestSettings.value.security?.certificates?.ca ?? []
@@ -458,7 +455,7 @@ function toggleProxy() {
 function updateProxyUrl(value: string) {
   const current = requestSettings.value.proxy
   updateSettings({
-    proxy: { ...current, url: value, auth: undefined },
+    proxy: { ...current, url: value },
   })
 }
 

@@ -168,7 +168,6 @@ describe("HistorySpotlightSearcherService", () => {
         statusCode: null,
       },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     })
 
@@ -208,7 +207,6 @@ describe("HistorySpotlightSearcherService", () => {
         statusCode: null,
       },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     }
 
@@ -245,9 +243,8 @@ describe("HistorySpotlightSearcherService", () => {
         ...getDefaultGQLRequest(),
         url: "bla.com",
       },
-      response: "{}",
+      responseMeta: { statusCode: null, duration: null },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     })
 
@@ -282,9 +279,8 @@ describe("HistorySpotlightSearcherService", () => {
         ...getDefaultGQLRequest(),
         url: "bla.com",
       },
-      response: "{}",
+      responseMeta: { statusCode: null, duration: null },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     }
 
@@ -329,7 +325,6 @@ describe("HistorySpotlightSearcherService", () => {
       },
       responseMeta: { duration: null, statusCode: null },
       star: false,
-      v: 1,
       updatedOn: undefined,
     } as unknown as RESTHistoryEntry)
 
@@ -340,7 +335,6 @@ describe("HistorySpotlightSearcherService", () => {
       },
       responseMeta: { duration: null, statusCode: null },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     }
 
@@ -377,9 +371,8 @@ describe("HistorySpotlightSearcherService", () => {
         ...getDefaultGQLRequest(),
         url: "skipped.com",
       },
-      response: "{}",
+      responseMeta: { statusCode: null, duration: null },
       star: false,
-      v: 1,
       updatedOn: undefined,
     } as unknown as GQLHistoryEntry)
 
@@ -388,9 +381,8 @@ describe("HistorySpotlightSearcherService", () => {
         ...getDefaultGQLRequest(),
         url: "bla.com",
       },
-      response: "{}",
+      responseMeta: { statusCode: null, duration: null },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     }
 
@@ -430,9 +422,8 @@ describe("HistorySpotlightSearcherService", () => {
         ...getDefaultGQLRequest(),
         url: "bla.com",
       },
-      response: "{}",
+      responseMeta: { statusCode: null, duration: null },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     })
 
@@ -446,7 +437,6 @@ describe("HistorySpotlightSearcherService", () => {
         statusCode: null,
       },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     })
 
@@ -479,9 +469,8 @@ describe("HistorySpotlightSearcherService", () => {
         ...getDefaultGQLRequest(),
         url: "bla.com",
       },
-      response: "{}",
+      responseMeta: { statusCode: null, duration: null },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     })
 
@@ -495,7 +484,6 @@ describe("HistorySpotlightSearcherService", () => {
         statusCode: null,
       },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     })
 
@@ -526,9 +514,8 @@ describe("HistorySpotlightSearcherService", () => {
         ...getDefaultGQLRequest(),
         url: "bla.com",
       },
-      response: "{}",
+      responseMeta: { statusCode: null, duration: null },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     })
 
@@ -542,7 +529,6 @@ describe("HistorySpotlightSearcherService", () => {
         statusCode: null,
       },
       star: false,
-      v: 1,
       updatedOn: new Date(),
     })
 

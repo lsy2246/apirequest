@@ -33,7 +33,7 @@ export async function prepareLoadTest(
   )
   const effective = await getEffectiveRESTRequest(
     snapshot,
-    { id: "load-test", name: "Load test", v: 2, variables },
+    { id: "load-test", name: "Load test", variables },
     true
   )
   const target = new URL(effective.effectiveFinalURL)

@@ -3,7 +3,7 @@ let database: Promise<IDBDatabase | undefined> | undefined
 function open() {
   database ??= new Promise<IDBDatabase | undefined>((resolve) => {
     try {
-      const request = indexedDB.open("apirequest-workspace-cache", 1)
+      const request = indexedDB.open("apirequest-workspace-cache")
       request.onupgradeneeded = () => {
         request.result.createObjectStore("index")
       }

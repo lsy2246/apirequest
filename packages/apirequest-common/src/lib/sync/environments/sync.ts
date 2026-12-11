@@ -175,7 +175,7 @@ export const storeSyncDefinition: StoreSyncDefinitionOf<
         return
       }
       const payload = JSON.stringify({
-        v: 2,
+
         variables: stripClientLocalValuesForWire(variables),
       })
       updateUserEnvironment(backendId, "", payload)()

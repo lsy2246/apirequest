@@ -550,10 +550,7 @@ watch(
 )
 function editorConfig(plan?: SavedWorkbenchPlan) {
   return {
-    ...getAutomationConfig(
-      plan?.config,
-      plan && !schedulingAvailable ? { delay: 500, keepVariableValues: true } : {}
-    ),
+    ...getAutomationConfig(plan?.config),
     dimension: plan?.config?.dimension ?? ("model" as const),
   }
 }

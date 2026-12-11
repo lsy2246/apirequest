@@ -20,13 +20,12 @@ const entry = (id: string, dependencies: string[] = []): Entry => ({
   omitted: [],
 })
 describe("module-level data scope", () => {
-  it("migrates old per-entry scopes and includes newly created records", () => {
+  it("scopes selection to current module IDs and includes newly created records", () => {
     expect(
       normalizeModules([
-        "request:a",
-        "collection:b",
-        "environment:old",
-        "unknown",
+        "interfaces",
+        "environments",
+        "interfaces",
       ])
     ).toEqual(["interfaces", "environments"])
     const entries = [

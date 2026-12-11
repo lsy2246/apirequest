@@ -40,7 +40,6 @@ describe("recording completed requests", () => {
   })
   it("keeps old entries when paused and records only new requests after resuming", () => {
     addRESTHistoryEntry({
-      v: 1,
       request: getDefaultRESTRequest(),
       star: false,
       responseMeta: { statusCode: 201, duration: 1 },

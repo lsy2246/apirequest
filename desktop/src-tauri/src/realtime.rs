@@ -19,7 +19,6 @@ pub fn notify(topic: &str) {
             "main",
             "workbench-event",
             json!({
-                "schemaVersion": 1,
                 "source": "desktop",
                 "epoch": EPOCH.get_or_init(|| uuid::Uuid::new_v4().to_string()),
                 "seq": SEQ.fetch_add(1, Ordering::SeqCst) + 1,

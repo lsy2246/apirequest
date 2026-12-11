@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest"
-import { parseGlobalEnvironment } from "../globalEnvShape"
-describe("parseGlobalEnvironment", () => {
+import { GlobalEnvironment } from "@apirequest/data"
+describe("GlobalEnvironment", () => {
   it("accepts the current wrapper", () => {
-    expect(parseGlobalEnvironment({ v: 2, variables: [] })).toEqual({
-      v: 2,
+    expect(GlobalEnvironment.parse({ variables: [] })).toEqual({
       variables: [],
     })
   })
-  it.each([[], null, undefined, { v: 1, variables: [] }, { variables: [] }])(
+  it.each([[], null, undefined, { v: 1, variables: [{ key: "old", value: "", secret: false }] }, { variables: "invalid" }])(
     "rejects unsupported data shapes",
     (value) => {
-      expect(() => parseGlobalEnvironment(value)).toThrow()
+      expect(() => GlobalEnvironment.parse(value)).toThrow()
     }
   )
 })

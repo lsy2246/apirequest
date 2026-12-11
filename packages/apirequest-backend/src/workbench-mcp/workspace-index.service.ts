@@ -1,4 +1,4 @@
-import { restRequestPayload } from 'src/rest-request-payload';
+import { requestPayload } from 'src/request-payload';
 import {
   BadRequestException,
   ConflictException,
@@ -78,7 +78,6 @@ export class WorkspaceIndexService {
         `,
         ]);
         return {
-          schemaVersion: 1,
           collections,
           requests,
           revision: lazy ? `lazy-${revision}` : revision,
@@ -189,6 +188,6 @@ export class WorkspaceIndexService {
         throw new NotFoundException('Request not found');
       rows.push(...found);
     }
-    return rows.map((row) => ({ ...row, request: restRequestPayload(row.request) }));
+    return rows.map((row) => ({ ...row, request: requestPayload(row.request) }));
   }
 }

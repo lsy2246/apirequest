@@ -6,7 +6,6 @@ import {
   PayloadTooLargeException,
   SetMetadata,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { Prisma } from 'src/generated/prisma/client';
 
@@ -97,37 +96,15 @@ const maxTimerMs = 2 ** 31 - 1;
 
 @Injectable()
 export class CapacityService implements OnModuleInit {
-  private baseline?: CapacityValues;
   private state?: { values: CapacityValues; revision: number };
 
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
-  ) {}
-
-  private defaults(): CapacityValues {
-    if (this.baseline) return this.baseline;
-    const values: CapacityValues = { ...defaultValues };
-    const legacyRate = Number(this.config.get('INFRA.RATE_LIMIT_MAX'));
-    const legacyWindow = Number(this.config.get('INFRA.RATE_LIMIT_TTL')) / 1000;
-    if (Number.isSafeInteger(legacyRate) && legacyRate > 0)
-      for (const key of rateGroups) values[key] = legacyRate;
-    if (
-      Number.isSafeInteger(legacyWindow) &&
-      legacyWindow > 0 &&
-      legacyWindow * 1000 <= maxTimerMs
-    )
-      values.rateWindowSeconds = legacyWindow;
-    this.baseline = values;
-    return values;
-  }
+  constructor(private readonly prisma: PrismaService) {}
 
   private parse(input: unknown): Partial<CapacityValues> {
     if (!input || typeof input !== 'object' || Array.isArray(input))
       throw new BadRequestException('Invalid service capacity');
     const overrides: Partial<CapacityValues> = {};
     for (const [key, value] of Object.entries(input)) {
-      if (key === 'sessionRequests') continue;
       if (!Object.hasOwn(defaultValues, key))
         throw new BadRequestException('Unknown capacity setting');
       const setting = key as Setting;
@@ -146,7 +123,7 @@ export class CapacityService implements OnModuleInit {
         throw new BadRequestException(`${key} 超出系统可表示的字节数`);
       overrides[setting] = value;
     }
-    const values = { ...this.defaults(), ...overrides };
+    const values = { ...defaultValues, ...overrides };
     if (values.loadMaxRequests > values.loadMaxAttempts)
       throw new BadRequestException('Load request limit exceeds total attempts');
     if (values.mcpConfigMiB * MIB > 100 * MIB - 4096)
@@ -157,19 +134,19 @@ export class CapacityService implements OnModuleInit {
   async onModuleInit() {
     const row = await this.prisma.workbenchConfig.findUnique({ where: { id } });
     if (!row) {
-      activeCapacity = this.defaults();
+      activeCapacity = defaultValues;
       return;
     }
     const overrides = this.parse(JSON.parse(row.value));
     this.state = {
-      values: { ...this.defaults(), ...overrides },
+      values: { ...defaultValues, ...overrides },
       revision: row.revision,
     };
     activeCapacity = this.state.values;
   }
 
   get current(): CapacityValues {
-    return this.state?.values ?? this.defaults();
+    return this.state?.values ?? defaultValues;
   }
 
   checkCollectionSize(value: string) {
@@ -224,7 +201,7 @@ export class CapacityService implements OnModuleInit {
   }
 
   view() {
-    const defaults = this.defaults();
+    const defaults = defaultValues;
     return {
       revision: this.state?.revision ?? 0,
       values: this.current,
@@ -244,7 +221,7 @@ export class CapacityService implements OnModuleInit {
     const overrides = this.parse(input);
     const value = JSON.stringify(overrides);
     const next = {
-      values: { ...this.defaults(), ...overrides },
+      values: { ...defaultValues, ...overrides },
       revision: revision + 1,
     };
     if (revision === 0) {

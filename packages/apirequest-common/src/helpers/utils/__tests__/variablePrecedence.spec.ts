@@ -2,12 +2,9 @@ import { describe, expect, test } from "vitest"
 import {
   Environment,
   HoppRESTAuth,
-  parseTemplateString,
-  parseBodyEnvVariables,
 } from "@apirequest/data"
 import {
   getEffectiveVariablesForRequest,
-  normalizeAggregateEnvs,
   filterNonEmptyEnvironmentVariables,
 } from "../environments"
 import { getComputedGQLAuthHeaders } from "../EffectiveURL"
@@ -204,74 +201,5 @@ describe("inherited collection auth — variable precedence in the preview", () 
     )
 
     expect(await authHeaderFor(vars)).toBe(`Basic ${btoa("env-init:pw")}`)
-  })
-})
-
-describe("normalizeAggregateEnvs (legacy { key, value } rows)", () => {
-  test("fills currentValue/initialValue from a legacy `value`, leaving v2 rows intact", () => {
-    const [normalized] = normalizeAggregateEnvs([
-      {
-        key: "token",
-        value: "legacy",
-        secret: false,
-        sourceEnv: "RequestVariable",
-      },
-    ])
-    expect(normalized).toMatchObject({
-      key: "token",
-      currentValue: "legacy",
-      initialValue: "legacy",
-    })
-
-    const v2 = envVar("env", "v2-val")
-    expect(normalizeAggregateEnvs([v2])[0]).toMatchObject(v2)
-  })
-
-  test("a normalized legacy row resolves in computed auth instead of empty", async () => {
-    const legacy = [
-      {
-        key: "token",
-        value: "legacy-token",
-        secret: false,
-        sourceEnv: "RequestVariable",
-      },
-    ]
-    expect(await authHeaderFor(normalizeAggregateEnvs(legacy))).toBe(
-      `Basic ${btoa("legacy-token:pw")}`
-    )
-  })
-})
-
-// The current→initial fallback lives in the resolvers (single source of truth):
-// resolving `<<var>>` uses currentValue, falling back to initialValue when empty.
-// This covers every execution path (auth, body, url, params, scripts) since they
-// all route through these two functions. Display surfaces read `currentValue`
-// directly and never call these, so an empty current value stays empty on screen.
-describe("resolver current→initial fallback (single source of truth)", () => {
-  const vars: Environment["variables"] = [
-    { key: "emptyCur", currentValue: "", initialValue: "init", secret: false },
-    { key: "both", currentValue: "cur", initialValue: "init", secret: false },
-    { key: "allEmpty", currentValue: "", initialValue: "", secret: false },
-    { key: "zeroish", currentValue: "0", initialValue: "init", secret: false },
-  ]
-
-  test("parseTemplateString: empty currentValue resolves to initialValue", () => {
-    expect(parseTemplateString("<<emptyCur>>", vars)).toBe("init")
-  })
-
-  test("parseTemplateString: non-empty currentValue wins over initialValue", () => {
-    expect(parseTemplateString("<<both>>", vars)).toBe("cur")
-  })
-
-  test("parseTemplateString: both empty resolves to empty string", () => {
-    expect(parseTemplateString("<<allEmpty>>", vars)).toBe("")
-  })
-
-  test('parseTemplateString: a real "0" currentValue is kept, not treated as empty', () => {
-    expect(parseTemplateString("<<zeroish>>", vars)).toBe("0")
-  })
-
-  test("parseBodyEnvVariables: empty currentValue resolves to initialValue", () => {
-    expect(parseBodyEnvVariables("token=<<emptyCur>>", vars)).toBe("token=init")
   })
 })

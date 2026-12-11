@@ -44,32 +44,15 @@ afterEach(() => {
 })
 
 describe("complete history storage", () => {
-  it("restores full storage again if an older configuration is imported between requests", async () => {
-    let enabled = false
-    let saved = 0
-    mocks.fetch.mockImplementation(async (url: string) => {
-      if (url.endsWith("/policy")) enabled = true
-      else if (enabled) saved++
-      return { ok: enabled, json: async () => ({ enabled }) }
-    })
-    const { uploadHistoryResult } = await import("../workbench-history-results")
-    await uploadHistoryResult("first", snapshot())
-    enabled = false
-    await uploadHistoryResult("second", snapshot())
-    expect(saved).toBe(2)
-  })
-  it("enables storage for older configurations and saves full response bytes and headers", async () => {
+  it("saves full response bytes and headers with one upload per result", async () => {
     const { uploadHistoryResult } = await import("../workbench-history-results")
     await Promise.all([
       uploadHistoryResult("first", snapshot()),
       uploadHistoryResult("second", snapshot()),
     ])
     const calls = mocks.fetch.mock.calls
-    expect(calls).toHaveLength(3)
-    expect(calls[0][0]).toMatch(/\/policy$/)
-    expect(calls[0][1].method).toBe("PUT")
-    expect(JSON.parse(calls[0][1].body)).toEqual({ enabled: true })
-    for (const [, options] of calls.slice(1)) {
+    expect(calls).toHaveLength(2)
+    for (const [, options] of calls) {
       expect(options.method).toBe("PUT")
       const bytes = await new Promise<Uint8Array>((resolve, reject) => {
         const reader = new FileReader()
@@ -88,31 +71,14 @@ describe("complete history storage", () => {
     }
   })
 
-  it("prepares native response storage before archiving a complete snapshot", async () => {
+  it("archives a complete native response directly", async () => {
     Object.assign(window, { __APIREQUEST_NATIVE__: true })
     const { uploadHistoryResult } = await import("../workbench-history-results")
     const response = snapshot()
     await uploadHistoryResult("native", response)
-    expect(mocks.nativeAPI).toHaveBeenCalledWith(
-      "policy",
-      expect.objectContaining({ method: "PUT", body: '{"enabled":true}' })
-    )
     expect(mocks.archive).toHaveBeenCalledWith("native", response)
-    expect(mocks.nativeAPI.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.archive.mock.invocationCallOrder[0]
-    )
+    expect(mocks.nativeAPI).not.toHaveBeenCalled()
     expect(mocks.fetch).not.toHaveBeenCalled()
-  })
-
-  it("can retry preparation after a storage failure", async () => {
-    mocks.fetch.mockRejectedValueOnce(new Error("Storage unavailable"))
-    const { ensureFullHistoryStorage } =
-      await import("../workbench-history-results")
-    await expect(ensureFullHistoryStorage()).rejects.toThrow(
-      "Storage unavailable"
-    )
-    await expect(ensureFullHistoryStorage()).resolves.toBeUndefined()
-    expect(mocks.fetch).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -140,7 +106,7 @@ describe("paged history summaries and full entries", () => {
     const { getDefaultRESTRequest } = await import("@apirequest/data")
     const { readWebHistoryEntry } = await import("../workbench-history-results")
     const request = { ...getDefaultRESTRequest(), preRequestScript: "pw.env.set('x', 1)",
-      headers: [{ key: "x-test", value: "secret", active: true }],
+      headers: [{ key: "x-test", value: "secret", active: true, description: "" }],
       body: { contentType: "application/json", body: '{"deep":"payload"}' } }
     mocks.fetch.mockResolvedValue({ ok: true, json: async () => ({ id: "item", reqType: "REST", executedOn: "2026-12-07T00:00:00Z", isStarred: false, request, responseMetadata: { statusCode: 200, duration: 5 } }) })
     const result = await readWebHistoryEntry("item")
@@ -153,7 +119,7 @@ describe("paged history summaries and full entries", () => {
     const page = await queryWebHistory({ search: "", starred: false })
     expect(page.entries[0].request).toMatchObject({ query: "query Short", headers: [], variables: "{}" })
     const request = { ...getDefaultGQLRequest(), query: "query Long { allFields }", variables: '{"id":1}' }
-    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ id: "gql", reqType: "GQL", executedOn: "2026-12-07T00:00:00Z", isStarred: false, request, responseMetadata: "response body" }) })
-    expect(await readWebHistoryEntry("gql")).toMatchObject({ request, response: "response body" })
+    mocks.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ id: "gql", reqType: "GQL", executedOn: "2026-12-07T00:00:00Z", isStarred: false, request, responseMetadata: { statusCode: 200, duration: 5 } }) })
+    expect(await readWebHistoryEntry("gql")).toMatchObject({ request, responseMeta: { statusCode: 200, duration: 5 } })
   })
 })

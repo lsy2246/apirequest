@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
+import { EnvironmentVariable, GlobalEnvironment } from '@apirequest/data';
 import { UserEnvironment } from './user-environments.model';
 import { PrismaService } from '../prisma/prisma.service';
 import { PubSubService } from '../pubsub/pubsub.service';
 import * as E from 'fp-ts/Either';
 import * as O from 'fp-ts/Option';
-import { USER_ENVIRONMENT_ENV_DOES_NOT_EXIST, USER_ENVIRONMENT_GLOBAL_ENV_DOES_NOT_EXIST, USER_ENVIRONMENT_GLOBAL_ENV_DELETION_FAILED, USER_ENVIRONMENT_GLOBAL_ENV_EXISTS, USER_ENVIRONMENT_IS_NOT_GLOBAL, USER_ENVIRONMENT_UPDATE_FAILED, USER_ENVIRONMENT_INVALID_ENVIRONMENT_NAME } from '../errors';
+import { JSON_INVALID, USER_ENVIRONMENT_ENV_DOES_NOT_EXIST, USER_ENVIRONMENT_GLOBAL_ENV_DOES_NOT_EXIST, USER_ENVIRONMENT_GLOBAL_ENV_DELETION_FAILED, USER_ENVIRONMENT_GLOBAL_ENV_EXISTS, USER_ENVIRONMENT_IS_NOT_GLOBAL, USER_ENVIRONMENT_UPDATE_FAILED, USER_ENVIRONMENT_INVALID_ENVIRONMENT_NAME } from '../errors';
 import { stringToJson } from '../utils';
 import { User } from '../user/user.model';
 
@@ -92,11 +93,14 @@ export class UserEnvironmentsService {
 
     const envVariables = stringToJson(variables);
     if (E.isLeft(envVariables)) return E.left(envVariables.left);
+    const schema = isGlobal ? GlobalEnvironment : EnvironmentVariable.array();
+    const parsed = schema.safeParse(envVariables.right);
+    if (!parsed.success) return E.left(JSON_INVALID);
     const createdEnvironment = await this.prisma.userEnvironment.create({
       data: {
         userUid: uid,
         name: name,
-        variables: envVariables.right,
+        variables: parsed.data,
         isGlobal: isGlobal,
       },
     });
@@ -132,12 +136,16 @@ export class UserEnvironmentsService {
   ) {
     const envVariables = stringToJson(variables);
     if (E.isLeft(envVariables)) return E.left(envVariables.left);
+    const isGlobal = !Array.isArray(envVariables.right);
+    const schema = isGlobal ? GlobalEnvironment : EnvironmentVariable.array();
+    const parsed = schema.safeParse(envVariables.right);
+    if (!parsed.success) return E.left(JSON_INVALID);
     try {
       const updatedEnvironment = await this.prisma.userEnvironment.update({
-        where: { id: id, userUid: user.uid },
+        where: { id, userUid: user.uid, isGlobal },
         data: {
           name: name,
-          variables: envVariables.right,
+          variables: parsed.data,
         },
       });
 
@@ -240,7 +248,7 @@ export class UserEnvironmentsService {
         const updatedEnvironment = await this.prisma.userEnvironment.update({
           where: { id: id, userUid: uid },
           data: {
-            variables: [],
+            variables: { variables: [] },
           },
         });
         const updatedUserEnvironment: UserEnvironment = {

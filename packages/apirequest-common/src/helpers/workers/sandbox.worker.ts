@@ -64,7 +64,7 @@ self.addEventListener(
     const parsedCookies = cookies ? (JSON.parse(cookies) as Cookie[]) : null
 
     if (type === "pre") {
-      if (parsedRequestResult.type === "err") {
+      if (!parsedRequestResult.success) {
         const err: PreRequestScriptErrorMessage = {
           type: "PRE_REQUEST_SCRIPT_ERROR",
           data: parsedRequestResult.error,
@@ -75,10 +75,10 @@ self.addEventListener(
 
       try {
         const preRequestScriptResult = await runPreRequestScript(
-          parsedRequestResult.value.preRequestScript,
+          parsedRequestResult.data.preRequestScript,
           {
             envs,
-            request: parsedRequestResult.value,
+            request: parsedRequestResult.data,
             experimentalScriptingSandbox: true,
             cookies: parsedCookies as unknown as Cookie[],
           } satisfies RunPreRequestScriptOptions
@@ -98,7 +98,7 @@ self.addEventListener(
     }
 
     if (type === "post") {
-      if (parsedRequestResult.type === "err") {
+      if (!parsedRequestResult.success) {
         const err: PostRequestScriptErrorMessage = {
           type: "POST_REQUEST_SCRIPT_ERROR",
           data: parsedRequestResult.error,
@@ -111,10 +111,10 @@ self.addEventListener(
 
       try {
         const postRequestScriptResult = await runTestScript(
-          parsedRequestResult.value.testScript,
+          parsedRequestResult.data.testScript,
           {
             envs,
-            request: parsedRequestResult.value,
+            request: parsedRequestResult.data,
             response,
             experimentalScriptingSandbox: true,
             cookies: parsedCookies as unknown as Cookie[],

@@ -1,50 +1,41 @@
-import { InferredEntity, createVersionedEntity, entityReference } from "verzod"
 import { z } from "zod"
-import V0_VERSION from "./v/0"
-import {
-  HoppRESTResOriginalReqSchemaVersion,
-  HoppRESTResponseOriginalRequest,
-} from "./original-request"
+import { HoppRESTResponseOriginalRequest } from "./original-request"
+import { StatusCodes } from "../utils/statusCodes"
+
+export const ValidCodes = z.union(
+  Object.keys(StatusCodes).map((code) => z.literal(parseInt(code))) as [
+    z.ZodLiteral<number>,
+    z.ZodLiteral<number>,
+    ...z.ZodLiteral<number>[]
+  ]
+)
+
+export const HoppRESTResponseHeaders = z.array(
+  z.object({
+    key: z.string(),
+    value: z.string(),
+  })
+)
+
+export type HoppRESTResponseHeader = z.infer<typeof HoppRESTResponseHeaders>
+
+export const HoppRESTRequestResponse = z.object({
+  name: z.string(),
+  originalRequest: HoppRESTResponseOriginalRequest,
+  status: z.string(),
+  code: z.optional(ValidCodes).nullable(),
+  headers: HoppRESTResponseHeaders,
+  body: z.string(),
+})
+
+export type HoppRESTRequestResponse = z.infer<typeof HoppRESTRequestResponse>
+export const HoppRESTRequestResponses = z.record(z.string(), HoppRESTRequestResponse)
+export type HoppRESTRequestResponses = z.infer<typeof HoppRESTRequestResponses>
 
 export { HoppRESTResponseOriginalRequest } from "./original-request"
 
-const versionedObject = z.object({
-  v: z.number(),
-})
-
-export const HoppRESTRequestResponse = createVersionedEntity({
-  latestVersion: 0,
-  versionMap: {
-    0: V0_VERSION,
-  },
-  getVersion(data) {
-    const versionCheck = versionedObject.safeParse(data)
-
-    if (versionCheck.success) return versionCheck.data.v
-
-    // Schema starts from version 0, so if the version is not present,
-    // we assume it's version 0
-    const result = V0_VERSION.schema.safeParse(data)
-    return result.success ? 0 : null
-  },
-})
-
-export type HoppRESTRequestResponse = InferredEntity<
-  typeof HoppRESTRequestResponse
->
-
-export const HoppRESTRequestResponses = z.record(
-  z.string(),
-  entityReference(HoppRESTRequestResponse)
-)
-
-export type HoppRESTRequestResponses = z.infer<typeof HoppRESTRequestResponses>
-
 export function makeHoppRESTResponseOriginalRequest(
-  x: Omit<HoppRESTResponseOriginalRequest, "v">
+  request: HoppRESTResponseOriginalRequest
 ): HoppRESTResponseOriginalRequest {
-  return {
-    v: HoppRESTResOriginalReqSchemaVersion,
-    ...x,
-  }
+  return { ...request }
 }

@@ -38,16 +38,15 @@ function fromTree(tree: CollectionTree, executeScripts = true): HoppCollection {
           : HoppRESTRequest;
       const parsed = schema.safeParse(request);
       // 后台执行遇到无效配置时停止，避免默认示例地址替代原请求。
-      if (parsed.type !== "ok") throw new Error("invalid_request");
+      if (!parsed.success) throw new Error("invalid_request");
       return executeScripts
-        ? parsed.value
-        : { ...parsed.value, preRequestScript: "", testScript: "" };
+        ? parsed.data
+        : { ...parsed.data, preRequestScript: "", testScript: "" };
     }),
   });
 }
 
 export type WorkbenchRecovery = {
-  version: 1;
   input: {
     collection: CollectionTree;
     envs: HoppEnvs;
@@ -132,7 +131,6 @@ export async function runWorkbenchAutomation(
   const recovery: WorkbenchRecovery = input.recovery
     ? snapshot(input.recovery)
     : {
-        version: 1,
         input: snapshot(input),
         envs: snapshot(input.envs),
         results: [],

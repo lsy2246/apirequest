@@ -1,88 +1,61 @@
 import { pipe } from "fp-ts/function"
 import * as O from "fp-ts/Option"
-import * as E from "fp-ts/Either"
-import { StoreFile, RelayRequest } from "@apirequest/kernel"
+import { RelayRequest } from "@apirequest/kernel"
+import { z } from "zod"
 
-export type InputRequestSettings = {
-  version: "v1"
-  security?: {
-    certificates?: {
-      client?:
-        | {
-            kind: "pem"
-            cert?: StoreFile
-            key?: StoreFile
-          }
-        | {
-            kind: "pfx"
-            data?: StoreFile
-            password?: string
-          }
-      ca?: StoreFile[]
-    }
-    verifyHost?: boolean
-    verifyPeer?: boolean
-  }
-  proxy?: {
-    url: string
-    auth?: {
-      username?: string
-      password?: string
-    }
-    certificates?: {
-      ca?: StoreFile[]
-      client?:
-        | {
-            kind: "pem"
-            cert?: StoreFile
-            key?: StoreFile
-          }
-        | {
-            kind: "pfx"
-            data?: StoreFile
-            password?: string
-          }
-    }
-  }
-  options?: {
-    followRedirects?: boolean
-    maxRedirects?: number
-    timeout?: number
-    decompress?: boolean
-    cookies?: boolean
-    keepAlive?: boolean
-  }
-}
+const certificateFile = z.object({
+  include: z.boolean().optional(),
+  name: z.string(),
+  size: z.number(),
+  lastModified: z.string(),
+  content: z.array(z.number().int().min(0).max(255)),
+})
 
-export function proxyURLWithCredentials(
-  proxy?: InputRequestSettings["proxy"]
-): string {
-  if (!proxy) return ""
-  if (!proxy.auth) return proxy.url
-  try {
-    const url = new URL(proxy.url)
-    // Legacy separate fields took precedence over credentials already in the URL.
-    url.username = encodeURIComponent(proxy.auth.username ?? "")
-    url.password = encodeURIComponent(proxy.auth.password ?? "")
-    return url.toString()
-  } catch {
-    return proxy.url
-  }
-}
+type CertificateFile = z.infer<typeof certificateFile>
 
-const convertStoreFile = (file: StoreFile): O.Option<Uint8Array> =>
-  file.include === false ? O.none : O.some(file.content)
+const certificates = z.object({
+  ca: z.array(certificateFile).optional(),
+  client: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("pem"), cert: certificateFile.optional(), key: certificateFile.optional() }),
+    z.object({ kind: z.literal("pfx"), data: certificateFile.optional(), password: z.string().optional() }),
+  ]).optional(),
+})
+
+export const requestSettingsSchema = z.object({
+  security: z.object({
+    certificates: certificates.optional(),
+    verifyHost: z.boolean().optional(),
+    verifyPeer: z.boolean().optional(),
+  }).optional(),
+  proxy: z.object({
+    url: z.string(),
+    certificates: certificates.optional(),
+  }).optional(),
+  options: z.object({
+    followRedirects: z.boolean().optional(),
+    maxRedirects: z.number().optional(),
+    timeout: z.number().optional(),
+    decompress: z.boolean().optional(),
+    cookies: z.boolean().optional(),
+    keepAlive: z.boolean().optional(),
+  }).optional(),
+}).strict()
+
+export type InputRequestSettings = z.infer<typeof requestSettingsSchema>
+
+const convertCertificateFile = (file: CertificateFile): O.Option<Uint8Array> =>
+  file.include === false ? O.none : O.some(new Uint8Array(file.content))
 
 const convertClientCert = (
   cert?:
     | {
         kind: "pem"
-        cert?: StoreFile
-        key?: StoreFile
+        cert?: CertificateFile
+        key?: CertificateFile
       }
     | {
         kind: "pfx"
-        data?: StoreFile
+        data?: CertificateFile
         password?: string
       }
 ): O.Option<
@@ -98,11 +71,11 @@ const convertClientCert = (
     case "pem": {
       const certContent = pipe(
         O.fromNullable(cert.cert),
-        O.chain(convertStoreFile)
+        O.chain(convertCertificateFile)
       )
       const keyContent = pipe(
         O.fromNullable(cert.key),
-        O.chain(convertStoreFile)
+        O.chain(convertCertificateFile)
       )
 
       return pipe(
@@ -119,7 +92,7 @@ const convertClientCert = (
     case "pfx": {
       const dataContent = pipe(
         O.fromNullable(cert.data),
-        O.chain(convertStoreFile)
+        O.chain(convertCertificateFile)
       )
 
       return pipe(
@@ -136,12 +109,12 @@ const convertClientCert = (
   }
 }
 
-const convertCaCerts = (certs?: StoreFile[]): O.Option<Uint8Array[]> =>
+const convertCaCerts = (certs?: CertificateFile[]): O.Option<Uint8Array[]> =>
   pipe(
     O.fromNullable(certs),
-    O.chain((certs: StoreFile[]) => {
+    O.chain((certs: CertificateFile[]) => {
       const converted = certs
-        .map(convertStoreFile)
+        .map(convertCertificateFile)
         .filter(O.isSome)
         .map((opt) => opt.value)
       return converted.length > 0 ? O.some(converted) : O.none
@@ -196,11 +169,6 @@ const convertProxy = (
     O.chain((proxy) => {
       if (!proxy.url) return O.none
 
-      const auth = proxy.auth && {
-        username: proxy.auth.username || "",
-        password: proxy.auth.password || "",
-      }
-
       return pipe(
         O.fromNullable(proxy.certificates),
         O.chain((certificates) =>
@@ -218,12 +186,10 @@ const convertProxy = (
           () =>
             O.some({
               url: proxy.url,
-              ...(auth && { auth }),
             }),
           (certificates) =>
             O.some({
               url: proxy.url,
-              ...(auth && { auth }),
               certificates,
             })
         )
@@ -253,11 +219,7 @@ const convertOptions = (
 
 export const convertRequestSettings = (
   input: InputRequestSettings
-): E.Either<Error, Pick<RelayRequest, "proxy" | "security" | "meta">> => {
-  if (input.version !== "v1") {
-    return E.left(new Error("Invalid version"))
-  }
-
+): Pick<RelayRequest, "proxy" | "security" | "meta"> => {
   const security = convertSecurity(input.security)
   const proxy = convertProxy(input.proxy)
   const options = convertOptions(input.options)
@@ -268,5 +230,5 @@ export const convertRequestSettings = (
     meta: O.isSome(options) ? { options: options.value } : undefined,
   }
 
-  return E.right(result)
+  return result
 }

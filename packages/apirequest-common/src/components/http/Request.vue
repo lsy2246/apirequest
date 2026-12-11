@@ -119,7 +119,6 @@ import { requestWithLatestRESTResponse } from "~/helpers/tab/saved-response";
 import { editRESTRequest } from "~/newstore/collections";
 import IconSend from "~icons/lucide/send";
 import IconSquare from "~icons/lucide/square";
-import { useSetting } from "~/composables/settings";
 import { getDefaultRESTRequest } from "~/helpers/rest/default";
 import { formatRequestQuery, splitRequestQuery } from "~/helpers/rest/request-query";
 import { RESTHistoryEntry, restHistory$ } from "~/newstore/history";
@@ -159,12 +158,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits(["update:modelValue"])
 const tab = useVModel(props, "modelValue", emit)
-const legacyEncoding = useSetting("ENCODE_MODE")
-const formatURL = (request: HoppRESTRequest) =>
-  formatRequestQuery({
-    ...request,
-    queryEncoding: request.queryEncoding ?? legacyEncoding.value !== "disable",
-  })
+const formatURL = (request: HoppRESTRequest) => formatRequestQuery(request)
 // 保留正在输入的分隔符和编码，直到参数表或请求对象发生变更。
 const urlDraft = ref<{
   text: string

@@ -1,4 +1,4 @@
-import { HoppGQLRequest, HoppRESTRequest, GQL_REQ_SCHEMA_VERSION, RESTReqSchemaVersion, generateUniqueRefId, getDefaultGQLRequest, getDefaultRESTRequest } from "@apirequest/data";
+import { HoppGQLRequest, HoppRESTRequest, generateUniqueRefId, getDefaultGQLRequest, getDefaultRESTRequest } from "@apirequest/data";
 import { HoppRequestDocument, HoppGQLRequestDocument } from "~/helpers/tab/document";
 import type { ProtocolDraft } from "~/services/tab";
 
@@ -44,7 +44,7 @@ export function convertRESTToGQL(
   const gqlRequest: HoppGQLRequest = gqlDraft
     ? restoreDraftIdentity(gqlDraft.request, restReq)
     : {
-        v: GQL_REQ_SCHEMA_VERSION,
+
         _ref_id: restReq._ref_id ?? generateUniqueRefId("req"),
         // Preserve the backend id so sync can issue `editUserRequest` against
         // the existing row — `editRequest` reads `request.id` to find it
@@ -101,7 +101,7 @@ export function convertGQLToREST(
   const restRequest: HoppRESTRequest = restDraft
     ? restoreDraftIdentity(restDraft.request, gqlReq)
     : {
-        v: RESTReqSchemaVersion,
+
         _ref_id: gqlReq._ref_id ?? generateUniqueRefId("req"),
         // Mirror of `convertRESTToGQL` — preserve the backend id for sync
         ...(gqlReq.id ? { id: gqlReq.id } : {}),

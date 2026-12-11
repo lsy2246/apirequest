@@ -2,7 +2,7 @@ import { backendOperation } from "~/helpers/backend/operation";
 import { pipe } from "fp-ts/function";
 import * as TE from "fp-ts/TaskEither";
 import * as E from "fp-ts/Either";
-import { HoppRESTRequest, RESTReqSchemaVersion, generateUniqueRefId, makeCollection } from "@apirequest/data";
+import { HoppRESTRequest, generateUniqueRefId, makeCollection } from "@apirequest/data";
 import { runMutation } from "~/helpers/backend/GQLClient";
 import type { CreateRestRootUserCollectionMutation, CreateRestRootUserCollectionMutationVariables, CreateRestUserRequestMutation, CreateRestUserRequestMutationVariables } from "~/helpers/backend/graphql";
 import { addRESTCollection } from "~/newstore/collections";
@@ -30,7 +30,7 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
   const requests: HoppRESTRequest[] = [
     // addPet request
     {
-      v: RESTReqSchemaVersion,
+
       name: "addPet",
       method: "POST",
       endpoint: "<<mockUrl>>/v2/pet",
@@ -48,7 +48,7 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
     },
     // updatePet request
     {
-      v: RESTReqSchemaVersion,
+
       name: "updatePet",
       method: "PUT",
       endpoint: "<<mockUrl>>/v2/pet",
@@ -66,7 +66,7 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
     },
     // findByStatus request
     {
-      v: RESTReqSchemaVersion,
+
       name: "findByStatus",
       method: "GET",
       endpoint: "<<mockUrl>>/v2/pet/findByStatus",
@@ -91,7 +91,7 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
     },
     // getPetById request
     {
-      v: RESTReqSchemaVersion,
+
       name: "getPetById",
       method: "GET",
       endpoint: "<<mockUrl>>/v2/pet/1",
@@ -109,7 +109,7 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
     },
     // updatePetWithForm request
     {
-      v: RESTReqSchemaVersion,
+
       name: "updatePetWithForm",
       method: "POST",
       endpoint: "<<mockUrl>>/v2/pet/1",
@@ -127,7 +127,7 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
     },
     // deletePet request
     {
-      v: RESTReqSchemaVersion,
+
       name: "deletePet",
       method: "DELETE",
       endpoint: "<<mockUrl>>/v2/pet/1",

@@ -1,4 +1,4 @@
-import { restRequestPayload } from 'src/rest-request-payload';
+import { requestPayload } from 'src/request-payload';
 import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PubSubService } from '../pubsub/pubsub.service';
@@ -40,7 +40,7 @@ export class UserHistoryService {
       (history) =>
         <UserHistory>{
           ...history,
-          request: JSON.stringify(restRequestPayload(history.request)),
+          request: JSON.stringify(requestPayload(history.request)),
           responseMetadata: JSON.stringify(history.responseMetadata),
         },
     );
@@ -68,7 +68,7 @@ export class UserHistoryService {
     const history = await this.prisma.userHistory.create({
       data: {
         userUid: uid,
-        request: restRequestPayload(JSON.parse(reqData)),
+        request: requestPayload(JSON.parse(reqData)),
         responseMetadata: JSON.parse(resMetadata),
         reqType: requestType.right,
         isStarred: false,
@@ -78,7 +78,7 @@ export class UserHistoryService {
     const userHistory = <UserHistory>{
       ...history,
       reqType: history.reqType,
-      request: JSON.stringify(restRequestPayload(history.request)),
+      request: JSON.stringify(requestPayload(history.request)),
       responseMetadata: JSON.stringify(history.responseMetadata),
     };
 
@@ -116,7 +116,7 @@ export class UserHistoryService {
 
       const updatedUserHistory = <UserHistory>{
         ...updatedHistory,
-        request: JSON.stringify(restRequestPayload(updatedHistory.request)),
+        request: JSON.stringify(requestPayload(updatedHistory.request)),
         responseMetadata: JSON.stringify(updatedHistory.responseMetadata),
       };
 
@@ -149,7 +149,7 @@ export class UserHistoryService {
       void this.results?.reapDeletedHistory();
       const deletedUserHistory = <UserHistory>{
         ...delUserHistory,
-        request: JSON.stringify(restRequestPayload(delUserHistory.request)),
+        request: JSON.stringify(requestPayload(delUserHistory.request)),
         responseMetadata: JSON.stringify(delUserHistory.responseMetadata),
       };
 

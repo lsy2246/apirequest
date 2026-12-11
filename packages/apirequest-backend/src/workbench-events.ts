@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 
 type Event = {
-  schemaVersion: 1;
   source: string;
   epoch: string;
   seq: number;
@@ -22,7 +21,6 @@ export class WorkbenchEventHub {
 
   private event(topic: string, kind: Event['kind'], scopeId?: string): Event {
     return {
-      schemaVersion: 1,
       source: 'backend',
       epoch: this.epoch,
       seq: this.seq,

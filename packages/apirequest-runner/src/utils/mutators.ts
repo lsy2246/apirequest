@@ -5,7 +5,6 @@ import {
   HoppRESTRequest,
 } from "@apirequest/data";
 import fs from "fs/promises";
-import { entityReference } from "verzod";
 import { z } from "zod";
 
 import { TestCmdCollectionOptions } from "../types/commands";
@@ -26,8 +25,8 @@ const getValidRequests = (
     const requestSchemaParsedResult = z
       .array(
         z.union([
-          entityReference(HoppRESTRequest),
-          entityReference(HoppGQLRequest),
+          HoppRESTRequest,
+          HoppGQLRequest,
         ])
       )
       .safeParse(collection.requests);
@@ -158,7 +157,7 @@ export async function parseCollectionData(
     : [contents];
 
   const collectionSchemaParsedResult = z
-    .array(entityReference(HoppCollection))
+    .array(HoppCollection)
     .safeParse(maybeArrayOfCollections);
 
   if (!collectionSchemaParsedResult.success) {

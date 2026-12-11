@@ -23,10 +23,7 @@ import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import { useI18n } from "~/composables/i18n"
 import { useSetting } from "~/composables/settings"
 import { useToast } from "~/composables/toast"
-import {
-  ensureFullHistoryStorage,
-  historyResultAPI,
-} from "~/helpers/workbench-history-results"
+import { historyResultAPI } from "~/helpers/workbench-history-results"
 import { refreshWebHistory } from "~/helpers/refresh-history"
 import {
   isHistoryStoreEnabled,
@@ -44,7 +41,6 @@ async function setRecording(enabled: boolean) {
   if (busy.value) return
   busy.value = true
   try {
-    if (enabled) await ensureFullHistoryStorage()
     if (
       !import.meta.env.VITE_WORKBENCH_NATIVE &&
       enabled &&

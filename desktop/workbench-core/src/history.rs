@@ -49,7 +49,6 @@ pub struct HistoryPage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPolicy {
-    pub enabled: bool,
     pub auto_cleanup: bool,
     pub retention_days: u16,
     pub excluded_request_ids: Vec<String>,
@@ -61,7 +60,6 @@ pub struct HistoryPolicy {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPolicyPatch {
-    pub enabled: Option<bool>,
     pub auto_cleanup: Option<bool>,
     pub retention_days: Option<u16>,
     pub excluded_request_ids: Option<Vec<String>>,
@@ -319,26 +317,25 @@ impl Workspace {
     pub fn history_policy(&self) -> Result<HistoryPolicy> {
         let connection = self.lock()?;
         let mut policy = connection.query_row(
-            "SELECT enabled, auto_cleanup, retention_days, last_auto_cleanup,
+            "SELECT auto_cleanup, retention_days, last_auto_cleanup,
                     last_cleanup_at, last_cleanup_count, last_cleanup_bytes
              FROM history_policy WHERE id=1",
             [],
             |row| {
-                let last_cleanup_at: Option<i64> = row.get(4)?;
+                let last_cleanup_at: Option<i64> = row.get(3)?;
                 let last_cleanup = if last_cleanup_at.is_some() {
                     Some(CleanupPreview {
-                        count: row.get(5)?,
-                        bytes: row.get(6)?,
+                        count: row.get(4)?,
+                        bytes: row.get(5)?,
                         revision: String::new(),
                     })
                 } else {
                     None
                 };
                 Ok(HistoryPolicy {
-                    enabled: row.get(0)?,
-                    auto_cleanup: row.get(1)?,
-                    retention_days: row.get(2)?,
-                    last_auto_cleanup: row.get(3)?,
+                    auto_cleanup: row.get(0)?,
+                    retention_days: row.get(1)?,
+                    last_auto_cleanup: row.get(2)?,
                     last_cleanup_at,
                     last_cleanup,
                     excluded_request_ids: Vec::new(),
@@ -364,9 +361,9 @@ impl Workspace {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // 局部修改在数据库内合并，避免开关和清理规则同时保存时互相覆盖。
         transaction.execute(
-            "UPDATE history_policy SET enabled=COALESCE(?,enabled),
-                 auto_cleanup=COALESCE(?,auto_cleanup), retention_days=COALESCE(?,retention_days) WHERE id=1",
-            params![patch.enabled, patch.auto_cleanup, patch.retention_days],
+            "UPDATE history_policy SET auto_cleanup=COALESCE(?,auto_cleanup),
+                 retention_days=COALESCE(?,retention_days) WHERE id=1",
+            params![patch.auto_cleanup, patch.retention_days],
         )?;
         if let Some(exclusions) = &patch.excluded_request_ids {
             transaction.execute("DELETE FROM history_cleanup_exclusions", [])?;
@@ -443,14 +440,6 @@ impl Workspace {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(input) = body {
-                let enabled: bool = transaction.query_row(
-                    "SELECT enabled FROM history_policy WHERE id=1",
-                    [],
-                    |row| row.get(0),
-                )?;
-                if !enabled {
-                    return Err(Error::Invalid("saving responses is disabled"));
-                }
                 transaction.execute("INSERT INTO history_results(history_id,kind,metadata,saved_at) VALUES(?,?,?,?)", params![history_id, input.kind, serde_json::to_string(&input.metadata)?, input.saved_at])?;
             } else {
                 let active = transaction

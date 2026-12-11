@@ -7,7 +7,7 @@ async function restore(options: { tab?: string; page?: string }): Promise<Browse
   const store = await openBrowserTabStore()
   try {
     const tabID = options.tab
-    const directory = await store.initialize()
+    const directory = await store.readDirectory()
     if (!directory) return { status: "empty" }
     const selected = tabID ?? directory.lastActiveTabID
     let active = directory.orderedDocs.find(({ tabID }) => tabID === selected)

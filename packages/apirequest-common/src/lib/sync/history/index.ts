@@ -19,9 +19,9 @@ import {
   graphqlHistoryStore,
   deleteGraphqlHistoryEntry,
   clearGraphqlHistory,
-  decodeGQLHistoryResponse,
 } from "~/newstore/history"
 import { parseRESTRequest, parseGQLRequest } from "@apirequest/data"
+import { parseHistoryResponseMeta } from "~/helpers/workbench-history-results"
 import { HistoryPlatformDef } from "~/platform/history"
 import {
   getUserHistoryEntries,
@@ -145,18 +145,16 @@ async function loadHistoryEntries(revision: number) {
     const gqlEntries = res.right.me.GQLHistory ?? []
 
     const restHistoryEntries: RESTHistoryEntry[] = restEntries.map((entry) => ({
-      v: 1,
       request: parseRESTRequest(JSON.parse(entry.request)),
-      responseMeta: JSON.parse(entry.responseMetadata),
+      responseMeta: parseHistoryResponseMeta(JSON.parse(entry.responseMetadata)),
       star: entry.isStarred,
       updatedOn: new Date(entry.executedOn),
       id: entry.id,
     }))
 
     const gqlHistoryEntries: GQLHistoryEntry[] = gqlEntries.map((entry) => ({
-      v: 1,
       request: parseGQLRequest(JSON.parse(entry.request)),
-      response: decodeGQLHistoryResponse(entry.responseMetadata),
+      responseMeta: parseHistoryResponseMeta(JSON.parse(entry.responseMetadata)),
       star: entry.isStarred,
       updatedOn: new Date(entry.executedOn),
       id: entry.id,
@@ -227,18 +225,16 @@ function setupUserHistoryCreatedSubscription() {
         runDispatchWithOutSyncing(() => {
           reqType == ReqType.Rest
             ? addRESTHistoryEntry({
-                v: 1,
                 id,
                 request: parseRESTRequest(JSON.parse(request)),
-                responseMeta: JSON.parse(responseMetadata),
+                responseMeta: parseHistoryResponseMeta(JSON.parse(responseMetadata)),
                 star: isStarred,
                 updatedOn: new Date(executedOn),
               })
             : addGraphqlHistoryEntry({
-                v: 1,
                 id,
                 request: parseGQLRequest(JSON.parse(request)),
-                response: decodeGQLHistoryResponse(responseMetadata),
+                responseMeta: parseHistoryResponseMeta(JSON.parse(responseMetadata)),
                 star: isStarred,
                 updatedOn: new Date(executedOn),
               })

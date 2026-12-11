@@ -67,7 +67,6 @@ function connect(key: string, source: LiveSource) {
         connection.close = close
         liveStatus[key] = "live"
         deliver(key, {
-          schemaVersion: 1,
           source: key,
           epoch: "",
           seq: 0,

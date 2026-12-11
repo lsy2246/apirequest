@@ -11,7 +11,6 @@ import { collectPendingCollections, mergePendingCollections, isCollectionRequest
 
 type Request = HoppRESTRequest | HoppGQLRequest
 export type RemoteCollectionIndex = {
-  schemaVersion: 1
   revision: string
   lazyRequests?: boolean
   detailBatchSize?: number
@@ -152,7 +151,7 @@ function restoreNavigationPreview() {
       folderID?: string
       snapshot?: RemoteCollectionIndex
     }
-    if (snapshot?.schemaVersion !== 1 || snapshot.lazyRequests !== true ||
+    if (snapshot?.lazyRequests !== true ||
         typeof snapshot.revision !== "string" || !Array.isArray(snapshot.collections) ||
         !Array.isArray(snapshot.requests) || snapshot.requests.length > MAX_CACHED_TITLES ||
         !snapshot.collections.every((row) => row && typeof row.id === "string" && typeof row.title === "string") ||
@@ -193,7 +192,6 @@ function saveNavigationPreview(snapshot: RemoteCollectionIndex) {
     const serialized = JSON.stringify({
       folderID: visibleFolderID,
       snapshot: {
-        schemaVersion: 1,
         revision: snapshot.revision,
         lazyRequests: true,
         collections: snapshot.collections.map(({ id, parentID, title, type, orderIndex, updatedOn }) =>
@@ -266,7 +264,7 @@ export function buildRemoteCollectionTree(snapshot: RemoteCollectionIndex, prese
 }
 
 function install(snapshot: RemoteCollectionIndex) {
-  if (snapshot.schemaVersion !== 1 || !Array.isArray(snapshot.collections) || !Array.isArray(snapshot.requests))
+  if (!Array.isArray(snapshot.collections) || !Array.isArray(snapshot.requests))
     throw new Error("工作区索引格式不正确")
   const preserved = new Map<string, Request>()
   const remember = (folders: HoppCollection[]) => folders.forEach((folder) => {
@@ -356,7 +354,7 @@ export async function initRemoteCollectionIndex() {
     persistenceStarted = true
     const saved = await readCollectionCache<HoppCollection[]>("index", "pending")
     if (Array.isArray(saved)) recoveredPending = saved.filter((folder) => {
-      try { return HoppCollection.safeParse(folder).type === "ok" } catch { return false }
+      try { return HoppCollection.safeParse(folder).success } catch { return false }
     })
     if (recoveredPending.length)
       runDispatchWithOutSyncing(() => setRESTCollections(
@@ -457,8 +455,8 @@ function parseDetail(row: Detail): Request {
   const data = { ...(row.request as object), id: row.id, name: row.title }
   const gql = "query" in data && "url" in data && !("endpoint" in data)
   const parsed = gql ? HoppGQLRequest.safeParse(data) : HoppRESTRequest.safeParse(data)
-  if (parsed.type !== "ok") throw new Error("接口详情格式不正确")
-  return parsed.value
+  if (!parsed.success) throw new Error("接口详情格式不正确")
+  return parsed.data
 }
 
 async function readRequestDetail(id: string) {

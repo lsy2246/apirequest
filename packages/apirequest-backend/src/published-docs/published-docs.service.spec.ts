@@ -1312,7 +1312,7 @@ describe('scoped documentation publication', () => {
       key, currentValue, initialValue: '', secret,
     });
     mockPrisma.userEnvironment.findFirst.mockResolvedValue({
-      variables: { v: 2, variables: [
+      variables: { variables: [
         globalValue('BASE_URL', 'https://global-base.example.test'),
         globalValue('TS_BASE', 'https://<<PUBLIC_HOST>>'),
         globalValue('PUBLIC_HOST', 'global.example.test'),
@@ -1367,7 +1367,7 @@ describe('scoped documentation publication', () => {
       headers: [{ key: 'Authorization', value: '<<API_KEY>>' }],
     }));
     const folder = { ...other, requests, data: JSON.stringify({
-      variables: [{ key: 'INTERNAL', currentValue: 'private-folder-value', secret: false }],
+      variables: [{ key: 'INTERNAL', initialValue: '', currentValue: 'private-folder-value', secret: false }],
     }) };
     mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([folder]);
     mockPrisma.userEnvironment.findUnique.mockResolvedValue(environment as any);

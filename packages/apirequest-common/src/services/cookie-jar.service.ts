@@ -1,7 +1,8 @@
 import { Service } from "dioc";
 import { ref } from "vue";
 import { parseString as setCookieParse } from "set-cookie-parser-es";
-import { Cookie } from "@apirequest/data";
+import { Cookie, CookieSchema } from "@apirequest/data";
+import { z } from "zod";
 import * as E from "fp-ts/Either";
 import { Store } from "~/kernel/store";
 import type { SetCookieValues } from "set-cookie-parser-es";
@@ -13,15 +14,13 @@ const STORE_KEYS = {
   JAR: "jar",
 } as const
 
-interface StoredCookieJar {
-  version: string
-  domains: Record<string, Cookie[]>
-  lastUpdated: string
-  // Stamped on every write this process does, so the cross-process
-  // watcher can ignore its own echo and not overwrite concurrent
-  // in-memory mutations with a stale disk snapshot.
-  writeToken?: string
-}
+const storedCookieJar = z.object({
+  domains: z.record(z.array(CookieSchema)),
+  lastUpdated: z.string(),
+  writeToken: z.string().optional(),
+})
+
+type StoredCookieJar = z.infer<typeof storedCookieJar>
 
 // Mirror of one entry in the kernel relay response's `cookies` array
 // (`RelayResponse["cookies"]`). Typed here instead of imported so the
@@ -163,7 +162,7 @@ export class CookieJarService extends Service {
     }
     let stored: StoredCookieJar
     try {
-      stored = this.parseStored(loadResult.right)
+      stored = storedCookieJar.parse(loadResult.right)
     } catch (e) {
       // Same reasoning as the read-failure path: a corrupted payload
       // must not be silently replaced with an empty jar.
@@ -171,7 +170,7 @@ export class CookieJarService extends Service {
       console.error("[CookieJar] Initial load rejected payload:", e)
       return
     }
-    this.cookieJar.value = this.toMap(stored.domains)
+    this.cookieJar.value = new Map(Object.entries(stored.domains))
     this.pruneExpired()
   }
 
@@ -188,7 +187,7 @@ export class CookieJarService extends Service {
       }
       let stored: StoredCookieJar
       try {
-        stored = this.parseStored(value)
+        stored = storedCookieJar.parse(value)
       } catch (e) {
         console.error("[CookieJar] Watcher rejected malformed payload:", e)
         return
@@ -196,110 +195,9 @@ export class CookieJarService extends Service {
       if (stored.writeToken && this.recentWriteTokens.has(stored.writeToken)) {
         return
       }
-      this.cookieJar.value = this.toMap(stored.domains)
+      this.cookieJar.value = new Map(Object.entries(stored.domains))
       this.pruneExpired()
     })
-  }
-
-  private parseStored(value: unknown): StoredCookieJar {
-    if (typeof value !== "object" || value === null) {
-      throw new Error("payload is not an object")
-    }
-    const v = value as Partial<StoredCookieJar>
-    if (typeof v.domains !== "object" || v.domains === null) {
-      throw new Error("payload missing domains record")
-    }
-    // Per-domain entries must be arrays of minimally-shaped cookie
-    // objects. Without the per-cookie shape check a malformed
-    // cross-process write (cookie with non-string name or value)
-    // would survive parseStored, slip past `isCookieNameValid`'s
-    // regex when `.test` coerces undefined to the string
-    // "undefined", and ship `Cookie: undefined=undefined` on the
-    // wire. The schema-grade fields the rest of the service relies
-    // on are name, value, and domain, so those get the typeof
-    // check at the boundary.
-    for (const cookies of Object.values(v.domains)) {
-      if (!Array.isArray(cookies)) {
-        throw new Error("payload has non-array domain entry")
-      }
-      for (const c of cookies) {
-        if (
-          typeof c !== "object" ||
-          c === null ||
-          typeof (c as { name?: unknown }).name !== "string" ||
-          typeof (c as { value?: unknown }).value !== "string" ||
-          typeof (c as { domain?: unknown }).domain !== "string" ||
-          typeof (c as { path?: unknown }).path !== "string" ||
-          typeof (c as { secure?: unknown }).secure !== "boolean" ||
-          ((c as { hostOnly?: unknown }).hostOnly !== undefined &&
-            typeof (c as { hostOnly?: unknown }).hostOnly !== "boolean")
-        ) {
-          // `path` is what `pathMatches` reads to decide whether
-          // a cookie applies, `secure` is what gates the HTTPS-only
-          // attach in `applyCookiesToRequest`, so a schema-drifted
-          // payload that smuggled a string `"false"` past either
-          // would silently mismatch path scope or attach over HTTP.
-          // `hostOnly` is checked only when present, because absent
-          // is the pre-flag jar that `toMap` migrates. A present but
-          // non-boolean value would read as false there and widen a
-          // host-only cookie to every subdomain.
-          throw new Error("payload has malformed cookie")
-        }
-      }
-    }
-    return v as StoredCookieJar
-  }
-
-  // Migration-aware hydration. A jar persisted before the RFC
-  // 6265 canon work could carry `.example.com` or `Example.COM`
-  // keys, and the new `domainMatches` would never line those up
-  // with an incoming `example.com` request, so the cookies would
-  // load into memory and never apply. The canon pass runs on
-  // every load (initial and watcher) so the on-disk shape
-  // upgrades on first read after the upgrade, and collisions
-  // between two non-canonical keys that map to the same canonical
-  // form dedupe by `(name, path)` with last-occurrence wins, so
-  // `applyCookiesToRequest` never emits two cookies with the same
-  // name and path in one Cookie header. Each cookie's own
-  // `domain` is also canonicalized so `domainMatches` sees the
-  // canonical form on both sides.
-  private toMap(domains: Record<string, Cookie[]>): Map<string, Cookie[]> {
-    const dedup = new Map<string, Map<string, Cookie>>()
-    for (const [rawKey, cookies] of Object.entries(domains)) {
-      const key = this.canonStoreDomain(rawKey)
-      if (key.length === 0) {
-        continue
-      }
-      let bucket = dedup.get(key)
-      if (!bucket) {
-        bucket = new Map<string, Cookie>()
-        dedup.set(key, bucket)
-      }
-      for (const c of cookies) {
-        const canonized: Cookie = {
-          ...c,
-          domain: this.canonStoreDomain(c.domain ?? key) || key,
-          // A jar persisted before the host-only flag existed has no
-          // `hostOnly` on its entries. Treating those as non-host-only
-          // keeps the subdomain matching they had before the
-          // upgrade, so an existing cookie whose bucket key is a parent
-          // domain keeps applying to child hosts as before. An entry
-          // that already has the flag keeps its value.
-          hostOnly: typeof c.hostOnly === "boolean" ? c.hostOnly : false,
-        }
-        // NUL separator matches the `cookieKey` pattern in
-        // `RequestRunner.ts`. Empty-string path collapses to
-        // `/` so an empty and a `/` cookie dedupe onto the same
-        // key.
-        const dedupKey = `${canonized.name}\0${canonized.path && canonized.path.length > 0 ? canonized.path : "/"}`
-        bucket.set(dedupKey, canonized)
-      }
-    }
-    const map = new Map<string, Cookie[]>()
-    for (const [key, bucket] of dedup) {
-      map.set(key, Array.from(bucket.values()))
-    }
-    return map
   }
 
   private persistJar(): void {
@@ -318,7 +216,6 @@ export class CookieJarService extends Service {
     this.writeChain = this.writeChain
       .then(async () => {
         const stored: StoredCookieJar = {
-          version: "v1",
           domains: Object.fromEntries(this.cookieJar.value),
           lastUpdated: new Date().toISOString(),
           writeToken: token,
@@ -379,45 +276,17 @@ export class CookieJarService extends Service {
         )
         continue
       }
-      // An empty-string `path` falls through `??` (only `undefined`
-      // triggers it) and would otherwise produce `startsWith("")`
-      // matching every request path under the domain, plus a
-      // duplicate jar entry alongside the canonical `/` form. The
-      // explicit length check collapses both empty and undefined
-      // to `/`.
-      // Scripting sandbox callers (`hopp.cookies.set(...)`) are
-      // untyped at runtime, so a `name` or `value` that comes
-      // through as a non-string would later crash
-      // `serializeCookieHeader` and the persisted-payload
-      // `parseStored` check. The cookie is skipped instead of
-      // sneaking a bad shape onto disk.
-      if (typeof cookie.name !== "string" || typeof cookie.value !== "string") {
-        console.warn(
-          `[CookieJar] Skipping cookie with non-string name or value on domain "${cookie.domain}"`
-        )
+      if (typeof cookie.name !== "string" || typeof cookie.value !== "string")
         continue
-      }
       const normalized: Cookie = {
         ...cookie,
         domain: canonDomain,
         path: cookie.path && cookie.path.length > 0 ? cookie.path : "/",
-        // `parseStored` validates `secure` as a boolean, so a
-        // script-set cookie that omitted the flag (or sent a
-        // non-boolean) would crash the entire jar load on next
-        // launch via the load-time shape check. Default to
-        // `false` so an in-memory write survives the persist
-        // round-trip.
-        secure: typeof cookie.secure === "boolean" ? cookie.secure : false,
-        httpOnly:
-          typeof cookie.httpOnly === "boolean" ? cookie.httpOnly : false,
-        // `parseStored` rejects a present non-boolean `hostOnly` and a
-        // rejected payload fails the whole load, so a script-set value
-        // of the wrong type is dropped at the write instead of
-        // persisted. Absent stays absent, which `toMap` reads as the
-        // pre-flag jar and migrates.
-        hostOnly:
-          typeof cookie.hostOnly === "boolean" ? cookie.hostOnly : undefined,
+        secure: cookie.secure,
+        httpOnly: cookie.httpOnly,
+        hostOnly: cookie.hostOnly,
       }
+      if (!CookieSchema.safeParse(normalized).success) continue
       const existing = this.cookieJar.value.get(normalized.domain) ?? []
 
       const idx = existing.findIndex(

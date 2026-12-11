@@ -439,7 +439,7 @@ export const getSharedCookieMethods = (cookies: Cookie[] | null) => {
       throw new Error("Expected domain to be a string")
     }
 
-    const result = CookieSchema.safeParse(cookie)
+    const result = CookieSchema.safeParse({ hostOnly: false, ...cookie })
 
     if (!result.success) {
       throw new Error("Invalid cookie")
@@ -448,7 +448,7 @@ export const getSharedCookieMethods = (cookies: Cookie[] | null) => {
     updatedCookies = updatedCookies.filter(
       (c) => !(c.domain === domain && c.name === cookie.name),
     )
-    updatedCookies.push(cookie)
+    updatedCookies.push(result.data)
   }
 
   const cookieHasFn = (domain: string, name: string): boolean => {

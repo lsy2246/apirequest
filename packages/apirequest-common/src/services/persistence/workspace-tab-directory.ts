@@ -3,7 +3,6 @@ import type { PersistableTabState } from "../tab"
 
 export type WorkspaceTabEntry = PersistableTabState<HoppTabDocument>["orderedDocs"][number]
 export type WorkspaceTabDirectory = {
-  version: 1
   lastActiveTabID: string
   orderedDocs: Array<{ tabID: string; doc: HoppDeferredDocument }>
   retainedTabIDs: string[]
@@ -35,7 +34,6 @@ export function workspaceTabDirectory(
   retainedTabIDs: string[] = []
 ): WorkspaceTabDirectory {
   return {
-    version: 1,
     lastActiveTabID: state.lastActiveTabID,
     orderedDocs: state.orderedDocs.map(describeWorkspaceTab),
     retainedTabIDs,

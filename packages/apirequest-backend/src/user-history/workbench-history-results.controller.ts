@@ -183,10 +183,8 @@ export class WorkbenchHistoryResultsController {
             ? file.contentType
             : 'text/plain; charset=utf-8',
     });
-    if (file.path)
-      return response.sendFile(basename(file.path), {
-        root: resolve(dirname(file.path)),
-      });
-    return response.send(file.text);
+    return response.sendFile(basename(file.path), {
+      root: resolve(dirname(file.path)),
+    });
   }
 }

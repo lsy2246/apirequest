@@ -73,7 +73,7 @@ import {
   type PublishedDocumentOutline,
   type PublishedDocumentSection,
   type PublicationVariableOverride,
-  translateToNewEnvironmentVariables,
+  publicationEnvironmentVariables,
 } from "@apirequest/data"
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
 import { hasActualScript } from "@apirequest/js-sandbox/scripting"
@@ -240,15 +240,7 @@ function sectionToItem(id: string, section: PublishedDocumentSection): Documenta
 }
 
 function publishedEnvironmentVariables(value: unknown): Environment["variables"] {
-  try {
-    const parsed = typeof value === "string" ? JSON.parse(value) : value
-    return Array.isArray(parsed)
-      ? parsed.map((variable) => translateToNewEnvironmentVariables(variable))
-      : []
-  } catch (cause) {
-    console.error("Error parsing published environment variables:", cause)
-    return []
-  }
+  return publicationEnvironmentVariables(typeof value === "string" ? JSON.parse(value) : value)
 }
 
 function clearSection(id?: string) {

@@ -12,7 +12,7 @@ export const AutomationConfigSchema = z
     keepVariableValues: z.boolean().default(false),
     executeScripts: z.boolean().default(true),
     // Saved case definitions travel with the plan so background runs do not
-    // depend on an open browser. Omitted on legacy request-only plans.
+    // depend on an open browser. Request-only plans omit this field.
     requestCases: CaseMapSchema.optional(),
     selectedCaseIDs: z.array(z.string()).optional(),
     selectedRequestIDs: z.array(z.string()).optional(),
@@ -37,13 +37,6 @@ export const AutomationConfigSchema = z
 
 export type AutomationConfig = z.infer<typeof AutomationConfigSchema>
 
-export function getAutomationConfig(
-  config: Partial<AutomationConfig> = {},
-  legacyDefaults: Partial<AutomationConfig> = {}
-): AutomationConfig {
-  const normalized = { ...legacyDefaults, ...config }
-  // Earlier previews stored a plan-level timeout. It no longer participates
-  // in execution; keep existing plans readable while dropping that setting.
-  delete (normalized as Record<string, unknown>).caseTimeoutMs
-  return AutomationConfigSchema.parse(normalized)
+export function getAutomationConfig(config: Partial<AutomationConfig> = {}): AutomationConfig {
+  return AutomationConfigSchema.parse(config)
 }

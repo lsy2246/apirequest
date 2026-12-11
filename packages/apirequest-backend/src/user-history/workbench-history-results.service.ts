@@ -1,4 +1,4 @@
-import { restRequestPayload } from 'src/rest-request-payload';
+import { requestPayload } from 'src/request-payload';
 import {
   BadRequestException,
   ConflictException,
@@ -36,7 +36,6 @@ type CleanupCriteria = {
   expected?: { count: number; bytes: string };
 };
 type PolicyInput = {
-  enabled: boolean;
   autoCleanup: boolean;
   retentionDays: number;
   excludedRequestIds: string[];
@@ -107,7 +106,6 @@ export class WorkbenchHistoryResultsService {
   private readonly logger = new Logger(WorkbenchHistoryResultsService.name);
   private readonly root: string;
   private readonly historyTable: Prisma.Sql;
-  private readonly resultTable: Prisma.Sql;
   private readonly incoming = new Set<string>();
   private maintenanceRunning = false;
   private nextOrphanScan = 0;
@@ -124,17 +122,28 @@ export class WorkbenchHistoryResultsService {
       new URL(config.getOrThrow<string>('DATABASE_URL')).searchParams.get(
         'schema',
       ) || 'public';
-    // Prisma 模型查询会限定 schema，旧记录的原生 SQL 也使用同一命名空间。
+    // Prisma 模型查询会限定 schema，历史列表的原生 SQL 也使用同一命名空间。
     const identifier = `"${schema.replaceAll('"', '""')}"`;
     this.historyTable = Prisma.raw(`${identifier}."UserHistory"`);
-    this.resultTable = Prisma.raw(`${identifier}."WorkbenchHistoryResult"`);
   }
+
+  private readonly policyFields = {
+    uid: true,
+    autoCleanup: true,
+    retentionDays: true,
+    excludedRequestIds: true,
+    lastCleanupAt: true,
+    lastAutoCleanupAt: true,
+    lastCleanup: true,
+  } as const;
 
   async policy(uid: string, db: Prisma.TransactionClient = this.prisma) {
     return (
-      (await db.workbenchHistoryPolicy.findUnique({ where: { uid } })) ?? {
+      (await db.workbenchHistoryPolicy.findUnique({
+        where: { uid },
+        select: this.policyFields,
+      })) ?? {
         uid,
-        enabled: false,
         autoCleanup: false,
         retentionDays: 30,
         excludedRequestIds: [] as string[],
@@ -152,7 +161,6 @@ export class WorkbenchHistoryResultsService {
   async setPolicy(uid: string, body: Partial<PolicyInput>) {
     if (
       !body ||
-      (body.enabled !== undefined && typeof body.enabled !== 'boolean') ||
       (body.autoCleanup !== undefined &&
         typeof body.autoCleanup !== 'boolean') ||
       (body.retentionDays !== undefined && !validDays(body.retentionDays)) ||
@@ -165,7 +173,6 @@ export class WorkbenchHistoryResultsService {
       throw new BadRequestException('Invalid history results policy');
     }
     const settings = {
-      enabled: body.enabled,
       autoCleanup: body.autoCleanup,
       retentionDays: body.retentionDays,
       excludedRequestIds: body.excludedRequestIds && [
@@ -178,6 +185,7 @@ export class WorkbenchHistoryResultsService {
         where: { uid },
         create: { uid, ...settings },
         update: settings,
+        select: this.policyFields,
       });
     });
   }
@@ -256,13 +264,12 @@ export class WorkbenchHistoryResultsService {
       select: { id: true, reqType: true, executedOn: true, isStarred: true, request: true, responseMetadata: true },
     });
     if (!entry) throw new NotFoundException('History entry not found');
-    return { ...entry, request: restRequestPayload(entry.request) };
+    return { ...entry, request: requestPayload(entry.request) };
   }
 
   async detail(uid: string, id: string) {
     const {
       workbenchResult: result,
-      reqType,
       responseMetadata,
     } = await this.history(uid, id);
     const summary =
@@ -275,30 +282,7 @@ export class WorkbenchHistoryResultsService {
           }
         : undefined;
     if (result?.cleanedAt) return { state: 'cleaned', summary };
-    if (!result) {
-      if (
-        reqType === 'GQL' &&
-        typeof responseMetadata === 'string' &&
-        responseMetadata
-      ) {
-        return {
-          state: 'saved',
-          kind: 'json',
-          size: String(Buffer.byteLength(responseMetadata)),
-          metadata: { contentType: 'application/json', headers: [] },
-          attachments: [],
-          canAttach: false,
-        };
-      }
-      if (
-        responseMetadata &&
-        typeof responseMetadata === 'object' &&
-        'historyResultCleaned' in responseMetadata
-      ) {
-        return { state: 'cleaned', summary };
-      }
-      return { state: 'missing', summary };
-    }
+    if (!result) return { state: 'missing', summary };
     return {
       state: 'saved',
       kind: result.kind,
@@ -317,25 +301,7 @@ export class WorkbenchHistoryResultsService {
   }
 
   async body(uid: string, historyId: string, attachmentId?: string) {
-    const {
-      workbenchResult: result,
-      reqType,
-      responseMetadata,
-    } = await this.history(uid, historyId);
-    if (
-      !result &&
-      !attachmentId &&
-      reqType === 'GQL' &&
-      typeof responseMetadata === 'string' &&
-      responseMetadata
-    ) {
-      return {
-        text: responseMetadata,
-        size: BigInt(Buffer.byteLength(responseMetadata)),
-        contentType: 'application/json',
-        name: 'response.json',
-      };
-    }
+    const { workbenchResult: result } = await this.history(uid, historyId);
     if (!result || result.cleanedAt) throw new NotFoundException();
     if (attachmentId) {
       const attachment = result.attachments.find(
@@ -367,8 +333,6 @@ export class WorkbenchHistoryResultsService {
   }
 
   async saveStream(uid: string, historyId: string, source: AsyncIterable<Uint8Array | string>) {
-    if (!(await this.policy(uid)).enabled)
-      throw new ConflictException('Saving results is disabled');
     const history = await this.history(uid, historyId);
     if (history.workbenchResult)
       throw new ConflictException('Result already exists');
@@ -413,8 +377,6 @@ export class WorkbenchHistoryResultsService {
       >;
       await this.prisma.$transaction(async (db) => {
         await this.lockPolicy(db, uid);
-        if (!(await this.policy(uid, db)).enabled)
-          throw new ConflictException('Saving results is disabled');
         await db.workbenchHistoryResult.create({
           data: {
             id,
@@ -540,28 +502,9 @@ export class WorkbenchHistoryResultsService {
         _sum: { size: true },
       });
 
-      // 旧版 GraphQL 响应仍在历史元数据里，按原执行时间参与同一套清理。
-      const legacyWhere = Prisma.sql`h."userUid" = ${uid} AND h."reqType" = 'GQL'
-        AND h."executedOn" < ${before}
-        AND jsonb_typeof(h."responseMetadata") = 'string'
-        AND h."responseMetadata" <> '""'::jsonb
-        AND NOT EXISTS (SELECT 1 FROM ${this.resultTable} r WHERE r."historyId" = h.id)`;
-      const includeLegacy = !input.kind || input.kind === 'json';
-      const legacy = includeLegacy
-        ? (
-            await db.$queryRaw<{ count: bigint; bytes: bigint }[]>`
-          SELECT count(*) AS count, coalesce(sum(octet_length(h."responseMetadata" #>> '{}')), 0)::bigint AS bytes
-          FROM ${this.historyTable} h WHERE ${legacyWhere}
-        `
-          )[0]
-        : { count: 0n, bytes: 0n };
       const result = {
-        count: bodies._count + Number(legacy.count),
-        bytes: (
-          (bodies._sum.size ?? 0n) +
-          (attachments._sum.size ?? 0n) +
-          legacy.bytes
-        ).toString(),
+        count: bodies._count,
+        bytes: ((bodies._sum.size ?? 0n) + (attachments._sum.size ?? 0n)).toString(),
       };
       if (preview) return result;
       if (
@@ -575,9 +518,6 @@ export class WorkbenchHistoryResultsService {
         where,
         data: { cleanedAt: now, metadata: Prisma.DbNull, size: 0n },
       });
-      if (includeLegacy) {
-        await db.$executeRaw`UPDATE ${this.historyTable} h SET "responseMetadata" = '{"historyResultCleaned":true}'::jsonb WHERE ${legacyWhere}`;
-      }
       const report = {
         lastCleanupAt: now,
         lastCleanup: result,

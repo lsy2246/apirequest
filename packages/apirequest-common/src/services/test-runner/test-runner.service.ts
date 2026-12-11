@@ -87,7 +87,6 @@ export type PlannedRequest = {
 }
 
 export type ManualRunRecovery = {
-  version: 1
   collection: HoppCollection
   config: TestRunnerConfig
   plan: PlannedRequest[]
@@ -247,7 +246,6 @@ export class TestRunnerService extends Service {
 
   private createResultCollection(collection: HoppCollection): HoppCollection {
     return {
-      v: collection.v,
       id: collection.id,
       name: collection.name,
       auth: collection.auth,
@@ -369,7 +367,6 @@ export class TestRunnerService extends Service {
     const runOrder = new Map((selection ?? []).map((id, index) => [id, index]))
 
     options.recovery ??= {
-      version: 1,
       collection: cloneDeep(collection),
       config: cloneDeep(tab.value.document.config),
       plan: cloneDeep(

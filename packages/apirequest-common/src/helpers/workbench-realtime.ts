@@ -1,5 +1,4 @@
 export type WorkbenchEvent = {
-  schemaVersion: 1
   source: string
   epoch: string
   seq: number
@@ -12,7 +11,6 @@ export function parseWorkbenchEvent(value: unknown): WorkbenchEvent {
   const event = value as WorkbenchEvent
   if (
     !event ||
-    event.schemaVersion !== 1 ||
     typeof event.source !== "string" ||
     typeof event.epoch !== "string" ||
     !Number.isSafeInteger(event.seq) ||

@@ -5,8 +5,6 @@ import * as O from "fp-ts/Option"
 import { cloneDeep } from "lodash-es"
 import superjson from "superjson"
 
-import { settingsStore } from "~/newstore/settings"
-
 const isEncoded = (value: string): boolean =>
   pipe(
     E.tryCatch(
@@ -26,7 +24,7 @@ const encodeParam = (value: string): string =>
 
 const processParams = (
   params: [string, string][],
-  encodeMode = settingsStore.value.ENCODE_MODE
+  encodeMode = "enable"
 ): [string, string][] => {
   const needsEncoding = (v: string) =>
     /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]+/.test(v)

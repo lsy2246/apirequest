@@ -1,5 +1,4 @@
 import * as E from "fp-ts/Either";
-import { entityReference } from "verzod";
 
 import { createEnvironment, deleteEnvironment, environmentsStore, getLocalIndexByEnvironmentID, replaceEnvironments, setGlobalEnvID, setGlobalEnvVariables, updateEnvironment } from "~/newstore/environments";
 
@@ -9,7 +8,7 @@ import { EnvironmentsPlatformDef } from "~/platform/environments";
 
 import { environnmentsSyncer } from "./sync";
 
-import { Environment, EnvironmentSchemaVersion, GlobalEnvironment } from "@apirequest/data";
+import { Environment, GlobalEnvironment } from "@apirequest/data";
 import { platform } from "~/platform";
 import { runDispatchWithOutSyncing } from "..";
 import { createUserGlobalEnvironment, getGlobalEnvironments, getUserEnvironments, runUserEnvironmentCreatedSubscription, runUserEnvironmentDeletedSubscription, runUserEnvironmentUpdatedSubscription } from "./api";
@@ -82,27 +81,10 @@ async function loadUserEnvironments() {
 
     if (environments.length > 0) {
       runDispatchWithOutSyncing(() => {
-        const formatedEnvironments = environments.map(
-          (env) =>
-            <Environment>{
-              id: env.id,
-              name: env.name,
-              variables: JSON.parse(env.variables),
-            }
+        const parsed = environments.map(({ id, name, variables }) =>
+          Environment.parse({ id, name, variables: JSON.parse(variables) })
         )
-
-        replaceEnvironments(
-          formatedEnvironments.map((environment) => {
-            const parsedEnv = Environment.safeParse(environment)
-
-            return parsedEnv.type === "ok"
-              ? parsedEnv.value
-              : {
-                  ...environment,
-                  v: EnvironmentSchemaVersion,
-                }
-          })
-        )
+        replaceEnvironments(parsed)
       })
     }
   }
@@ -117,7 +99,7 @@ async function loadGlobalEnvironments() {
     if (globalEnv) {
       const parsed = JSON.parse(globalEnv.variables)
 
-      const result = entityReference(GlobalEnvironment).parse(parsed)
+      const result = GlobalEnvironment.parse(parsed)
 
       runDispatchWithOutSyncing(() => {
         setGlobalEnvVariables(result)
@@ -126,7 +108,7 @@ async function loadGlobalEnvironments() {
     }
   } else if (res.left.error == "user_environment/global_env_does_not_exist") {
     const res = await createUserGlobalEnvironment(
-      JSON.stringify({ v: 2, variables: [] })
+      JSON.stringify({ variables: [] })
     )
 
     if (E.isRight(res)) {
@@ -153,9 +135,9 @@ function setupUserEnvironmentCreatedSubscription() {
       )
 
       if (name && !isAlreadyExisting) {
-        runDispatchWithOutSyncing(() => {
-          createEnvironment(name, JSON.parse(variables), id)
-        })
+        const environment = Environment.safeParse({ id, name, variables: JSON.parse(variables) })
+        if (environment.success)
+          runDispatchWithOutSyncing(() => createEnvironment(name, environment.data.variables, id))
       }
     }
   })
@@ -177,7 +159,7 @@ function setupUserEnvironmentUpdatedSubscription() {
           const parsed = JSON.parse(variables)
 
           setGlobalEnvVariables(
-            entityReference(GlobalEnvironment).parse(parsed)
+            GlobalEnvironment.parse(parsed)
           )
         })
       } else {
@@ -194,18 +176,11 @@ function setupUserEnvironmentUpdatedSubscription() {
             variables: JSON.parse(variables),
           }
 
-          const parsedEnvResult = Environment.safeParse(environment)
-
-          const parsedEnv: Environment =
-            parsedEnvResult.type === "ok"
-              ? parsedEnvResult.value
-              : {
-                  ...environment,
-                  v: EnvironmentSchemaVersion,
-                }
+          const parsedEnv = Environment.safeParse(environment)
+          if (!parsedEnv.success) return
 
           runDispatchWithOutSyncing(() => {
-            updateEnvironment(localIndex, parsedEnv)
+            updateEnvironment(localIndex, parsedEnv.data)
           })
         }
       }

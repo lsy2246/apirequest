@@ -73,26 +73,13 @@ describe("current collection persistence", () => {
     expect(setRESTCollections).not.toHaveBeenCalled()
     expect(Store.set).not.toHaveBeenCalled()
   })
-  it("backs up unsupported web data without overwriting it", async () => {
-    const old = [{ ...fixture(), v: 11 }]
-    vi.mocked(Store.get).mockResolvedValue(E.right(old))
-    await service().setupRESTCollectionsPersistence()
-    expect(setRESTCollections).not.toHaveBeenCalled()
-    expect(Store.set).toHaveBeenCalledWith(
-      STORE_NAMESPACE,
-      `${STORE_KEYS.REST_COLLECTIONS}-backup`,
-      old
-    )
-    expect(Store.set).not.toHaveBeenCalledWith(
-      STORE_NAMESPACE,
-      STORE_KEYS.REST_COLLECTIONS,
-      expect.anything()
-    )
-  })
-  it("keeps unsupported native data intact", async () => {
-    window.__APIREQUEST_NATIVE__ = true
-    vi.mocked(Store.get).mockResolvedValue(E.right([{ ...fixture(), v: 11 }]))
-    await service().setupRESTCollectionsPersistence()
+  it.each([false, true])("leaves invalid stored collections untouched (native=%s)", async (native) => {
+    window.__APIREQUEST_NATIVE__ = native
+    vi.mocked(Store.get).mockResolvedValue(E.right([{ ...fixture(), requests: null }]))
+    const persistence = service()
+    await persistence.setupRESTCollectionsPersistence()
+    restCollectionStore.subject$.next({ state: [fixture()] } as never)
+    expect(persistence.showErrorToast).toHaveBeenCalledWith(STORE_KEYS.REST_COLLECTIONS)
     expect(setRESTCollections).not.toHaveBeenCalled()
     expect(Store.set).not.toHaveBeenCalled()
   })
@@ -195,10 +182,10 @@ describe("workspace tab refresh persistence", () => {
         expect.objectContaining({ tabID: "b", doc: expect.objectContaining({ collection }) }),
       ] }))
   })
-  it("keeps a dirty request with a retired editor panel and saves the next selection", async () => {
+  it("restores a dirty request with its editor panel and saves the next selection", async () => {
     const doc = { type: "request", request: getDefaultRESTRequest(), isDirty: true }
     const saved = { lastActiveTabID: "b", orderedDocs: [
-      { tabID: "a", doc: { ...doc, optionTabPreference: "old-panel" } },
+      { tabID: "a", doc: { ...doc, optionTabPreference: "headers" } },
       { tabID: "b", doc },
     ] }
     vi.mocked(Store.get).mockResolvedValue(E.right(saved))
@@ -211,7 +198,7 @@ describe("workspace tab refresh persistence", () => {
     listeners.push(listen.mock.calls.find(([name]) => name === "pagehide")![1] as EventListener)
     listen.mockRestore()
     expect(loadTabsFromPersistedState.mock.calls[0][0].orderedDocs[0]).toMatchObject({
-      tabID: "a", doc: { isDirty: true, request: doc.request },
+      tabID: "a", doc: { isDirty: true, request: doc.request, optionTabPreference: "headers" },
     })
     state.value = { ...saved, lastActiveTabID: "a" }
     await nextTick()

@@ -28,7 +28,6 @@
     "qs": "6.16.0",
     "semver": "7.8.5",
     "tough-cookie": "6.0.2",
-    "verzod": "0.4.0",
     "xmlbuilder2": "4.0.3",
     "zod": "3.25.32",
     "@apirequest/data": "workspace:^",

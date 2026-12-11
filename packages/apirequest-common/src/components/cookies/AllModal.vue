@@ -407,6 +407,7 @@ function makeUICookie(domain: string, value: string, name: string): Cookie {
     domain,
     path: "/",
     httpOnly: false,
+    hostOnly: false,
     secure: false,
     sameSite: "Lax",
   }

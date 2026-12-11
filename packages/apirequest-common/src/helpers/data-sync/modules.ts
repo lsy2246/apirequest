@@ -44,22 +44,15 @@ export function moduleFor(kind: Entry["kind"]): ModuleID {
     (module.kinds as readonly string[]).includes(kind)
   )!.id
 }
-/** Old per-entry selections migrate once to whole modules. New records stay in scope. */
-export function normalizeModules(selected: readonly string[]): ModuleID[] {
+export function normalizeModules(selected: readonly ModuleID[]): ModuleID[] {
   return dataModules
-    .filter((module) =>
-      selected.some(
-        (id) =>
-          id === module.id ||
-          (module.kinds as readonly string[]).includes(id.split(":")[0])
-      )
-    )
+    .filter(({ id }) => selected.includes(id))
     .map((module) => module.id)
 }
 /** Never copy data from an unchecked module through an implicit dependency. */
 export function selectModules(
   entries: Entry[],
-  selected: readonly string[]
+  selected: readonly ModuleID[]
 ): Entry[] {
   const scope = new Set(normalizeModules(selected))
   return entries.filter((entry) => scope.has(moduleFor(entry.kind)))

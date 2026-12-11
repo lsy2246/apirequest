@@ -6,29 +6,17 @@ import { restoreBrowserTabs } from "./workspace-tabs-restore"
 import { workspaceTabDirectory } from "./workspace-tab-directory"
 import type { WorkspaceTabEntry } from "./workspace-tab-directory"
 import type { HoppTabDocument } from "~/helpers/tab/document"
-import type { HoppTab, PersistableTabState } from "../tab"
+import type { HoppTab } from "../tab"
 import { cloneDeep } from "lodash-es"
 
 export async function setupSplitWorkspaceTabs(
   tabs: WorkspaceTabsService,
   store: BrowserTabStore,
-  readLegacy: () => Promise<unknown>,
   saveFailed: () => void
 ) {
-  let restored = await restoreBrowserTabs()
+  const restored = await restoreBrowserTabs()
   if (restored?.status === "error") throw new Error(restored.message)
   if (!restored) throw new Error("Workspace tab restore worker is unavailable")
-  if (restored.status === "empty") {
-    const legacy = await readLegacy()
-    if (legacy != null) {
-      // Conversion keeps the original values; validation happens when each
-      // document is opened. Never replace an unread document with a summary.
-      await store.initialize(legacy as PersistableTabState<HoppTabDocument>)
-      restored = await restoreBrowserTabs()
-    }
-  }
-  if (restored?.status === "error" || !restored)
-    throw new Error("Unable to restore saved tabs")
   // Only the restored snapshot belongs to this window. Reading a newer
   // baseline could make another window's newly opened tabs look locally closed.
   store.setDirectoryBaseline(restored.status === "ready" ? restored.directory : undefined)

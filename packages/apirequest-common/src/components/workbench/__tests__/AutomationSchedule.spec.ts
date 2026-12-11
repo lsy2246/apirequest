@@ -751,13 +751,12 @@ describe("hierarchical automation plan editor", () => {
     expect(target.textContent).toContain("automation_cases.empty")
   })
 
-  it("drops legacy plan timeouts and hides controls that do not apply to isolated cases", async () => {
+  it("hides controls that do not apply to isolated cases", async () => {
     const target = mount({
       plan: {
         ...plan,
         config: {
           ...plan.config,
-          caseTimeoutMs: 45000,
           keepVariableValues: true,
         },
       },

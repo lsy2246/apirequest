@@ -1,84 +1,46 @@
 import * as Eq from "fp-ts/Eq"
 import * as S from "fp-ts/string"
 import cloneDeep from "lodash/cloneDeep"
-import { createVersionedEntity, InferredEntity } from "verzod"
 import { z } from "zod"
-
 import { lodashIsEqualEq, mapThenEq, undefinedEq } from "../utils/eq"
-
-import { HoppRESTRequestVariables } from "./v/2"
-
-import { HoppRESTHeaders, HoppRESTParams } from "./v/7"
-
-import { HoppRESTReqBody } from "./v/10/body"
-
+import { HoppRESTHeaders, HoppRESTParams, HoppRESTRequestVariables } from "./fields"
+import { HoppRESTReqBody } from "./body"
 import { HoppRESTRequestResponses } from "../rest-request-response"
 import { generateUniqueRefId } from "../utils/collection"
-import V17_VERSION, { HoppRESTCurlOptions } from "./v/17"
 
 export * from "./content-types"
+export * from "./auth"
+export * from "./fields"
+export * from "./body"
+export { HoppRESTRequestResponse, HoppRESTRequestResponses } from "../rest-request-response"
 
-export {
-  HoppRESTAuthBasic,
-  HoppRESTAuthBearer,
-  HoppRESTAuthInherit,
-  HoppRESTAuthNone,
-} from "./v/1"
-
-export { HoppRESTRequestVariables } from "./v/2"
-
-export { HoppRESTAuthAPIKey } from "./v/4"
-
-export {
-  HoppRESTAuthAWSSignature,
-  HoppRESTHeaders,
-  HoppRESTParams,
-} from "./v/7"
-
-export { HoppRESTAuthDigest } from "./v/8/auth"
-
-export { FormDataKeyValue } from "./v/9/body"
-
-export { HoppRESTReqBody } from "./v/10/body"
-
-export { HoppRESTAuthHAWK, HoppRESTAuthAkamaiEdgeGrid } from "./v/12/auth"
-
-export { HoppRESTAuth, HoppRESTAuthJWT } from "./v/15/auth"
-export { AuthCodeGrantTypeParams } from "./v/15/auth"
-export { PasswordGrantTypeParams } from "./v/15/auth"
-export { ImplicitOauthFlowParams } from "./v/15/auth"
-export {
-  HoppRESTAuthOAuth2,
-  ClientCredentialsGrantTypeParams,
-  OAuth2AdvancedParam,
-  OAuth2AuthRequestParam,
-} from "./v/15/auth"
-
-export {
-  HoppRESTRequestResponse,
-  HoppRESTRequestResponses,
-} from "../rest-request-response"
-
-const versionedObject = z.object({
-  // v is a stringified number
-  v: z.string().regex(/^\d+$/).transform(Number),
+export const HoppRESTCurlOptions = z.object({
+  flags: z.array(z.enum(["f", "s", "S", "L", "i", "fail-with-body"])),
+  output: z.string().min(1).optional(),
 })
 
-export const HoppRESTRequest = createVersionedEntity({
-  latestVersion: 17,
-  versionMap: { 17: V17_VERSION },
-  getVersion(data) {
-    const result = versionedObject.safeParse(data)
-    return result.success ? result.data.v : null
-  },
+export const HoppRESTRequest = z.object({
+  id: z.string().optional(),
+  _ref_id: z.string().optional(),
+  name: z.string(),
+  method: z.string(),
+  endpoint: z.string(),
+  params: HoppRESTParams,
+  headers: HoppRESTHeaders,
+  preRequestScript: z.string(),
+  testScript: z.string(),
+  body: HoppRESTReqBody,
+  requestVariables: HoppRESTRequestVariables,
+  responses: HoppRESTRequestResponses,
+  description: z.string().nullable(),
+  curlOptions: HoppRESTCurlOptions.optional(),
+  queryEncoding: z.boolean().optional(),
 })
 
-export type HoppRESTRequest = InferredEntity<typeof HoppRESTRequest>
+export type HoppRESTRequest = z.infer<typeof HoppRESTRequest>
 
-// TODO: Handle the issue with the preRequestScript and testScript type check failures on pre-commit
 const HoppRESTRequestEq = Eq.struct<HoppRESTRequest>({
   id: undefinedEq(S.Eq),
-  v: S.Eq,
   body: lodashIsEqualEq,
   endpoint: S.Eq,
   headers: mapThenEq(
@@ -104,8 +66,6 @@ const HoppRESTRequestEq = Eq.struct<HoppRESTRequest>({
   description: lodashIsEqualEq,
 })
 
-export const RESTReqSchemaVersion = "17"
-
 export type HoppRESTParam = HoppRESTRequest["params"][number]
 export type HoppRESTHeader = HoppRESTRequest["headers"][number]
 export type HoppRESTRequestVariable =
@@ -114,10 +74,9 @@ export type HoppRESTRequestVariable =
 export const isEqualHoppRESTRequest = HoppRESTRequestEq.equals
 
 export function makeRESTRequest(
-  x: Omit<HoppRESTRequest, "v">
+  x: HoppRESTRequest
 ): HoppRESTRequest {
   return {
-    v: RESTReqSchemaVersion,
     _ref_id: x._ref_id ?? generateUniqueRefId("req"),
     ...x,
   }
@@ -126,7 +85,6 @@ export function makeRESTRequest(
 export function getDefaultRESTRequest(): HoppRESTRequest {
   const ref_id = generateUniqueRefId("req")
   return {
-    v: RESTReqSchemaVersion,
     endpoint: "",
     name: "Untitled",
     params: [],
@@ -147,6 +105,6 @@ export function getDefaultRESTRequest(): HoppRESTRequest {
 
 export function parseRESTRequest(value: unknown): HoppRESTRequest {
   const result = HoppRESTRequest.safeParse(value)
-  if (result.type !== "ok") throw new Error("Invalid current REST request")
-  return result.value
+  if (!result.success) throw new Error("Invalid current REST request")
+  return result.data
 }

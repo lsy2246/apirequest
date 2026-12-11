@@ -1,19 +1,23 @@
-export type Connection = {
-  provider: "webdav" | "google"
-  url: string
-  username: string
-  password: string
-  fileName: string
-  clientId: string
-  clientSecret: string
-  accessToken?: string
-  refreshToken?: string
-  expiresAt?: number
-  account?: string
-}
-export const defaultConnection = (
-  provider: Connection["provider"]
-): Connection => ({
+import { z } from "zod"
+
+export const ConnectionSchema = z.object({
+  provider: z.enum(["webdav", "google"]),
+  url: z.string(),
+  username: z.string(),
+  password: z.string(),
+  fileName: z.string(),
+  clientId: z.string(),
+  clientSecret: z.string(),
+  accessToken: z.string().optional(),
+  refreshToken: z.string().optional(),
+  expiresAt: z.number().optional(),
+  account: z.string().optional(),
+})
+export type Connection = z.infer<typeof ConnectionSchema>
+
+export const defaultConnection = <P extends Connection["provider"]>(
+  provider: P
+): Connection & { provider: P } => ({
   provider,
   url: "",
   username: "",

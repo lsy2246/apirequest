@@ -725,7 +725,7 @@ const editingExistingCase = ref(false)
 let editorTrigger: HTMLElement | undefined
 const variableRows = ref<CasePatch[]>([])
 const availableEnvironments = useReadonlyStream(environments$, [])
-const globals = useReadonlyStream(globalEnv$, { v: 2, variables: [] })
+const globals = useReadonlyStream(globalEnv$, { variables: [] })
 const currentEnvironmentIndex = useReadonlyStream(selectedEnvironmentIndex$, {
   type: "NO_ENV_SELECTED",
 })

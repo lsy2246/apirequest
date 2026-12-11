@@ -1,6 +1,5 @@
 import { HoppGQLRequest, ValidContentTypes } from "@apirequest/data";
 import * as Eq from "fp-ts/Eq";
-import * as N from "fp-ts/number";
 import * as S from "fp-ts/string";
 import { lodashIsEqualEq, mapThenEq, undefinedEq } from "./eq";
 
@@ -27,7 +26,6 @@ export type HoppGQLReqBody =
 
 export const HoppGQLRequestEq = Eq.struct<HoppGQLRequest>({
   id: undefinedEq(S.Eq),
-  v: N.Eq,
   name: S.Eq,
   url: S.Eq,
   headers: mapThenEq(

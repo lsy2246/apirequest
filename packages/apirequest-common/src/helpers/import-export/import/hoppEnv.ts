@@ -1,6 +1,5 @@
 import * as O from "fp-ts/Option";
 import * as TE from "fp-ts/TaskEither";
-import { entityReference } from "verzod";
 
 import { safeParseJSON } from "~/helpers/functional/json";
 import { IMPORTER_INVALID_FILE_FORMAT } from ".";
@@ -15,38 +14,10 @@ export const hoppEnvImporter = (contents: string[]) => {
     return TE.left(IMPORTER_INVALID_FILE_FORMAT)
   }
 
-  const parsedValues = parsedContents.flatMap((content) => {
-    const unwrappedContent = O.toNullable(content) as Environment[] | null
-
-    if (unwrappedContent) {
-      return unwrappedContent.map((contentEntry) => {
-        return {
-          ...contentEntry,
-          variables: contentEntry.variables?.map((valueEntry) => {
-            if ("value" in valueEntry) {
-              return {
-                ...valueEntry,
-                value: String(valueEntry.value),
-              }
-            }
-
-            if ("initialValue" in valueEntry) {
-              return {
-                ...valueEntry,
-                initialValue: String(valueEntry.initialValue),
-              }
-            }
-
-            return valueEntry
-          }),
-        }
-      })
-    }
-    return null
-  })
+  const parsedValues = parsedContents.flatMap((content) => O.getOrElse(() => [] as unknown[])(content))
 
   const validationResult = z
-    .array(entityReference(Environment))
+    .array(Environment)
     .safeParse(parsedValues)
 
   if (!validationResult.success) {

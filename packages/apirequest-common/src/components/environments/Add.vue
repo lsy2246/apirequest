@@ -137,7 +137,7 @@ const addEnvironment = async () => {
       },
     ]
     const newEnv: GlobalEnvironment = {
-      v: 2,
+
       variables: newVariables,
     }
     setGlobalEnvVariables(newEnv)

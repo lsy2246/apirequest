@@ -35,7 +35,7 @@ import { computed } from "vue"
 import { useService } from "dioc/vue"
 import type { HoppRESTRequest } from "@apirequest/data"
 import { useI18n } from "~/composables/i18n"
-import { useSetting } from "~/composables/settings"
+import { queryEncodingEnabled } from "~/helpers/rest/request-settings"
 import WorkbenchToggle from "./Toggle.vue"
 import { KernelInterceptorService } from "~/services/kernel-interceptor.service"
 const request = defineModel<HoppRESTRequest>({ required: true })
@@ -47,9 +47,6 @@ const kernelInterceptorsWithSettings = computed(() =>
       : []
   )
 )
-const t = useI18n(),
-  legacyMode = useSetting("ENCODE_MODE")
-const enabled = computed(
-  () => request.value.queryEncoding ?? legacyMode.value !== "disable"
-)
+const t = useI18n()
+const enabled = computed(() => queryEncodingEnabled(request.value))
 </script>

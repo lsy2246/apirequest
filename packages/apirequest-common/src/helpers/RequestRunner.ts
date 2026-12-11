@@ -581,7 +581,7 @@ async function executeRESTRequest(
   )
   const effectiveRequest = await getEffectiveRESTRequest(
     finalRequest,
-    { id: "env-id", v: 2, name: "Env", variables: finalEnvsWithNonEmptyValues },
+    { id: "env-id", name: "Env", variables: finalEnvsWithNonEmptyValues },
     false,
     false,
     !isolatedEnvs
@@ -678,7 +678,7 @@ export function updateEnvsAfterTestScript(
       nonSecretKeysOf(initialEnvsForComparison.global)
     )
     setGlobalEnvVariables({
-      v: 2,
+
       variables: globalEnvVariables,
     })
   }
@@ -696,7 +696,7 @@ export function updateEnvsAfterTestScript(
       })
       updateEnvironment(initialEnvironmentIndex.index, {
         name: env.name,
-        v: 2,
+
         id: "id" in env ? env.id : "",
         variables: selectedEnvVariables,
       })
@@ -872,7 +872,7 @@ export async function runTestRunnerRequest(
     ])
     const effectiveRequest = await getEffectiveRESTRequest(finalRequest, {
       id: "env-id",
-      v: 2,
+
       name: "Env",
       variables,
     })

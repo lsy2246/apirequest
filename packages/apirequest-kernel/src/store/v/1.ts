@@ -46,12 +46,10 @@ export interface StoreEvents {
 }
 
 export const StoreMetadataSchema = z.object({
-  version: z.number(),
   lastUpdated: z.string().datetime(),
   namespaces: z.record(
     z.object({
       name: z.string(),
-      version: z.number(),
       createdAt: z.string().datetime(),
       updatedAt: z.string().datetime(),
       keys: z.array(z.string()),
@@ -62,7 +60,6 @@ export const StoreMetadataSchema = z.object({
 export type StoreMetadata = z.infer<typeof StoreMetadataSchema>
 
 export const StoredDataSchema = z.object({
-  schemaVersion: z.number(),
   metadata: z.object({
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),

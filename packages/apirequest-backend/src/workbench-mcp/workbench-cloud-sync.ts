@@ -1,8 +1,8 @@
-import { restRequestPayload } from 'src/rest-request-payload';
+import { requestPayload } from 'src/request-payload';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Interval } from '@nestjs/schedule';
-import { CaseSchema, createWorkbenchCloud, workbenchSyncModel as model, type Connection } from '@apirequest/data';
+import { CaseSchema, EnvironmentVariable, GlobalEnvironment, createWorkbenchCloud, workbenchSyncModel as model, type Connection } from '@apirequest/data';
 import { LOCAL_WORKSPACE_UID } from 'src/auth/local-workspace/policy';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { decrypt, encrypt } from 'src/utils';
@@ -296,16 +296,18 @@ export class WorkbenchCloudSync {
         if (env && !dependencies.includes(env)) dependencies.push(env);
       }
       entries.push(make('request', id, row.title, {
-        request: { ...restRequestPayload(dataOf(row.request)), name: row.title, _ref_id: id.slice('request:'.length) },
+        request: { ...requestPayload(dataOf(row.request)), name: row.title, _ref_id: id.slice('request:'.length) },
         cases: testCases,
       }, dependencies, parent));
     }
     if (kinds.has('environment')) for (const row of environments) {
-      const variables = typeof row.variables === 'string' ? JSON.parse(row.variables) : row.variables;
+      const variables = row.isGlobal
+        ? GlobalEnvironment.parse(row.variables).variables
+        : EnvironmentVariable.array().parse(row.variables);
       const name = row.isGlobal ? 'Global' : row.name ?? '';
       entries.push(make('environment', aliases.get(row.id)!, name, row.isGlobal
         ? { name, global: true, variables }
-        : { name, id: row.id, v: 2, variables }));
+        : { name, id: row.id, variables }));
     }
     for (const raw of configurations) {
       const entry = model.EntrySchema.parse(raw);

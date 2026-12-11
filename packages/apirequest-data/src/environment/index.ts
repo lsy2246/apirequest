@@ -1,31 +1,24 @@
 import * as E from "fp-ts/Either"
 import { pipe } from "fp-ts/function"
-import { InferredEntity, createVersionedEntity } from "verzod"
-
 import { z } from "zod"
-
-import { uniqueID } from "./v/1"
-import V2_VERSION from "./v/2"
 import { HOPP_SUPPORTED_PREDEFINED_VARIABLES } from "../predefinedVariables"
 
-const versionedObject = z.object({
-  v: z.number(),
+export const EnvironmentVariable = z.object({
+  key: z.string(),
+  initialValue: z.string(),
+  currentValue: z.string(),
+  secret: z.boolean(),
 })
 
-export const Environment = createVersionedEntity({
-  latestVersion: 2,
-  versionMap: { 2: V2_VERSION },
-  getVersion(data) {
-    const result = versionedObject.safeParse(data)
-    return result.success ? result.data.v : null
-  },
+export type EnvironmentVariable = z.infer<typeof EnvironmentVariable>
+
+export const Environment = z.object({
+  id: z.string(),
+  name: z.string(),
+  variables: z.array(EnvironmentVariable),
 })
 
-export type Environment = InferredEntity<typeof Environment>
-
-export type EnvironmentVariable = InferredEntity<
-  typeof Environment
->["variables"][number]
+export type Environment = z.infer<typeof Environment>
 
 const REGEX_ENV_VAR = /<<([^>]*)>>/g // "<<myVariable>>"
 
@@ -39,8 +32,6 @@ const ENV_MAX_EXPAND_LIMIT = 10
  * recursively expanding variables
  */
 const ENV_EXPAND_LOOP = "ENV_EXPAND_LOOP" as const
-
-export const EnvironmentSchemaVersion = 2
 
 /**
  * Resolves the effective value of an environment variable while expanding
@@ -208,30 +199,3 @@ export const parseTemplateString = (
     ),
     E.getOrElse(() => str)
   )
-
-export const translateToNewEnvironmentVariables = (
-  x: any
-): Environment["variables"][number] => {
-  return {
-    key: x.key,
-    initialValue: x.initialValue ?? x.value ?? "",
-    currentValue: x.currentValue ?? x.value ?? "",
-    secret: x.secret ?? false,
-  }
-}
-
-export const translateToNewEnvironment = (x: any): Environment => {
-  if (x.v && x.v === EnvironmentSchemaVersion) return x
-
-  // Legacy
-  const id = x.id || uniqueID()
-  const name = x.name ?? "Untitled"
-  const variables = (x.variables ?? []).map(translateToNewEnvironmentVariables)
-
-  return {
-    v: EnvironmentSchemaVersion,
-    id,
-    name,
-    variables,
-  }
-}

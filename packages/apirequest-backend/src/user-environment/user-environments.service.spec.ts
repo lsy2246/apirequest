@@ -40,14 +40,14 @@ const userPersonalEnvironments = [
     userUiD: 'abc123',
     id: '123',
     name: 'test',
-    variables: [{}],
+    variables: [],
     isGlobal: false,
   },
   {
     userUiD: 'abc123',
     id: '1234',
     name: 'test2',
-    variables: [{}],
+    variables: [],
     isGlobal: false,
   },
 ];
@@ -65,14 +65,14 @@ describe('UserEnvironmentsService', () => {
           userUid: 'abc123',
           id: '123',
           name: 'test',
-          variables: [{}],
+          variables: [],
           isGlobal: false,
         },
         {
           userUid: 'abc123',
           id: '1234',
           name: 'test2',
-          variables: [{}],
+          variables: [],
           isGlobal: false,
         },
       ]);
@@ -121,7 +121,7 @@ describe('UserEnvironmentsService', () => {
         id: 'genv1',
         userUid: 'abc',
         name: '',
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -131,7 +131,7 @@ describe('UserEnvironmentsService', () => {
         id: 'genv1',
         userUid: 'abc',
         name: '',
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify({ variables: [] }),
         isGlobal: true,
       });
     });
@@ -151,7 +151,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: 'test',
-        variables: [{}],
+        variables: [],
         isGlobal: false,
       });
 
@@ -159,7 +159,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: 'test',
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify([]),
         isGlobal: false,
       };
 
@@ -167,7 +167,7 @@ describe('UserEnvironmentsService', () => {
         await userEnvironmentsService.createUserEnvironment(
           'abc123',
           'test',
-          '[{}]',
+          '[]',
           false,
         ),
       ).toEqualRight(result);
@@ -180,7 +180,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: null,
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -188,7 +188,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: null,
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify({ variables: [] }),
         isGlobal: true,
       };
 
@@ -196,7 +196,7 @@ describe('UserEnvironmentsService', () => {
         await userEnvironmentsService.createUserEnvironment(
           'abc123',
           null,
-          '[{}]',
+          '{\"variables\":[]}',
           true,
         ),
       ).toEqualRight(result);
@@ -207,7 +207,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: null,
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -215,7 +215,7 @@ describe('UserEnvironmentsService', () => {
         await userEnvironmentsService.createUserEnvironment(
           'abc123',
           null,
-          '[{}]',
+          '{\"variables\":[]}',
           true,
         ),
       ).toEqualLeft(USER_ENVIRONMENT_GLOBAL_ENV_EXISTS);
@@ -226,7 +226,7 @@ describe('UserEnvironmentsService', () => {
         await userEnvironmentsService.createUserEnvironment(
           'abc123',
           null,
-          '[{}]',
+          '[]',
           false,
         ),
       ).toEqualLeft(USER_ENVIRONMENT_INVALID_ENVIRONMENT_NAME);
@@ -237,7 +237,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: 'test',
-        variables: [{}],
+        variables: [],
         isGlobal: false,
       });
 
@@ -245,14 +245,14 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: 'test',
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify([]),
         isGlobal: false,
       };
 
       await userEnvironmentsService.createUserEnvironment(
         'abc123',
         'test',
-        '[{}]',
+        '[]',
         false,
       );
 
@@ -267,7 +267,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: '',
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -275,14 +275,14 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: '',
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify({ variables: [] }),
         isGlobal: true,
       };
 
       await userEnvironmentsService.createUserEnvironment(
         'abc123',
         '',
-        '[{}]',
+        '{\"variables\":[]}',
         true,
       );
 
@@ -299,7 +299,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: 'test',
-        variables: [{}],
+        variables: [],
         isGlobal: false,
       });
 
@@ -307,7 +307,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: 'test',
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify([]),
         isGlobal: false,
       };
 
@@ -315,7 +315,7 @@ describe('UserEnvironmentsService', () => {
         await userEnvironmentsService.updateUserEnvironment(
           'abc123',
           'test',
-          '[{}]',
+          '[]',
           mockUser,
         ),
       ).toEqualRight(result);
@@ -326,7 +326,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: null,
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -334,7 +334,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: null,
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify({ variables: [] }),
         isGlobal: true,
       };
 
@@ -342,7 +342,7 @@ describe('UserEnvironmentsService', () => {
         await userEnvironmentsService.updateUserEnvironment(
           'abc123',
           null,
-          '[{}]',
+          '{"variables":[]}',
           mockUser,
         ),
       ).toEqualRight(result);
@@ -357,7 +357,7 @@ describe('UserEnvironmentsService', () => {
         await userEnvironmentsService.updateUserEnvironment(
           'abc123',
           'test',
-          '[{}]',
+          '[]',
           mockUser,
         ),
       ).toEqualLeft(USER_ENVIRONMENT_ENV_DOES_NOT_EXIST);
@@ -368,7 +368,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: 'test',
-        variables: [{}],
+        variables: [],
         isGlobal: false,
       });
 
@@ -376,14 +376,14 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: 'test',
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify([]),
         isGlobal: false,
       };
 
       await userEnvironmentsService.updateUserEnvironment(
         'abc123',
         'test',
-        '[{}]',
+        '[]',
         mockUser,
       );
 
@@ -398,7 +398,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: null,
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -406,14 +406,14 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: '123',
         name: null,
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify({ variables: [] }),
         isGlobal: true,
       };
 
       await userEnvironmentsService.updateUserEnvironment(
         'abc123',
         null,
-        '[{}]',
+        '[]',
         mockUser,
       );
 
@@ -431,7 +431,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: [{}],
+        variables: [],
         isGlobal: false,
       });
 
@@ -445,7 +445,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'genv1',
         name: 'en1',
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -468,7 +468,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: [{}],
+        variables: [],
         isGlobal: false,
       });
 
@@ -476,7 +476,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: JSON.stringify([{}]),
+        variables: JSON.stringify([]),
         isGlobal: false,
       };
 
@@ -510,7 +510,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -518,7 +518,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: [],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -526,7 +526,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: JSON.stringify([]),
+        variables: JSON.stringify({ variables: [] }),
         isGlobal: true,
       };
 
@@ -540,7 +540,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'genv2',
         name: 'en1',
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -554,7 +554,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: [{}],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -562,7 +562,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: [],
+        variables: { variables: [] },
         isGlobal: true,
       });
 
@@ -570,7 +570,7 @@ describe('UserEnvironmentsService', () => {
         userUid: 'abc123',
         id: 'env1',
         name: 'en1',
-        variables: JSON.stringify([]),
+        variables: JSON.stringify({ variables: [] }),
         isGlobal: true,
       };
 

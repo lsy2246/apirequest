@@ -28,7 +28,6 @@ export type Entry = z.infer<typeof EntrySchema>
 export const PackageSchema = z
   .object({
     format: z.literal("apirequest.config"),
-    version: z.literal(1),
     createdAt: z.string().datetime(),
     entries: z.array(EntrySchema).max(20000),
   })
@@ -46,7 +45,6 @@ export const PackageSchema = z
 export type ConfigPackage = z.infer<typeof PackageSchema>
 export const makePackage = (entries: Entry[]): ConfigPackage => ({
   format: "apirequest.config",
-  version: 1,
   createdAt: new Date().toISOString(),
   entries,
 })
@@ -346,7 +344,6 @@ export async function encodePackage(pack: ConfigPackage, password = "") {
   )
   return JSON.stringify({
     format: "apirequest.encrypted",
-    version: 1,
     salt: b64(salt),
     iv: b64(iv),
     data: b64(new Uint8Array(data)),
@@ -375,7 +372,6 @@ export async function decodePackage(
   parsed = parseJSON(text)
   if (parsed?.format === "apirequest.encrypted") {
     if (!password) throw new Error("无法读取加密配置包，请使用未加密的配置包")
-    if (parsed.version !== 1) throw new Error("不支持的加密配置包版本")
     try {
       const plain = await crypto.subtle.decrypt(
         { name: "AES-GCM", iv: unb64(parsed.iv) },
@@ -387,8 +383,8 @@ export async function decodePackage(
       throw new Error("密码错误或配置包已损坏")
     }
   }
-  if (parsed?.format !== "apirequest.config" || parsed.version !== 1)
-    throw new Error("不支持的配置包格式或版本")
+  if (parsed?.format !== "apirequest.config")
+    throw new Error("不支持的配置包格式")
   const checked = PackageSchema.safeParse(parsed)
   if (!checked.success)
     throw new Error(

@@ -570,9 +570,6 @@ importers:
       uuid:
         specifier: 13.0.0
         version: 13.0.0
-      verzod:
-        specifier: 0.4.0
-        version: 0.4.0(zod@3.25.32)
       vue:
         specifier: 3.5.44
         version: 3.5.44(typescript@5.9.3)
@@ -817,9 +814,6 @@ importers:
       uuid:
         specifier: 13.0.0
         version: 13.0.0
-      verzod:
-        specifier: 0.4.0
-        version: 0.4.0(zod@3.25.32)
       zod:
         specifier: 3.25.32
         version: 3.25.32
@@ -1024,9 +1018,6 @@ importers:
       tough-cookie:
         specifier: 6.0.2
         version: 6.0.2
-      verzod:
-        specifier: 0.4.0
-        version: 0.4.0(zod@3.25.32)
       xmlbuilder2:
         specifier: 4.0.3
         version: 4.0.3
@@ -1130,9 +1121,6 @@ importers:
       util:
         specifier: 0.12.5
         version: 0.12.5
-      verzod:
-        specifier: 0.4.0
-        version: 0.4.0(zod@3.25.32)
       vue:
         specifier: 3.5.44
         version: 3.5.44(typescript@5.9.3)
@@ -10569,12 +10557,6 @@ packages:
   vary@1.1.2:
     resolution: {integrity: sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==}
     engines: {node: '>= 0.8'}
-
-  verzod@0.4.0:
-    resolution: {integrity: sha512-TYAukAYYC1sK4MWSGoi1a5FrqJnknP7fp6Z9oJNt7BJACUW9oj8Yt4JZhF6nxbuhHn69Ay44zrXsD+W8jlcK6A==}
-    engines: {node: '>=16'}
-    peerDependencies:
-      zod: ^3.22.0
 
   vite-dev-rpc@2.0.0:
     resolution: {integrity: sha512-yKwbTwdHKSD2k/aGqyWpPHepo45OQc8lH3/6IfT4ZqeKE26ooKvi4WIEKzqWav8v+9Is8u1k8q54hvOmqASazA==}
@@ -22373,10 +22355,6 @@ snapshots:
   value-or-promise@1.0.12: {}
 
   vary@1.1.2: {}
-
-  verzod@0.4.0(zod@3.25.32):
-    dependencies:
-      zod: 3.25.32
 
   vite-dev-rpc@2.0.0(vite@7.3.7(@types/node@25.9.3)(jiti@2.6.1)(sass@1.103.1)(terser@5.46.1)(yaml@2.9.0)):
     dependencies:

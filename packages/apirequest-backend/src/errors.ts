@@ -767,13 +767,6 @@ export const INFRA_CONFIG_FETCH_FAILED = 'infra_config/fetch_failed' as const;
 export const ONBOARDING_CANNOT_BE_RERUN = 'onboarding/cannot_be_rerun' as const;
 
 /**
- * Error message for when the database table does not exist
- * (InfraConfigService)
- */
-export const DATABASE_TABLE_NOT_EXIST =
-  'Database migration not found. Please check the documentation for assistance: https://github.com/lsy2246/apirequest/blob/master/desktop/README.md';
-
-/**
  * Inputs supplied are invalid
  */
 export const INVALID_PARAMS = 'invalid_parameters' as const;

@@ -786,9 +786,7 @@ import {
   captureWorkbenchAPI as captureAPI,
   captureHar,
   captureToRequest,
-  savedCaptures,
   newCaptureRule,
-  type SavedCapture,
   type CaptureArchive,
   type CapturePage,
   type CaptureColumnFilter,
@@ -1379,33 +1377,9 @@ async function deleteSaved() {
     await listSaved()
   })
 }
-async function persistImport(name: string, entries: CaptureEntry[]) {
-  const session = await command<CaptureArchive>("archive_create", { name })
-  try {
-    for (const entry of entries)
-      await command("archive_import", { session: session.id, entry })
-  } catch (e) {
-    await command("archive_delete", { session: session.id })
-    throw e
-  }
-  return session
-}
-async function migrateSaved() {
-  const items = await savedCaptures<SavedCapture[]>("readonly", (store) =>
-    store.getAll()
-  )
-  for (const item of items) {
-    await persistImport(item.name, item.entries)
-    await savedCaptures("readwrite", (store) => store.delete(item.id))
-  }
-}
 async function toggleTool(tab: (typeof toolTabs)[number]) {
   tool.value = tool.value === tab ? undefined : tab
-  if (tool.value === "sessions")
-    await withControl(async () => {
-      await migrateSaved()
-      await listSaved()
-    })
+  if (tool.value === "sessions") await withControl(listSaved)
   if (tool.value === "rules") await withControl(readConfig)
 }
 async function applyRules() {

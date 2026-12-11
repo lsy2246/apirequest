@@ -29,7 +29,7 @@ it("retries opening storage when the early connection is unavailable", async () 
   vi.stubGlobal("indexedDB", { open })
   window.__WORKBENCH_TAB_DATABASE__ = Promise.resolve(undefined)
   await openBrowserTabStore()
-  expect(open).toHaveBeenCalledWith("apirequest-workspace-tabs", 2)
+  expect(open).toHaveBeenCalledWith("apirequest-workspace-tabs")
 })
 
 it("queues changed contents and the directory before pagehide can discard read callbacks", async () => {
@@ -40,7 +40,7 @@ it("queues changed contents and the directory before pagehide can discard read c
   }
   window.__WORKBENCH_TAB_DATABASE__ = Promise.resolve({ transaction: () => transaction, close: vi.fn() } as unknown as IDBDatabase)
   const store = await openBrowserTabStore()
-  const pending = store.writeTabs({ version: 1, lastActiveTabID: "draft", orderedDocs: [], retainedTabIDs: [] }, [])
+  const pending = store.writeTabs({ lastActiveTabID: "draft", orderedDocs: [], retainedTabIDs: [] }, [])
   expect(put).toHaveBeenCalledWith(expect.stringContaining('"draft"'), expect.stringMatching(/^change:/))
   transaction.oncomplete?.()
   await pending
@@ -66,7 +66,7 @@ it("keeps journal records until their consolidated directory has been queued", a
   vi.stubGlobal("IDBKeyRange", { bound: vi.fn() })
   window.__WORKBENCH_TAB_DATABASE__ = Promise.resolve({ transaction: () => transaction, close: vi.fn() } as unknown as IDBDatabase)
   const store = await openBrowserTabStore()
-  const pending = store.initialize()
+  const pending = store.readDirectory()
   current.onsuccess?.()
   cursor.onsuccess?.()
   expect(operations).toEqual([])

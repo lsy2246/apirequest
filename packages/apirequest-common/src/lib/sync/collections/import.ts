@@ -189,7 +189,7 @@ export async function loadImportedUserCollections(
     JSON.parse(collectionsJSONString) as Array<
       ExportedUserCollectionGQL | ExportedUserCollectionREST
     >
-  ).map((collection) => ({ v: 1, ...collection }))
+  )
 
   // NOTE: backend-returned objects whose variables have already been stripped
   // (initialValue/currentValue cleared for secrets). Returned so callers can

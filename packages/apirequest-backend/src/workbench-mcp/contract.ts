@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
-import { AutomationConfigSchema } from '@apirequest/data';
-import { createHash, randomUUID } from 'crypto';
+import { AutomationConfigSchema, getDefaultGQLRequest, getDefaultRESTRequest } from '@apirequest/data';
+import { createHash } from 'crypto';
 import { capacityLimit, MIB } from 'src/capacity/capacity.service';
 
 export const ENTITIES = [
@@ -312,25 +312,7 @@ export function validateData(
     throw new BadRequestException('Invalid WebSocket URL');
 }
 export function defaultRequest(type: 'REST' | 'GQL', name: string) {
-  // 与工作台 v17 REST / v10 GraphQL 保存契约一致；不执行请求，也不生成任何密钥。
-  const shared = {
-    name,
-    headers: [],
-    preRequestScript: '',
-    testScript: '',
-    description: null,
-    responses: {},
-    _ref_id: `req_${randomUUID()}`,
-  };
   return type === 'GQL'
-    ? { ...shared, auth: { authType: 'inherit', authActive: true }, v: 10, url: 'http://127.0.0.1/', query: '', variables: '{}' }
-    : {
-        ...shared,
-        v: '17',
-        endpoint: 'http://127.0.0.1/',
-        method: 'GET',
-        params: [],
-        body: { contentType: null, body: null },
-        requestVariables: [],
-      };
+    ? { ...getDefaultGQLRequest(), name, url: 'http://127.0.0.1/' }
+    : { ...getDefaultRESTRequest(), name, endpoint: 'http://127.0.0.1/' };
 }

@@ -82,11 +82,11 @@ const environmentType = ref<EnvironmentsChooseType>({
   selectedTeam: undefined,
 })
 const globalEnv = useReadonlyStream(globalEnv$, {
-  v: 2,
+
   variables: [],
 } as GlobalEnvironment)
 const globalEnvironment = computed<Environment>(() => ({
-  v: 2 as const,
+
   id: "Global",
   name: "Global",
   variables: globalEnv.value.variables,

@@ -1,15 +1,8 @@
-import { ConfigService } from '@nestjs/config';
 import type { PrismaService } from 'src/prisma/prisma.service';
 import { CapacityService, capacityLimit, MIB } from './capacity.service';
 import { safeJSON } from 'src/workbench-mcp/contract';
 
-function fixture(lan = false) {
-  const base = lan ? 'https://192.168.1.12:3300' : 'http://127.0.0.1:3300';
-  const config = new ConfigService({
-    APIREQUEST_ALLOW_LAN_ACCESS: String(lan),
-    VITE_BASE_URL: base,
-    VITE_BACKEND_GQL_URL: `${base}/graphql`,
-  });
+function fixture() {
   const db = {
     findUnique: jest.fn().mockResolvedValue(null),
     create: jest.fn().mockResolvedValue({}),
@@ -17,7 +10,6 @@ function fixture(lan = false) {
   };
   const service = new CapacityService(
     { workbenchConfig: db } as unknown as PrismaService,
-    config,
   );
   return { service, db };
 }
@@ -65,7 +57,7 @@ describe('service capacity', () => {
   });
 
   it('applies configured values above the former ranges and allows disabled rate groups on LAN', async () => {
-    const { service } = fixture(true);
+    const { service } = fixture();
     const values = {
       workspaceReads: 0,
       batchReads: 0,
@@ -98,7 +90,7 @@ describe('service capacity', () => {
   });
 
   it('restores saved capacity values, including disabled rate groups on LAN', async () => {
-    const { service, db } = fixture(true);
+    const { service, db } = fixture();
     db.findUnique.mockResolvedValueOnce({
       value: JSON.stringify({
         workspaceReads: 0,
@@ -116,6 +108,7 @@ describe('service capacity', () => {
 
   it('rejects retired settings instead of silently accepting them', async () => {
     const { service } = fixture();
+    await expect(service.save(owner, { sessionRequests: 100 }, 0)).rejects.toThrow('Unknown capacity setting');
     await expect(service.save(owner, { relayMaxTimeoutSeconds: 600 }, 0)).rejects.toThrow('Unknown capacity setting');
     await expect(service.save(owner, { mcpConfigChars: 512000 }, 0)).rejects.toThrow('Unknown capacity setting');
   });

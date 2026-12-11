@@ -28,7 +28,7 @@ export async function requestAsCurl(request: HoppRESTRequest | HoppGQLRequest) {
   }
 
   const environment = {
-    v: 2 as const,
+
     id: "share",
     name: "Share",
     variables: getEffectiveVariablesForRequest(

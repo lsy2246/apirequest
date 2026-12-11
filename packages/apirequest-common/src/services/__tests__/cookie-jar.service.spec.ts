@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { TestContainer } from "dioc/testing"
-import { Cookie } from "@apirequest/data"
+import { Cookie, CookieSchema } from "@apirequest/data"
 
 import { CookieJarService } from "../cookie-jar.service"
 
@@ -12,6 +12,7 @@ const cookie = (
   httpOnly: false,
   secure: false,
   sameSite: "Lax",
+  hostOnly: false,
   ...overrides,
 })
 
@@ -33,47 +34,6 @@ describe("CookieJarService", () => {
       expect(service.canonStoreDomain(".Example.COM")).toBe("example.com")
       expect(service.canonStoreDomain("  example.com  ")).toBe("example.com")
       expect(service.canonStoreDomain("Example.COM")).toBe("example.com")
-    })
-  })
-
-  describe("toMap migration on hydrate", () => {
-    it("canonicalizes a leading-dot domain key from on-disk payload", () => {
-      const map = (service as any).toMap({
-        ".Example.COM": [
-          cookie({ name: "a", value: "1", domain: ".Example.COM" }),
-        ],
-      })
-      expect(map.has("example.com")).toBe(true)
-      expect(map.get("example.com")?.[0].domain).toBe("example.com")
-    })
-
-    it("merges two non-canonical keys that collapse to the same canon", () => {
-      const map = (service as any).toMap({
-        ".Example.COM": [
-          cookie({ name: "a", value: "1", domain: ".Example.COM" }),
-        ],
-        "EXAMPLE.com": [
-          cookie({ name: "b", value: "2", domain: "EXAMPLE.com" }),
-        ],
-      })
-      expect(map.get("example.com")).toHaveLength(2)
-    })
-
-    it("dedupes by (name, path) across non-canonical keys that collapse onto the same canon", () => {
-      const map = (service as any).toMap({
-        ".Example.COM": [cookie({ name: "sid", value: "old", path: "/" })],
-        "EXAMPLE.com": [cookie({ name: "sid", value: "new", path: "/" })],
-      })
-      const bucket = map.get("example.com")
-      expect(bucket).toHaveLength(1)
-      expect(bucket?.[0].value).toBe("new")
-    })
-
-    it("drops an entry whose key canonicalizes to empty", () => {
-      const map = (service as any).toMap({
-        ".": [cookie({ name: "a", value: "1" })],
-      })
-      expect(map.size).toBe(0)
     })
   })
 
@@ -186,22 +146,6 @@ describe("CookieJarService", () => {
       expect(service.cookieJar.value.size).toBe(0)
     })
 
-    it("defaults secure to false when a script-set cookie omits the flag", async () => {
-      await service.upsertCookies([
-        { name: "a", value: "1", domain: "example.com", path: "/" } as Cookie,
-      ])
-      const stored = service.cookieJar.value.get("example.com")?.[0]
-      expect(stored?.secure).toBe(false)
-    })
-
-    it("defaults httpOnly to false when a script-set cookie omits the flag", async () => {
-      await service.upsertCookies([
-        { name: "a", value: "1", domain: "example.com", path: "/" } as Cookie,
-      ])
-      const stored = service.cookieJar.value.get("example.com")?.[0]
-      expect(stored?.httpOnly).toBe(false)
-    })
-
     it("skips a script-set cookie whose name is not a string", async () => {
       await service.upsertCookies([
         {
@@ -211,20 +155,6 @@ describe("CookieJarService", () => {
         } as Cookie,
       ])
       expect(service.cookieJar.value.size).toBe(0)
-    })
-
-    it("produces a cookie that parseStored accepts after upsert", async () => {
-      await service.upsertCookies([
-        { name: "a", value: "1", domain: "example.com" } as Cookie,
-      ])
-      const stored = service.cookieJar.value.get("example.com")
-      expect(stored).toBeDefined()
-      // Round-trip through parseStored to confirm the upsert output
-      // satisfies the load-time shape check.
-      const payload = {
-        domains: { "example.com": stored },
-      }
-      expect(() => (service as any).parseStored(payload)).not.toThrow()
     })
 
     it("merges by (domain, name, path) instead of duplicating", async () => {
@@ -237,7 +167,7 @@ describe("CookieJarService", () => {
       expect(stored?.[0].value).toBe("new")
     })
 
-    it("drops a non-boolean hostOnly instead of persisting it", async () => {
+    it("rejects a cookie with a non-boolean hostOnly", async () => {
       await service.upsertCookies([
         cookie({
           name: "a",
@@ -246,7 +176,7 @@ describe("CookieJarService", () => {
         }),
       ])
       const stored = service.cookieJar.value.get("example.com")?.[0]
-      expect(stored?.hostOnly).toBeUndefined()
+      expect(stored).toBeUndefined()
     })
   })
 
@@ -328,44 +258,6 @@ describe("CookieJarService", () => {
       }
       await service.applyCookiesToRequest(req)
       expect(req.headers["Cookie"]).toBeUndefined()
-    })
-  })
-
-  describe("parseStored", () => {
-    it("rejects a payload whose cookie has non-string path", () => {
-      expect(() =>
-        (service as any).parseStored({
-          domains: {
-            "example.com": [
-              {
-                name: "a",
-                value: "1",
-                domain: "example.com",
-                path: 1,
-                secure: false,
-              },
-            ],
-          },
-        })
-      ).toThrow()
-    })
-
-    it("rejects a payload whose cookie has non-boolean secure", () => {
-      expect(() =>
-        (service as any).parseStored({
-          domains: {
-            "example.com": [
-              {
-                name: "a",
-                value: "1",
-                domain: "example.com",
-                path: "/",
-                secure: "false",
-              },
-            ],
-          },
-        })
-      ).toThrow()
     })
   })
 
@@ -649,17 +541,10 @@ describe("CookieJarService", () => {
       expect(cookies[0].value).toBe("child")
     })
 
-    it("treats a legacy persisted cookie with no hostOnly flag as non-host-only", () => {
-      const map = (service as any).toMap({
-        "example.com": [cookie({ name: "a", value: "1" })],
-      })
-      service.cookieJar.value = map
-      // Backward compatibility, the pre-flag entry still matches the
-      // subdomains it matched before the upgrade.
-      expect(map.get("example.com")?.[0].hostOnly).toBe(false)
-      expect(
-        service.getCookiesForURL(new URL("https://api.example.com/"))
-      ).toHaveLength(1)
+    it("requires the cookie scope in a saved record", () => {
+      const { hostOnly, ...old } = cookie({ name: "a", value: "1" })
+      expect(CookieSchema.safeParse(old).success).toBe(false)
+      expect(CookieSchema.safeParse({ ...old, hostOnly }).success).toBe(true)
     })
   })
 })

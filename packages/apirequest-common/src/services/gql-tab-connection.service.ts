@@ -1074,7 +1074,7 @@ export class GQLTabConnectionService extends Service {
       })
     )
     const gqlRequest: HoppGQLRequest = {
-      v: 10,
+
       name: options.name || "Untitled Request",
       url: finalUrl,
       headers: finalHoppHeaders,
@@ -1615,12 +1615,12 @@ export class GQLTabConnectionService extends Service {
             preRequestScript: request.preRequestScript ?? "",
             testScript: request.testScript ?? "",
           }),
-          response,
+          responseMeta: { statusCode: relayResponse?.status ?? null, duration: duration ?? null },
           star: false,
         }),
         request.id ?? request._ref_id,
-        relayResponse,
-        duration
+        response,
+        relayResponse
       )
     )
   }

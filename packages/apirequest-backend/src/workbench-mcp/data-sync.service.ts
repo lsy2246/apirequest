@@ -414,7 +414,7 @@ export class WorkbenchDataSyncService {
             if (
               typeof e.id !== 'string' ||
               !e.id.startsWith('collection:') ||
-              HoppCollection.safeParse(data).type !== 'ok'
+              !HoppCollection.safeParse(data).success
             )
               throw new BadRequestException('无效的集合配置');
             const id = ids[e.id] ?? e.id.slice(11),
@@ -463,7 +463,7 @@ export class WorkbenchDataSyncService {
                 value && 'url' in value ? HoppGQLRequest : HoppRESTRequest
               ).safeParse(value);
             if (
-              parsed.type !== 'ok' ||
+              !parsed.success ||
               typeof e.id !== 'string' ||
               !e.id.startsWith('request:') ||
               !ids[e.parent]
@@ -489,7 +489,7 @@ export class WorkbenchDataSyncService {
             });
             const request = JSON.parse(
               JSON.stringify({
-                ...parsed.value,
+                ...parsed.data,
                 id,
                 name: e.name,
                 _ref_id: e.id.slice(8),
@@ -543,11 +543,11 @@ export class WorkbenchDataSyncService {
               typeof e.id !== 'string' ||
               !e.id.startsWith('environment:') ||
               Environment.safeParse({
-                v: 2,
+
                 id: e.id.slice(12),
                 name: e.name,
                 variables: e.data?.variables,
-              }).type !== 'ok'
+              }).success === false
             )
               throw new BadRequestException('无效的环境配置');
             const global = e.id === 'environment:global',
@@ -574,11 +574,11 @@ export class WorkbenchDataSyncService {
                 userUid: uid,
                 name: e.name,
                 isGlobal: global,
-                variables: global ? { v: 2, variables } : variables,
+                variables: global ? { variables } : variables,
               },
               update: {
                 name: e.name,
-                variables: global ? { v: 2, variables } : variables,
+                variables: global ? { variables } : variables,
               },
             });
             ids[e.id] = id;

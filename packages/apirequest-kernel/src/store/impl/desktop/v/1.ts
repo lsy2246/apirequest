@@ -258,7 +258,6 @@ export const implementation: VersionedAPI<StoreV1> = {
         const updatedAt = new Date().toISOString()
 
         const storedData: StoredData = {
-          schemaVersion: 1,
           metadata: {
             createdAt,
             updatedAt,

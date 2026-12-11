@@ -1,3 +1,5 @@
+import { ConnectionSchema } from "@apirequest/data"
+import { z } from "zod"
 import { v4 as uuidV4 } from "uuid"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { shallowRef, ref } from "vue"
@@ -7,7 +9,6 @@ import {
   defaultConnection,
   readCloud,
   writeCloud,
-  type Connection,
   type Remote,
 } from "./cloud"
 import {
@@ -24,17 +25,20 @@ import {
   type SyncRow,
 } from "./model"
 
-import { normalizeModules, selectModules, type ModuleID } from "./modules"
+import { dataModules, normalizeModules, selectModules } from "./modules"
 
-export type State = {
-  provider: "webdav" | "google"
-  webdav: Connection
-  google: Connection
-  selected: ModuleID[]
-  auto: boolean
-  baseline: Record<string, Record<string, string>>
-  lastSync?: string
-}
+const StateSchema = z.object({
+  provider: ConnectionSchema.shape.provider,
+  webdav: ConnectionSchema.extend({ provider: z.literal("webdav") }),
+  google: ConnectionSchema.extend({ provider: z.literal("google") }),
+  selected: z.array(z.custom<(typeof dataModules)[number]["id"]>((id) =>
+    dataModules.some((module) => module.id === id)
+  )).transform(normalizeModules),
+  auto: z.boolean(),
+  baseline: z.record(z.record(z.string())),
+  lastSync: z.string().optional(),
+})
+export type State = z.infer<typeof StateSchema>
 const initial = (): State => ({
   provider: "webdav",
   webdav: defaultConnection("webdav"),
@@ -49,33 +53,24 @@ export const syncBusy = ref(false),
 let loading: Promise<void> | undefined
 export async function loadSyncState() {
   loading ??= (async () => {
-    const saved = await readLocal<Partial<State>>("workbench.data-sync.v1")
-    if (saved)
-      syncState.value = {
-        ...initial(),
-        provider: saved.provider === "google" ? "google" : "webdav",
-        auto: saved.auto ?? false,
-        baseline: saved.baseline ?? {},
-        lastSync: saved.lastSync,
-        selected: normalizeModules(saved.selected ?? []),
-        webdav: { ...defaultConnection("webdav"), ...saved.webdav },
-        google: { ...defaultConnection("google"), ...saved.google },
-      }
+    const saved = await readLocal<unknown>("workbench.data-sync.v1")
+    if (saved != null) syncState.value = StateSchema.parse(saved)
   })().catch((error) => {
     loading = undefined
     throw error
   })
   return loading
 }
-export async function saveSyncState(state: State) {
+export async function saveSyncState(input: State) {
+  const state = StateSchema.parse(input)
   if (import.meta.env.VITE_WORKBENCH_WEB) {
     await workbenchMcpAPI("data/sync/settings", {
       auto: state.auto, connection: connection(state), selected: state.selected,
       baseline: state.baseline[connectionKey(state)], lastSync: state.lastSync,
     })
   }
-  await writeLocal("workbench.data-sync.v1", JSON.parse(JSON.stringify(state)))
-  syncState.value = JSON.parse(JSON.stringify(state))
+  await writeLocal("workbench.data-sync.v1", state)
+  syncState.value = state
 }
 export const connection = (s: State) => s[s.provider]
 export const connectionKey = (s: State) =>

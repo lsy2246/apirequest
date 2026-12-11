@@ -1,4 +1,4 @@
-import { GQL_REQ_SCHEMA_VERSION, RESTReqSchemaVersion } from "@apirequest/data"
+import { REST_HISTORY_ENTRY_SCHEMA, GQL_HISTORY_ENTRY_SCHEMA } from "~/services/persistence/validation-schemas"
 import { ref } from "vue"
 import { nativeHistory } from "~/helpers/native-workbench-history"
 import {
@@ -81,18 +81,15 @@ function historyActions(protocol: "rest" | "graphql") {
 
 export type HistoryCursor = { id: string; executedAt: number }
 
-function deserialize<T extends Entry>(record: NativeHistoryRecord<T>) {
-  const version =
-    record.protocol === "rest" ? RESTReqSchemaVersion : GQL_REQ_SCHEMA_VERSION
-  // 只读取当前原生记录，历史元数据以 SQLite 的列值为准。
-  if (record.entry?.v !== 1 || record.entry.request?.v !== version) return
-
-  return {
+function deserialize(record: NativeHistoryRecord): Entry | undefined {
+  const schema = record.protocol === "rest" ? REST_HISTORY_ENTRY_SCHEMA : GQL_HISTORY_ENTRY_SCHEMA
+  const result = schema.safeParse({
     ...record.entry,
     id: record.id,
     star: record.starred,
     updatedOn: new Date(record.executedAt),
-  }
+  })
+  if (result.success) return result.data
 }
 
 export async function queryNativeHistory(query: {
@@ -132,10 +129,10 @@ export async function initNativeHistory() {
     }),
   ])
   setRESTHistoryEntries(
-    rest.map(deserialize).filter((entry) => entry !== undefined)
+    rest.map(deserialize).filter((entry): entry is RESTHistoryEntry => !!entry && "method" in entry.request)
   )
   setGraphqlHistoryEntries(
-    graphql.map(deserialize).filter((entry) => entry !== undefined)
+    graphql.map(deserialize).filter((entry): entry is GQLHistoryEntry => !!entry && "query" in entry.request)
   )
   getSyncInitFunction(
     restHistoryStore,

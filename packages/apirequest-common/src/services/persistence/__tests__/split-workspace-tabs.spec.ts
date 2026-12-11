@@ -25,7 +25,7 @@ async function setup() {
   const writeTabs = vi.fn().mockResolvedValue(undefined)
   const failure = vi.fn()
   const setDirectoryBaseline = vi.fn()
-  await scope.run(() => setupSplitWorkspaceTabs(tabs, { writeTabs, setDirectoryBaseline } as unknown as BrowserTabStore, async () => undefined, failure))
+  await scope.run(() => setupSplitWorkspaceTabs(tabs, { writeTabs, setDirectoryBaseline } as unknown as BrowserTabStore, failure))
   await nextTick()
   return { tabs, writeTabs, a, b, failure, setDirectoryBaseline, directory }
 }

@@ -339,37 +339,6 @@ export function captureHar(
   }
 }
 
-export type SavedCapture = {
-  id: string
-  name: string
-  date: number
-  entries: CaptureEntry[]
-}
-
-export async function savedCaptures<T>(
-  mode: IDBTransactionMode,
-  operation: (store: IDBObjectStore) => IDBRequest<T>
-): Promise<T> {
-  const database = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("apirequest-capture", 1)
-    request.onupgradeneeded = () =>
-      request.result.createObjectStore("sessions", { keyPath: "id" })
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = database.transaction("sessions", mode)
-      const request = operation(transaction.objectStore("sessions"))
-      transaction.oncomplete = () => resolve(request.result)
-      transaction.onerror = () => reject(transaction.error)
-      transaction.onabort = () => reject(transaction.error)
-    })
-  } finally {
-    database.close()
-  }
-}
-
 export type CaptureArchive = {
   id: string
   name: string

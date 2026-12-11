@@ -467,7 +467,7 @@ onMounted(() => {
 const envSelectorActions = ref<TippyComponent | null>(null)
 const envQuickPeekActions = ref<TippyComponent | null>(null)
 const globalVals = useReadonlyStream(globalEnv$, {
-  v: 2,
+
   variables: [],
 } as GlobalEnvironment)
 // Resolve each variable's display values. Secrets are masked by length (an

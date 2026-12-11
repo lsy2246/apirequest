@@ -207,7 +207,7 @@
 import { WorkspaceType } from "~/helpers/backend/enums";
 import { ref, watch, markRaw, computed } from "vue";
 import { useI18n } from "~/composables/i18n";
-import { HoppCollection, HoppGQLRequest, HoppRESTRequest, Environment, translateToNewEnvironmentVariables } from "@apirequest/data";
+import { HoppCollection, HoppGQLRequest, HoppRESTRequest, Environment, publicationEnvironmentVariables } from "@apirequest/data";
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties";
 import { getPublishedDocBySlugREST, collectionFolderToHoppCollection } from "~/helpers/backend/queries/PublishedDocs";
 import * as E from "fp-ts/Either";
@@ -417,21 +417,10 @@ const fetchSnapshotPreview = async () => {
       return
     }
 
-    // Parse environment variables from the snapshot
-    const rawEnvVars = result.right.environmentVariables
-    if (rawEnvVars) {
-      try {
-        const parsedVars =
-          typeof rawEnvVars === "string" ? JSON.parse(rawEnvVars) : rawEnvVars
-        if (Array.isArray(parsedVars)) {
-          snapshotEnvironmentVariables.value = parsedVars.map((v) =>
-            translateToNewEnvironmentVariables(v)
-          )
-        }
-      } catch (e) {
-        console.error("Error parsing snapshot environment variables:", e)
-      }
-    }
+    const rawVariables = result.right.environmentVariables
+    snapshotEnvironmentVariables.value = publicationEnvironmentVariables(
+      typeof rawVariables === "string" ? JSON.parse(rawVariables) : rawVariables
+    )
 
     const publishedData = JSON.parse(result.right.documentTree)
     const hoppCollection = collectionFolderToHoppCollection(publishedData)

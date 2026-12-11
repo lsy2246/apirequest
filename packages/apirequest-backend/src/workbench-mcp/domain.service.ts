@@ -1,4 +1,4 @@
-import { restRequestPayload } from 'src/rest-request-payload';
+import { requestPayload } from 'src/request-payload';
 import { workbenchEvents } from '../workbench-events';
 import {
   BadRequestException,
@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import * as E from 'fp-ts/Either';
-import { HoppGQLRequest, HoppRESTRequest } from '@apirequest/data';
+import { EnvironmentVariable, GlobalEnvironment, HoppGQLRequest, HoppRESTRequest } from '@apirequest/data';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UserCollectionService } from 'src/user-collection/user-collection.service';
 import { UserRequestService } from 'src/user-request/user-request.service';
@@ -131,7 +131,7 @@ export class McpDomainService {
       where: { ...this.where(kind, uid), id },
     });
     if (!row) throw new NotFoundException('Configuration not found');
-    return this.clean(kind === 'request' ? { ...row, request: restRequestPayload(row.request) } : row);
+    return this.clean(kind === 'request' ? { ...row, request: requestPayload(row.request) } : row);
   }
   // 删除目录的预览包含整棵受影响子树，审批期间新增接口也会导致版本冲突。
   async before(change: Change, uid: string) {
@@ -220,13 +220,16 @@ export class McpDomainService {
         ? HoppGQLRequest
         : HoppRESTRequest
       ).safeParse(r);
-      if (parsed.type !== 'ok')
+      if (!parsed.success)
         throw new BadRequestException('Invalid request structure');
-      result.request = parsed.value;
+      result.request = parsed.data;
     }
     if (change.entity === 'environment') {
-      result.variables ??= [];
       result.isGlobal ??= false;
+      const schema = result.isGlobal ? GlobalEnvironment : EnvironmentVariable.array();
+      const parsed = schema.safeParse(result.variables ?? (result.isGlobal ? { variables: [] } : []));
+      if (!parsed.success) throw new BadRequestException('Invalid environment variables');
+      result.variables = parsed.data;
     }
     if (change.entity === 'documentation') {
       result.version ??= 'CURRENT';

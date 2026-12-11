@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { getDefaultGQLRequest, getDefaultRESTRequest, RESTReqSchemaVersion } from "@apirequest/data";
+import { getDefaultGQLRequest, getDefaultRESTRequest } from "@apirequest/data";
 import { prepareWorkbenchRequest } from "../../workbench-script";
 import { collectionsRunner } from "../../utils/collections";
 vi.mock("../../utils/collections", () => ({
@@ -42,7 +42,6 @@ it("uses explicit REST credentials and keeps GraphQL authorization enabled", asy
 describe("runWorkbenchAutomation", () => {
   it("disables scripts at every collection and request level without mutating the saved tree", async () => {
     const request = {
-      v: RESTReqSchemaVersion,
       name: "fixture",
       endpoint: "https://example.com",
       method: "GET",

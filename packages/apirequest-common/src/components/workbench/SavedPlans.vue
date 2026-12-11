@@ -584,12 +584,7 @@ const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
       props.kind === "automation"
         ? {
             ...current,
-            config: getAutomationConfig(
-              current.config,
-              automationScheduling
-                ? {}
-                : { delay: 500, keepVariableValues: true }
-            ),
+            config: getAutomationConfig(current.config),
           }
         : current
     if (props.kind === "automation") {

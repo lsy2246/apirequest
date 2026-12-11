@@ -17,6 +17,8 @@ import * as E from 'fp-ts/Either';
 import {
   getAutomationConfig,
   Environment,
+  EnvironmentVariable,
+  GlobalEnvironment,
   DEFAULT_CASE_TIMEOUT_MS,
   type AutomationConfig,
 } from '@apirequest/data';
@@ -134,22 +136,12 @@ function variables(
   raw: unknown,
   overrides: Schedule['overrides'] = [],
 ): Variable[] {
-  if (typeof raw === 'string') raw = JSON.parse(raw);
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((row) => typeof row?.key === 'string' && row.key)
-    .map((row) => {
-      const secret = row.secret === true;
-      const override = overrides.find(
-        (item) => item.key === row.key && item.secret === secret,
-      );
-      return {
-        key: row.key,
-        secret,
-        initialValue: row.initialValue ?? row.value ?? '',
-        currentValue: override?.value ?? row.currentValue ?? '',
-      };
-    });
+  return EnvironmentVariable.array().parse(raw ?? []).map((row) => {
+    const override = overrides.find(
+      (item) => item.key === row.key && item.secret === row.secret,
+    );
+    return { ...row, currentValue: override?.value ?? row.currentValue };
+  });
 }
 
 @Injectable()
@@ -288,9 +280,9 @@ export class WorkbenchAutomationService
     ) throw new BadRequestException('Invalid execution snapshot');
 
     const parseVariables = (value: unknown) => {
-      const parsed = Environment.safeParse({ v: 2, id: 'execution', name: 'Execution', variables: value });
-      if (parsed.type !== 'ok') throw new BadRequestException('Invalid execution variables');
-      return parsed.value.variables;
+      const parsed = Environment.safeParse({ id: 'execution', name: 'Execution', variables: value });
+      if (!parsed.success) throw new BadRequestException('Invalid execution variables');
+      return parsed.data.variables;
     };
 
     let runConfig: AutomationConfig;
@@ -1302,7 +1294,7 @@ export class WorkbenchAutomationService
             collection: tree,
             envs: {
               selected: variables(selected?.variables, schedule.overrides),
-              global: variables(global?.variables),
+              global: variables(global && GlobalEnvironment.parse(global.variables).variables),
             },
             config: runConfig,
           },

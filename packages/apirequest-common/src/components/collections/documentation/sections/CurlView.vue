@@ -324,7 +324,7 @@ const getEffectiveRequest = async () => {
   )
 
   const env: Environment = props.publishedEnvironment ?? {
-    v: 2,
+
     id: "env",
     name: "Env",
     variables: [

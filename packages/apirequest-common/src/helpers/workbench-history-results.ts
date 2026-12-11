@@ -12,7 +12,6 @@ export type HistoryResultKind = "json" | "text" | "image" | "video" | "file"
 export type HistoryCleanupReport = { count: number; bytes: string }
 
 export type HistoryResultPolicy = {
-  enabled: boolean
   autoCleanup: boolean
   retentionDays: number
   excludedRequestIds: string[]
@@ -79,32 +78,23 @@ export function captureHistoryResult<T extends object>(
   return entry
 }
 
-export function captureGraphqlHistoryResult<T extends { response: string }>(
-  entry: T,
+export function captureGraphqlHistoryResult(
+  entry: GQLHistoryEntry,
   requestId: string | undefined,
-  response?: RelayResponse,
-  duration = 0
-): T {
-  if (
-    !response ||
-    (!(import.meta.env.VITE_WORKBENCH_NATIVE || window.__APIREQUEST_NATIVE__) &&
-      platform.auth.localSessionState?.value !== "ready")
-  )
-    return entry
-  return captureHistoryResult(
-    { ...entry, response: "" },
-    {
-      requestId,
-      statusCode: response.status,
-      statusText: response.statusText,
-      duration,
-      headers: Object.entries(response.headers ?? {}).map(([key, value]) => ({
-        key,
-        value: String(value),
-      })),
-      body: response.body.body,
-    }
-  )
+  text: string,
+  response?: RelayResponse
+): GQLHistoryEntry {
+  if (!response && !text) return entry
+  return captureHistoryResult(entry, {
+    requestId,
+    statusCode: response?.status ?? 0,
+    statusText: response?.statusText ?? "",
+    duration: entry.responseMeta.duration ?? 0,
+    headers: response
+      ? Object.entries(response.headers ?? {}).map(([key, value]) => ({ key, value: String(value) }))
+      : [{ key: "Content-Type", value: "application/json" }],
+    body: response?.body.body ?? new TextEncoder().encode(text),
+  })
 }
 
 export function historyResultURL(path: string) {
@@ -140,11 +130,14 @@ export type HistorySummary = {
 }
 
 function summaryEntry(row: HistorySummary): HistoryEntry {
-  const common = { v: 1, id: row.id, star: row.isStarred, updatedOn: new Date(row.executedOn) }
+  const common = { id: row.id, star: row.isStarred, updatedOn: new Date(row.executedOn) }
   if (row.reqType === "GQL") {
     return {
       ...common,
-      response: "",
+      responseMeta: {
+        statusCode: row.statusCode === null ? null : Number(row.statusCode),
+        duration: row.duration === null ? null : Number(row.duration),
+      },
       request: { ...getDefaultGQLRequest(), url: row.endpoint, query: row.queryPreview },
     }
   }
@@ -183,38 +176,29 @@ export async function readWebHistoryEntry(id: string): Promise<HistoryEntry> {
     executedOn: string
     isStarred: boolean
   }>(`entries/${encodeURIComponent(id)}`)
-  const common = { v: 1, id: row.id, star: row.isStarred, updatedOn: new Date(row.executedOn) }
+  const common = { id: row.id, star: row.isStarred, updatedOn: new Date(row.executedOn) }
   if (row.reqType === "GQL") {
     return {
       ...common,
-      response: typeof row.responseMetadata === "string" ? row.responseMetadata : JSON.stringify(row.responseMetadata),
+      responseMeta: parseHistoryResponseMeta(row.responseMetadata),
       request: parseGQLRequest(row.request),
     }
   }
-  const metadata = row.responseMetadata as RESTHistoryEntry["responseMeta"] | null
   return {
     ...common,
-    responseMeta: { statusCode: metadata?.statusCode ?? null, duration: metadata?.duration ?? null },
+    responseMeta: parseHistoryResponseMeta(row.responseMetadata),
     request: parseRESTRequest(row.request),
   }
 }
 
-let pendingStorage: Promise<void> | undefined
-
-// Older installations may have disabled response storage separately. Recording
-// now always includes the response; enable storage before admitting new saves.
-export function ensureFullHistoryStorage(): Promise<void> {
-  pendingStorage ??= historyResultAPI("policy", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ enabled: true }),
-  })
-    .then(() => undefined)
-    .finally(() => {
-      pendingStorage = undefined
-    })
-  return pendingStorage
+export function parseHistoryResponseMeta(value: unknown): RESTHistoryEntry["responseMeta"] {
+  if (!value || typeof value !== "object") return { statusCode: null, duration: null }
+  return {
+    statusCode: "statusCode" in value && typeof value.statusCode === "number" ? value.statusCode : null,
+    duration: "duration" in value && typeof value.duration === "number" ? value.duration : null,
+  }
 }
+
 export const pendingHistoryResults = new Map<string, Promise<void>>()
 
 export function uploadHistoryResult(
@@ -233,7 +217,6 @@ async function persistHistoryResult(
   snapshot: HistoryResultSnapshot
 ) {
   try {
-    await ensureFullHistoryStorage()
     if (import.meta.env.VITE_WORKBENCH_NATIVE || window.__APIREQUEST_NATIVE__) {
       await archiveNativeHistory(historyId, snapshot)
       return

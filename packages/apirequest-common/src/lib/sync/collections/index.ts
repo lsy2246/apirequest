@@ -8,7 +8,7 @@ import { translateToPersonalCollectionFormat } from "./import";
 import { CollectionsPlatformDef } from "~/platform/collections";
 import { exportUserCollectionsToJSON, runUserChildCollectionSortedSubscription, runUserCollectionCreatedSubscription, runUserCollectionDuplicatedSubscription, runUserCollectionMovedSubscription, runUserCollectionOrderUpdatedSubscription, runUserCollectionRemovedSubscription, runUserCollectionUpdatedSubscription, runUserRequestCreatedSubscription, runUserRequestDeletedSubscription, runUserRequestMovedSubscription, runUserRequestUpdatedSubscription, runUserRootCollectionsSortedSubscription } from "./api";
 import { collectionsSyncer, getStoreByCollectionType } from "./sync";
-import { generateUniqueRefId, GQLHeader, HoppCollection, HoppGQLRequest, HoppRESTHeaders, HoppRESTParam, HoppRESTRequest, isGQLRequest, makeCollection } from "@apirequest/data";
+import { CollectionProperties, generateUniqueRefId, GQLHeader, HoppCollection, HoppGQLRequest, HoppRESTHeaders, HoppRESTParam, HoppRESTRequest, isGQLRequest, makeCollection } from "@apirequest/data";
 import * as E from "fp-ts/Either";
 import { runGQLSubscription } from "~/helpers/backend/GQLClient";
 import { ReqType, UserCollectionDuplicatedData, UserRequest } from "~/helpers/backend/graphql";
@@ -86,59 +86,36 @@ function normalizeCollectionRequest(
   const result = isGQLRequest(request)
     ? HoppGQLRequest.safeParse(request)
     : HoppRESTRequest.safeParse(request)
-  if (result.type !== "ok")
+  if (!result.success)
     throw new Error("Invalid current collection request")
-  return result.value
+  return result.data
 }
 export function exportedCollectionToHoppCollection(
   collection: ExportedUserCollectionREST | ExportedUserCollectionGQL,
   collectionType: "REST" | "GQL"
 ): HoppCollection {
-  if (collectionType == "REST") {
-    const restCollection = collection as ExportedUserCollectionREST
-    const data = restCollection.data
-      ? (JSON.parse(restCollection.data) ?? {})
-      : {}
-    return makeCollection({
-      id: restCollection.id,
-      _ref_id: data._ref_id ?? generateUniqueRefId("coll"),
-      name: restCollection.name,
-      folders: restCollection.folders.map((folder) =>
-        exportedCollectionToHoppCollection(folder, collectionType)
-      ),
-      requests: restCollection.requests.map((request) =>
-        normalizeCollectionRequest(request, "REST")
-      ),
-      description: data.description ?? null,
-      auth: data.auth ?? { authType: "inherit", authActive: true },
-      headers: addDescriptionField(data.headers),
-      variables: data.variables ?? [],
-      preRequestScript: data.preRequestScript ?? "",
-      testScript: data.testScript ?? "",
-      shareCaseVariables: data.shareCaseVariables,
-    })
-  }
-  const gqlCollection = collection as ExportedUserCollectionGQL
-  const data = gqlCollection.data ? (JSON.parse(gqlCollection.data) ?? {}) : {}
+  const raw = collection.data ? JSON.parse(collection.data) : null
+  const data = CollectionProperties.parse(raw ?? {})
   return makeCollection({
-    id: gqlCollection.id,
-    _ref_id: data._ref_id ?? generateUniqueRefId("coll"),
-    name: gqlCollection.name,
-    folders: gqlCollection.folders.map((folder) =>
+    id: collection.id,
+    _ref_id: data._ref_id ?? collection.id,
+    name: collection.name,
+    folders: collection.folders.map((folder) =>
       exportedCollectionToHoppCollection(folder, collectionType)
     ),
-    requests: gqlCollection.requests.map((request) =>
-      normalizeCollectionRequest(request, "GQL")
+    requests: collection.requests.map((request) =>
+      normalizeCollectionRequest(request, collectionType)
     ),
-    auth: data.auth ?? { authType: "inherit", authActive: true },
-    headers: addDescriptionField(data.headers),
-    variables: data.variables ?? [],
     description: data.description ?? null,
+    auth: data.auth ?? { authType: "inherit", authActive: true },
+    headers: data.headers ?? [],
+    variables: data.variables ?? [],
     preRequestScript: data.preRequestScript ?? "",
     testScript: data.testScript ?? "",
     shareCaseVariables: data.shareCaseVariables,
   })
 }
+
 function mergeTwoCollections(
   local: HoppCollection,
   fetched: HoppCollection
@@ -302,7 +279,7 @@ async function loadUserCollections(collectionType: "REST" | "GQL") {
       JSON.parse(collectionsJSONString) as Array<
         ExportedUserCollectionGQL | ExportedUserCollectionREST
       >
-    ).map((collection) => ({ v: 1, ...collection }))
+    )
     const fetchedCollections = exportedCollections.map(
       (collection) =>
         exportedCollectionToHoppCollection(

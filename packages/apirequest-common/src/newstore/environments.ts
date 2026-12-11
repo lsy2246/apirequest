@@ -7,7 +7,6 @@ import { getService } from "~/modules/dioc";
 import DispatchingStore, { defineDispatchers } from "~/newstore/DispatchingStore";
 import { CurrentValueService } from "~/services/current-environment-value.service";
 import { SecretEnvironmentService } from "~/services/secret-environment.service";
-import { parseGlobalEnvironment } from "~/helpers/globalEnvShape";
 export type SelectedEnvironmentIndex =
   | {
       type: "NO_ENV_SELECTED"
@@ -17,13 +16,13 @@ export type SelectedEnvironmentIndex =
       index: number
     }
 const defaultGlobalEnvironmentState: GlobalEnvironment = {
-  v: 2,
+
   variables: [],
 }
 const defaultEnvironmentsState = {
   environments: [
     {
-      v: 2,
+
       id: uniqueID(),
       name: "My Environment Variables",
       variables: [],
@@ -104,12 +103,12 @@ const dispatchers = defineDispatchers({
         envID
           ? {
               id: envID,
-              v: 2,
+
               name,
               variables,
             }
           : {
-              v: 2,
+
               id: uniqueID(),
               name,
               variables,
@@ -343,7 +342,7 @@ const dispatchers = defineDispatchers({
     // Coerce at the wire-into-store boundary — TS dispatchers are erased
     // at runtime; a malformed value would corrupt `state.globals`.
     return {
-      globals: parseGlobalEnvironment(entries),
+      globals: entries,
     }
   },
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -455,7 +454,7 @@ export const currentEnvironment$: Observable<Environment | undefined> =
       if (selectedEnvironmentIndex.type === "NO_ENV_SELECTED") {
         const env: Environment = {
           name: "No environment",
-          v: 2,
+
           id: "",
           variables: [],
         }
@@ -732,7 +731,7 @@ export function getCurrentEnvironment(): Environment {
     environmentsStore.value.selectedEnvironmentIndex.type === "NO_ENV_SELECTED"
   ) {
     return {
-      v: 2,
+
       id: "",
       name: "No environment",
       variables: [],
@@ -763,21 +762,7 @@ export function setSelectedEnvironmentIndex(
   })
 }
 export function getGlobalVariables(): GlobalEnvironmentVariable[] {
-  // Defensive `?? []` — the dispatcher normalizes `state.globals` to a
-  // valid wrapper, but if state somehow ended up corrupt (e.g. before
-  // a normalization fix shipped), we'd rather return an empty list than
-  // crash every consumer of this function.
-  return (environmentsStore.value.globals?.variables ?? []).map(
-    (env: GlobalEnvironmentVariable) => {
-      if (env.key && "currentValue" in env && !("secret" in env)) {
-        return {
-          ...(env as GlobalEnvironmentVariable),
-          secret: false,
-        }
-      }
-      return env
-    }
-  ) as GlobalEnvironmentVariable[]
+  return environmentsStore.value.globals.variables
 }
 export function getGlobalVariableID() {
   return environmentsStore.value.globalEnvID

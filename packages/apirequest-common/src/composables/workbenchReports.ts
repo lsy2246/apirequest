@@ -90,7 +90,7 @@ let database: Promise<IDBDatabase> | undefined
 
 function browserDB() {
   database ??= new Promise((resolve, reject) => {
-    const open = indexedDB.open("apirequest-reports", 1)
+    const open = indexedDB.open("apirequest-reports")
     open.onupgradeneeded = () =>
       open.result.createObjectStore("reports", { keyPath: "id" })
     open.onsuccess = () => resolve(open.result)

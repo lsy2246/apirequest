@@ -19,9 +19,8 @@ vi.mock("~/kernel/store", () => ({
   },
 }))
 
-it("keeps the saved defaults and removes host-specific request settings", async () => {
+it("restores the current network settings without rewriting them", async () => {
   const defaults: InputRequestSettings = {
-    version: "v1",
     security: {
       verifyHost: true,
       verifyPeer: true,
@@ -31,37 +30,20 @@ it("keeps the saved defaults and removes host-specific request settings", async 
           name: "test-ca.pem",
           size: 3,
           lastModified: "2026-01-01T00:00:00.000Z",
-          content: Uint8Array.of(1, 2, 3),
+          content: [1, 2, 3],
         }],
       },
     },
     options: { followRedirects: false },
     proxy: { url: "http://default-proxy.example.test:8080" },
   }
-  get.mockResolvedValue(E.right({
-    version: "v1",
-    domains: {
-      "*": defaults,
-      "api.example.test:8443": {
-        version: "v1",
-        security: { verifyPeer: false },
-        options: { followRedirects: true },
-        proxy: { url: "http://retired-proxy.example.test:8080" },
-      },
-    },
-    lastUpdated: "2026-01-01T00:00:00.000Z",
-  }))
-  set.mockResolvedValue(E.right(undefined))
+  get.mockResolvedValue(E.right(defaults))
 
   const store = new TestContainer().bind(KernelInterceptorNativeStore)
   await store.whenReady()
 
-  expect(set).toHaveBeenCalledOnce()
-  expect(set).toHaveBeenCalledWith(
-    "interceptors.native.v1",
-    "settings",
-    expect.objectContaining({ domains: { "*": defaults } })
-  )
+  expect(get).toHaveBeenCalledWith("interceptors.native.v1", "requestSettings")
+  expect(set).not.toHaveBeenCalled()
   for (const url of ["https://api.example.test:8443/test", "https://other.example.test/"]) {
     const request = {
       id: 1,

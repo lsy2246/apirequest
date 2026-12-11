@@ -155,7 +155,7 @@ export async function executeRequestCase(
         const effective = await getEffectiveRESTRequest(finalRequest, {
           id: "request-case",
           name: entry.name,
-          v: 2,
+
           variables: effectiveVariables,
         })
         options.onPrepared?.(snapshotRESTRequest(effective, effectiveVariables))

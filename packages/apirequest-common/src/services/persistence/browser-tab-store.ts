@@ -1,9 +1,6 @@
 import { v4 as uuidV4 } from "uuid"
 import superjson from "superjson"
-import type { PersistableTabState } from "../tab"
-import type { HoppTabDocument } from "~/helpers/tab/document"
 import {
-  workspaceTabDirectory,
   type WorkspaceTabDirectory,
   type WorkspaceTabEntry,
 } from "./workspace-tab-directory"
@@ -62,7 +59,6 @@ function drainDirectoryChanges(store: IDBObjectStore, done: (directory?: Workspa
       const orderedIDs = new Set(ordered.map(({ tabID }) => tabID))
       ordered.push(...[...entries.values()].filter(({ tabID }) => !orderedIDs.has(tabID)))
       directory = {
-        version: 1,
         lastActiveTabID: change.active ?? directory?.lastActiveTabID ?? "",
         orderedDocs: ordered,
         retainedTabIDs: [...new Set([
@@ -83,7 +79,7 @@ export async function openBrowserTabStore() {
     : undefined
   if (prefetched) delete window.__WORKBENCH_TAB_DATABASE__
   const db = await prefetched ?? await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("apirequest-workspace-tabs", 2)
+    const request = indexedDB.open("apirequest-workspace-tabs")
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains("tabs"))
         request.result.createObjectStore("tabs")
@@ -107,46 +103,16 @@ export async function openBrowserTabStore() {
     setDirectoryBaseline(directory: WorkspaceTabDirectory | undefined) {
       baseline = decode(superjson.stringify(directory)) as WorkspaceTabDirectory | undefined
     },
-    // Called in the restore worker. All contents and the directory commit
-    // together. A failed or interrupted conversion leaves the old data intact.
-    initialize(initial?: PersistableTabState<HoppTabDocument>): Promise<WorkspaceTabDirectory | undefined> {
+    readDirectory(): Promise<WorkspaceTabDirectory | undefined> {
       return new Promise((resolve, reject) => {
         const tx = db.transaction("tabs", "readwrite")
         const store = tx.objectStore("tabs")
         let directory: WorkspaceTabDirectory | undefined
-        let failure: unknown
         drainDirectoryChanges(store, (value) => {
-          if (value) {
-            directory = value
-            return
-          }
-          const legacy = store.get("current")
-          legacy.onsuccess = () => {
-            try {
-              const state = decode(legacy.result) ?? initial
-              if (state == null) return
-              if (typeof state !== "object" || !("orderedDocs" in state) ||
-                  !Array.isArray(state.orderedDocs) || !("lastActiveTabID" in state))
-                throw new Error("Invalid saved tab directory")
-              const saved = state as PersistableTabState<HoppTabDocument>
-              const ids = new Set<string>()
-              for (const entry of saved.orderedDocs) {
-                if (!entry.tabID || ids.has(entry.tabID) || entry.doc.type === "deferred")
-                  throw new Error("Invalid saved tab entry")
-                ids.add(entry.tabID)
-                store.put(superjson.stringify(entry), contentKey(entry.tabID))
-              }
-              directory = workspaceTabDirectory(saved)
-              store.put(superjson.stringify(directory), "directory")
-              store.delete("current")
-            } catch (error) {
-              failure = error
-              tx.abort()
-            }
-          }
+          directory = value
         })
         tx.oncomplete = () => resolve(directory)
-        tx.onerror = tx.onabort = () => reject(failure ?? tx.error)
+        tx.onerror = tx.onabort = () => reject(tx.error)
       })
     },
     async writeTabs(directory: WorkspaceTabDirectory, entries: WorkspaceTabEntry[]): Promise<void> {

@@ -1,9 +1,6 @@
 import { z } from "zod"
 import type { PublicationVariable } from "./documentation-variables"
-import {
-  translateToNewEnvironmentVariables,
-  type EnvironmentVariable,
-} from "./environment"
+import { EnvironmentVariable } from "./environment"
 
 export type PublicationRequest = { id: string; name: string; method?: string }
 
@@ -175,28 +172,12 @@ export const publicationVariableInput = publicationInput.pick({
   environmentID: true,
 })
 
-const publicationVariable = z.object({
-  key: z.string().min(1),
-  secret: z.boolean().optional(),
-  initialValue: z.string().optional(),
-  currentValue: z.string().optional(),
-  value: z.string().optional(),
-})
+const publicationVariablesSchema = z.array(EnvironmentVariable)
 
-export function publicationEnvironmentVariables(
-  value: unknown
-): EnvironmentVariable[] {
-  if (!Array.isArray(value)) return []
-  return value.flatMap((item) => {
-    const parsed = publicationVariable.safeParse(item)
-    if (!parsed.success) return []
-    const variable = translateToNewEnvironmentVariables(parsed.data)
-    return [
-      {
-        ...variable,
-        initialValue: variable.secret ? "" : variable.initialValue,
-        currentValue: variable.secret ? "" : variable.currentValue,
-      },
-    ]
-  })
+export function publicationEnvironmentVariables(value: unknown): EnvironmentVariable[] {
+  return publicationVariablesSchema.parse(value ?? []).map((variable) => ({
+    ...variable,
+    initialValue: variable.secret ? "" : variable.initialValue,
+    currentValue: variable.secret ? "" : variable.currentValue,
+  }))
 }

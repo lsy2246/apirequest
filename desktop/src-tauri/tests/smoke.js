@@ -274,8 +274,6 @@
     }
     if (!window.__workbenchSmoke.restart) {
       const send = await until(() => document.querySelector("#send"))
-      if (!(await history({ type: "policy" })).enabled)
-        throw new Error("New workspace must archive responses by default")
       const toolbar = await until(() =>
         document.querySelector(".collection-tree")
       )

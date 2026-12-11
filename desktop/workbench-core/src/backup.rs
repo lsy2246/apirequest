@@ -11,7 +11,7 @@ use uuid::Uuid;
 const DB: &str = "workspace.sqlite3";
 const RESPONSES: &str = "responses";
 const MANIFEST: &str = "backup-format";
-const FORMAT: &[u8] = b"API Request workspace 1\n";
+const FORMAT: &[u8] = b"API Request workspace\n";
 const ACTIVE: &str = "active-workspace";
 const SNAPSHOTS: &str = "workspaces";
 
@@ -80,10 +80,9 @@ pub fn restore_backup(root: &Path, source: &Path) -> Result<()> {
         let path = stage.join(DB);
         fs::copy(db, &path)?;
         let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         let integrity: String =
             connection.pragma_query_value(None, "quick_check", |row| row.get(0))?;
-        if version != 2 || integrity != "ok" {
+        if integrity != "ok" {
             return Err(Error::Invalid("invalid workspace backup"));
         }
         connection.prepare("SELECT scope,namespace,key,value FROM store_values LIMIT 0")?;

@@ -1,10 +1,8 @@
-import { GQL_REQ_SCHEMA_VERSION } from "@apirequest/data"
 import { describe, expect, it } from "vitest"
 
 import { WORKSPACE_TABS_STATE_SCHEMA } from "../validation-schemas"
 
 const originalRequest = {
-  v: "1",
   name: "Stamped GQL",
   url: "https://echo.example.com/graphql",
   headers: [],
@@ -33,7 +31,6 @@ describe("WORKSPACE_TABS_STATE_SCHEMA — gql-request branch", () => {
           doc: {
             type: "gql-request",
             request: {
-              v: GQL_REQ_SCHEMA_VERSION,
               name: "Stamped GQL",
               url: "https://echo.example.com/graphql",
               headers: [],

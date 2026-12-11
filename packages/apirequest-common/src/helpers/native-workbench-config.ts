@@ -371,8 +371,8 @@ function requestValue(
     protocol === "graphql"
       ? HoppGQLRequest.safeParse(input)
       : HoppRESTRequest.safeParse(input)
-  if (result.type !== "ok") throw new Error("Invalid API request fields")
-  return result.value
+  if (!result.success) throw new Error("Invalid API request fields")
+  return result.data
 }
 
 export async function prepareChange(change: Change, before?: Config) {
@@ -457,9 +457,9 @@ async function applyTree(
             })
       const { id: _id, parentID: _parent, ...fields } = after
       const parsed = HoppCollection.safeParse({ ...collection, ...fields })
-      if (parsed.type !== "ok") throw new Error("Invalid collection fields")
-      if (index < 0) container.push(parsed.value)
-      else container[index] = parsed.value
+      if (!parsed.success) throw new Error("Invalid collection fields")
+      if (index < 0) container.push(parsed.data)
+      else container[index] = parsed.data
     }
   } else {
     const folder = findFolder(
@@ -687,14 +687,14 @@ export async function applyConfig(
         []) as EnvironmentVariable[]
       const parsed = Environment.safeParse({
         id,
-        v: 2,
+
         name: after.name,
         variables: stripClientLocalValuesForWire(variables),
       })
-      if (parsed.type !== "ok") throw new Error("Invalid environment fields")
+      if (!parsed.success) throw new Error("Invalid environment fields")
       if (after.variables) populateLocalStoresFromVariables(id, variables)
-      if (index === -1) appendEnvironments([parsed.value])
-      else updateEnvironment(index, parsed.value)
+      if (index === -1) appendEnvironments([parsed.data])
+      else updateEnvironment(index, parsed.data)
     }
     await Promise.all([
       writeLocal(STORE_KEYS.ENVIRONMENTS, environmentsStore.value.environments),
