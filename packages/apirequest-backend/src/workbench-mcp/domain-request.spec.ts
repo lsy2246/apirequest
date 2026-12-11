@@ -57,9 +57,25 @@ describe('MCP request normalization', () => {
     )).resolves.toMatchObject({ request: { v: 10, name: 'GraphQL' } });
   });
 
+  test('omits the removed REST authorization field and keeps explicit headers', async () => {
+    const headers = [
+      {
+        key: 'Authorization',
+        value: 'Bearer example',
+        active: true,
+        description: '',
+      },
+    ];
+    const normalized = await create({
+      auth: { authType: 'invalid', authActive: true },
+      headers,
+    });
+    expect(normalized).toMatchObject({ request: { headers } });
+    expect(normalized).not.toHaveProperty('request.auth');
+  });
+
   test.each([
     { v: 17 },
-    { auth: { authType: 'invalid', authActive: true } },
     { body: { contentType: 'application/unknown', body: 'hello' } },
   ])('rejects a request the editor cannot parse: %j', async (request) => {
     await expect(create(request)).rejects.toBeInstanceOf(BadRequestException);
