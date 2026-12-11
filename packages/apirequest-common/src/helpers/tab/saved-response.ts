@@ -26,7 +26,6 @@ export function makeRESTResponseExample(
     method,
     endpoint,
     headers,
-    auth,
     params,
     requestVariables,
   } = request
@@ -42,7 +41,6 @@ export function makeRESTResponseExample(
       endpoint,
       headers,
       body: request.body,
-      auth,
       params,
       requestVariables,
     }),

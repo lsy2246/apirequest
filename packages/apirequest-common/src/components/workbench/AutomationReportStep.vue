@@ -148,10 +148,12 @@
         </section>
         <section v-if="step.response">
           <h4>{{ t("workbench.report_response_body") }}</h4>
-          <pre>{{ body || t("workbench.report_empty_body") }}</pre>
-          <p v-if="step.response.bodyTruncated" class="hint">
-            {{ t("workbench.report_body_truncated") }}
-          </p>
+          <StoredResponseBody
+            :body="step.response.body"
+            :encoding="step.response.bodyEncoding"
+            :incomplete="step.response.bodyTruncated"
+            :content-type="step.response.headers?.find(({ key }) => key.toLowerCase() === 'content-type')?.value"
+          />
         </section>
         <p
           v-if="
@@ -180,6 +182,7 @@ import { useI18n } from "~/composables/i18n"
 import type { WorkbenchReportStep } from "~/composables/workbenchReports"
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
 import { collectAssertions } from "~/helpers/test-runner/report"
+import StoredResponseBody from "~/components/lenses/StoredResponseBody.vue"
 import IconCheck from "~icons/lucide/check"
 import IconX from "~icons/lucide/x"
 import IconCircleAlert from "~icons/lucide/circle-alert"
@@ -246,20 +249,6 @@ const issues = computed(() => {
                 : reason
       return { message, code: message === reason ? "" : reason }
     })
-})
-const body = computed(() => {
-  const response = props.step.response
-  if (!response) return ""
-  let text = response.body
-  if (response.bodyEncoding === "base64")
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(
-        Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
-      )
-    } catch {
-      return text
-    }
-  return text
 })
 </script>
 <style scoped>

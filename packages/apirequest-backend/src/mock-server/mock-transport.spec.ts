@@ -2,7 +2,9 @@ import { createServer, Server } from 'node:http';
 import express from 'express';
 import request from 'supertest';
 import { WebSocket } from 'ws';
+import { EMPTY } from 'rxjs';
 import { proxyMock, MockTransportService } from './mock-transport';
+import { MockServerLoggingInterceptor } from './mock-server-logging.interceptor';
 import {
   parseForward,
   normalizeIncoming,
@@ -83,6 +85,95 @@ describe('Mock network workflows', () => {
       await close(upstream);
     }
   });
+  it.each(['direct', 'forward'])(
+    'records and replays a %s body larger than 10 MiB',
+    async (path) => {
+      const payload = 'x'.repeat(10 * 1024 * 1024) + 'end';
+      const upstream = createServer((req, res) => {
+        res.setHeader('content-type', 'text/plain');
+        req.pipe(res);
+      });
+      const upstreamPort = await listen(upstream);
+      const logRequest = jest.fn(async (_entry: any) => {});
+      const servers = {
+        logRequest,
+        incrementHitCount: jest.fn(async () => {}),
+        getMockServer: async () => ({
+          _tag: 'Right',
+          right: { subdomain: 'test' },
+        }),
+      };
+      const interceptor = new MockServerLoggingInterceptor(servers as any);
+      const app = express();
+      app.use(express.raw({ type: () => true, limit: '20mb' }));
+      app.use((req, res) => {
+        Object.assign(req, {
+          mockServer: { subdomain: 'test' },
+          mockServerId: 'test',
+          rawBody: req.body,
+        });
+        interceptor.intercept(
+          {
+            switchToHttp: () => ({
+              getRequest: () => req,
+              getResponse: () => res,
+            }),
+          } as any,
+          { handle: () => EMPTY },
+        );
+        if (path === 'forward') {
+          void proxyMock(
+            req,
+            res,
+            parseForward({ url: `http://127.0.0.1:${upstreamPort}` }),
+            normalizeIncoming({ method: req.method, path: `/${path}` }),
+            {},
+            true,
+          );
+        } else {
+          res.type('text/plain');
+          res.write(req.body.subarray(0, 10 * 1024 * 1024));
+          res.end(req.body.subarray(10 * 1024 * 1024));
+        }
+      });
+      const server = createServer(app);
+      const port = await listen(server);
+      const transport = new MockTransportService(
+        {} as any,
+        {
+          state: async () => {},
+          log: async () => logRequest.mock.calls[0][0],
+        } as any,
+        servers as any,
+        {} as any,
+        { get: () => port } as any,
+      );
+      try {
+        const result = (await transport.test('test', 'user', {
+          method: 'POST',
+          path: `/${path}`,
+          headers: { 'content-type': 'text/plain' },
+          body: payload,
+        })) as { body: string };
+        expect(result.body === payload).toBe(true);
+        const entry = logRequest.mock.calls[0][0];
+        expect(entry.requestBody === payload).toBe(true);
+        expect(
+          Buffer.from(entry.mockMatch.rawRequestBase64, 'base64').toString() ===
+            payload,
+        ).toBe(true);
+        expect(entry.responseBody === payload).toBe(true);
+        expect(entry.mockMatch.bodyTruncated).toBeFalsy();
+        expect(entry.mockMatch.requestTruncated).toBeFalsy();
+        const replay = (await transport.replay('test', 'user', 'log')) as {
+          body: string;
+        };
+        expect(replay.body === payload).toBe(true);
+      } finally {
+        await Promise.all([close(server), close(upstream)]);
+      }
+    },
+  );
   it('streams SSE and terminates forwarding loops', async () => {
     const upstream = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'text/event-stream' });

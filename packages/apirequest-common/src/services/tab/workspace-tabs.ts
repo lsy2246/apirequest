@@ -12,6 +12,7 @@ import type { Workspace } from "../workspace.service"
 import { TabService } from "./tab"
 import { HoppTab, PersistableTabState, ProtocolDrafts } from "."
 import { assertCollectionRequestLoaded } from "~/helpers/collection-summary"
+import { prepareRequestOption } from "~/helpers/request-option-components"
 export type { ProtocolDrafts }
 /**
  * Tab service for the unified workspace tab system.
@@ -38,6 +39,7 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
   public readonly tabLoadErrors = reactive(new Map<string, string>())
   private loadStoredTab?: (tabID: string) => Promise<PersistableTabState<HoppTabDocument>["orderedDocs"][number]>
   private readonly loadingTabs = new Map<string, Promise<void>>()
+  private tabSelection = 0
   // TODO: Moving this to `onServiceInit` breaks `persistableTabState`
   // Figure out how to fix this
   constructor(c: Container) {
@@ -57,6 +59,34 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
   }
   public setTabLoader(load: NonNullable<WorkspaceTabsService["loadStoredTab"]>) {
     this.loadStoredTab = load
+  }
+  public override setActiveTab(tabID: string) {
+    this.tabSelection++
+    super.setActiveTab(tabID)
+  }
+  public override selectTabForNavigation(tabID: string, updateMRU = true) {
+    const selection = ++this.tabSelection
+    const current = this.getActiveTab()
+    if (
+      !this.loadStoredTab ||
+      this.tabMap.get(tabID)?.document.type !== "deferred" ||
+      !current || current.document.type === "deferred" ||
+      !this.tabOrdering.value.includes(current.id)
+    ) {
+      super.selectTabForNavigation(tabID, updateMRU)
+      return
+    }
+
+    void this.ensureTabLoaded(tabID).then(async () => {
+      const target = this.tabMap.get(tabID)?.document
+      if (target?.type === "request" && (!target.requestModePreference || target.requestModePreference === "debug")) {
+        await prepareRequestOption(target.optionTabPreference).catch(() => {})
+      }
+      if (this.tabSelection === selection && this.currentTabID.value === current.id &&
+          this.tabOrdering.value.includes(tabID)) {
+        super.selectTabForNavigation(tabID, updateMRU)
+      }
+    })
   }
   public ensureTabLoaded(tabID: string): Promise<void> {
     const tab = this.tabMap.get(tabID)
@@ -85,6 +115,14 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
   public getRetainedTabs() {
     return this.recentlyClosedTabs.map(({ tab }) => tab)
   }
+
+  public override closeTab(tabID: string): boolean {
+    const document = this.tabMap.get(tabID)?.document
+    const closed = super.closeTab(tabID)
+    if (closed && document?.type === "request") document.cancelFunction?.()
+    return closed
+  }
+
   /**
    * Attach the given workspace to this tab service. Called by the workspace
    * switcher whenever the current workspace changes.
@@ -326,12 +364,14 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
           protocolDrafts,
         }
       }
-      // REST + GQL request docs
+      // REST request docs
       return {
         tabID: tab.id,
         doc: {
           ...tab.document,
           response: null,
+          requestStartedAt: undefined,
+          cancelFunction: undefined,
           // `null` is the run-in-flight sentinel — persisting it verbatim
           // would restore into a permanent loading state with no run to
           // ever clear it

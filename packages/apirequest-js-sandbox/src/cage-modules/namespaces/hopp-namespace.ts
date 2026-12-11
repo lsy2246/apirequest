@@ -68,9 +68,7 @@ export const createHoppNamespaceMethods = (
         get body() {
           return requestProps.body
         },
-        get auth() {
-          return requestProps.auth
-        },
+        ...(requestProps.auth ? { auth: requestProps.auth } : {}),
       }
     }),
   }

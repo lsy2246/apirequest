@@ -1,11 +1,11 @@
-import { HoppRESTRequest, HoppRESTAuthOAuth2 } from "@apirequest/data";
+import { HoppRESTAuth, HoppRESTAuthOAuth2 } from "@apirequest/data";
 import { AuthType } from "@apirequest/kernel";
 import * as E from "fp-ts/Either";
 import * as O from "fp-ts/Option";
 import * as TE from "fp-ts/TaskEither";
 import { flow, pipe } from "fp-ts/function";
 
-type HoppAuth = HoppRESTRequest["auth"]
+type HoppAuth = HoppRESTAuth
 type OAuth2GrantType = HoppRESTAuthOAuth2["grantTypeInfo"]
 type GrantType = Extract<AuthType, { kind: "oauth2" }>["grantType"]
 

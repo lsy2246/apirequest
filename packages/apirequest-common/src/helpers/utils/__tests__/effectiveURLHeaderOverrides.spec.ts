@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest"
 import { getDefaultRESTRequest } from "~/helpers/rest/default"
+import { parseRESTRequest } from "@apirequest/data"
 import { parseCurlToHoppRESTReq } from "~/helpers/curl"
 import {
-  getComputedAuthHeaders,
   getComputedBodyHeaders,
   getEffectiveRESTRequest,
 } from "../EffectiveURL"
@@ -11,14 +11,16 @@ const env = { name: "本地请求头测试", variables: [] }
 
 describe("请求头编辑与发送保持一致", () => {
   test.each(["Authorization", "authorization", "AUTHORIZATION"])(
-    "显式 %s 覆盖自动认证头且只发送一次",
+    "显式 %s 在 REST 请求中只发送一次",
     async (key) => {
-      const request = getDefaultRESTRequest()
-      request.auth = {
-        authType: "bearer",
-        authActive: true,
-        token: "generated-test-token",
-      }
+      const request = parseRESTRequest({
+        ...getDefaultRESTRequest(),
+        auth: {
+          authType: "bearer",
+          authActive: true,
+          token: "generated-test-token",
+        },
+      })
       request.headers = [
         {
           key,
@@ -27,7 +29,6 @@ describe("请求头编辑与发送保持一致", () => {
           description: "",
         },
       ]
-      expect(await getComputedAuthHeaders([], request)).toEqual([])
       const effective = await getEffectiveRESTRequest(request, env)
       expect(
         effective.effectiveFinalHeaders.filter(
@@ -37,13 +38,15 @@ describe("请求头编辑与发送保持一致", () => {
     }
   )
 
-  test("停用手写请求头后恢复自动生成值", async () => {
-    const request = getDefaultRESTRequest()
-    request.auth = {
-      authType: "bearer",
-      authActive: true,
-      token: "generated-test-token",
-    }
+  test("停用手写请求头后不发送旧授权配置", async () => {
+    const request = parseRESTRequest({
+      ...getDefaultRESTRequest(),
+      auth: {
+        authType: "bearer",
+        authActive: true,
+        token: "generated-test-token",
+      },
+    })
     request.headers = [
       {
         key: "Authorization",
@@ -52,28 +55,24 @@ describe("请求头编辑与发送保持一致", () => {
         description: "",
       },
     ]
-    expect(await getComputedAuthHeaders([], request)).toMatchObject([
-      { value: "Bearer generated-test-token" },
-    ])
+    const effective = await getEffectiveRESTRequest(request, env)
+    expect(effective.effectiveFinalHeaders).toEqual([])
   })
 
-  test("手写请求头同样覆盖继承的授权", async () => {
-    const request = getDefaultRESTRequest()
-    request.headers = [
-      {
-        key: "authorization",
-        value: "Bearer edited",
-        active: true,
-        description: "",
-      },
-    ]
-    expect(
-      await getComputedAuthHeaders([], request, {
-        authType: "bearer",
+  test("REST 请求不会从旧授权添加查询参数", async () => {
+    const request = parseRESTRequest({
+      ...getDefaultRESTRequest(),
+      auth: {
+        authType: "api-key",
         authActive: true,
-        token: "parent",
-      })
-    ).toEqual([])
+        key: "legacy",
+        value: "ignored",
+        addTo: "QUERY_PARAMS",
+      },
+    })
+    const effective = await getEffectiveRESTRequest(request, env)
+    expect(effective).not.toHaveProperty("auth")
+    expect(effective.effectiveFinalParams).toEqual([])
   })
 
   test("cURL 的显式认证与 Content-Type 可编辑，修改后的值用于发送", async () => {

@@ -1,5 +1,12 @@
 {
   "history_results": {
+    "incomplete_body": "這筆記錄只儲存了部分回應，無法下載完整本文。",
+    "copy_headers": "複製回應標頭",
+    "preview_too_large": "回應本文超過 {limit} KiB 的預覽上限。請下載完整檔案。",
+    "copy_body": "複製本文",
+    "empty_body": "回應本文為空。",
+    "download_to_view": "下載檔案後查看完整回應。",
+    "open_request": "開啟請求",
     "automatic": "自動清理",
     "cleaned": "回應結果已清理。",
     "cleaned_report": "已清理 {count} 筆結果（{size}）。",
@@ -21,7 +28,6 @@
     "older_than_days": "早於（天）",
     "preview_cleanup": "預覽清理",
     "preview_report": "符合 {count} 筆結果，預計釋出 {size}。",
-    "preview_truncated": "此處只顯示部分本文，可下載完整結果。",
     "result_type": "結果類型",
     "retention_days": "保留（天）",
     "save_file": "儲存檔案副本",
@@ -198,6 +204,7 @@
     "request_cases": "API 測試案例",
     "case_description": "以案例專用變數執行目前的請求，並驗證 HTTP 狀態碼。執行時會略過請求指令碼。",
     "add_case": "新增測試案例",
+    "edit_case": "編輯測試案例",
     "case_save_request": "儲存請求後即可新增測試案例。",
     "case_name": "案例名稱",
     "case_expected_status": "預期 HTTP 狀態碼",
@@ -942,7 +949,7 @@
     "verify_email": "確認電子郵件地址",
     "proxy_capabilities": "桌面應用程式支援 HTTP/HTTPS/SOCKS 代理，以及 NTLM 和 Basic 身分驗證。",
     "request_sending": "請求設定",
-    "request_sending_description": "設定桌面請求使用的憑證與代理。"
+    "request_sending_description": "憑證、重新導向和代理設定適用於所有請求。"
   },
   "shared_requests": {
     "button": "按鈕",

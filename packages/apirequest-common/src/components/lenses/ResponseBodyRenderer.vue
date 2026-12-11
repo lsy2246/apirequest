@@ -5,14 +5,32 @@
     styles="sticky overflow-x-auto flex-shrink-0 z-10 bg-primary top-lowerPrimaryStickyFold"
   >
     <HoppSmartTab
-      v-for="(lens, index) in validLenses"
-      :id="lens.renderer"
-      :key="`lens-${index}`"
-      :label="t(lens.lensName)"
-      class="flex h-full w-full flex-1 flex-col"
+      v-if="showDownloadTab || bodyLens"
+      id="body"
+      :label="t('response.body')"
+      class="flex flex-1 flex-col"
     >
+      <div v-if="showDownloadTab" class="flex flex-col items-start gap-3 p-4">
+        <p v-if="bodyIncomplete" role="status" class="text-secondaryLight">
+          {{ t("history_results.incomplete_body") }}
+        </p>
+        <p v-else-if="checkingPreviewLimit" role="status" class="text-secondaryLight">
+          {{ t("state.loading") }}
+        </p>
+        <p v-else role="status" class="text-secondaryLight">
+          {{ t("history_results.preview_too_large", { limit: previewLimitKiB }) }}
+        </p>
+        <HoppButtonSecondary
+          v-if="!bodyIncomplete"
+          :label="t('action.download_file')"
+          :icon="downloadIcon"
+          outline
+          @click="downloadResponse"
+        />
+      </div>
       <component
-        :is="lensRendererFor(lens.renderer)"
+        v-else-if="bodyLens"
+        :is="allLensRenderers[bodyLens.renderer]"
         v-model:response="doc.response"
         :is-savable="isSavable"
         :is-editable="isEditable"
@@ -25,13 +43,12 @@
       v-if="maybeHeaders"
       id="headers"
       :label="t('response.headers')"
-      :info="`${maybeHeaders.length}`"
       class="flex flex-1 flex-col"
     >
       <LensesHeadersRenderer v-model="maybeHeaders" :is-editable="false" />
     </HoppSmartTab>
     <HoppSmartTab
-      v-if="doc.response?.type !== 'network_fail' && !isEditable"
+      v-if="showResultsTab"
       id="results"
       :label="t('test.results')"
       :indicator="showIndicator"
@@ -67,14 +84,12 @@
 
 <script setup lang="ts">
 import { useI18n } from "@composables/i18n"
+import { useDownloadResponse } from "~/composables/lens-actions"
 import { useVModel } from "@vueuse/core"
-import { computed, ref, watch } from "vue"
-import {
-  getLensRenderers,
-  getSuitableLenses,
-  Lens,
-} from "~/helpers/lenses/lenses"
+import { computed, ref } from "vue"
+import { getLensRenderers, getSuitableLenses } from "~/helpers/lenses/lenses"
 import { HoppRequestDocument } from "~/helpers/tab/document"
+import { useResponsePreviewLimit } from "~/helpers/service-capacity"
 import { ConsoleEntry } from "../console/Panel.vue"
 
 const props = defineProps<{
@@ -82,6 +97,7 @@ const props = defineProps<{
   isEditable: boolean
   tabId: string
   isTestRunner?: boolean
+  bodyIncomplete?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -118,12 +134,6 @@ const showIndicator = computed(() => {
 
 const allLensRenderers = getLensRenderers()
 
-function lensRendererFor(name: string) {
-  return allLensRenderers[name]
-}
-
-const selectedLensTab = ref("")
-
 const maybeHeaders = computed(() => {
   if (
     !doc.value.response ||
@@ -150,10 +160,34 @@ const requestHeaders = computed(() => {
   return doc.value.response?.req.headers || doc.value.request.headers
 })
 
-const validLenses = computed(() => {
-  if (!doc.value.response) return []
-  return getSuitableLenses(doc.value.response)
+const completedResponse = computed(() => {
+  const response = doc.value.response
+  return response?.type === "success" || response?.type === "fail" ? response : undefined
 })
+const { previewLimitKiB, checkingPreviewLimit } = useResponsePreviewLimit(completedResponse)
+const responseBody = computed(() => completedResponse.value?.body ?? "")
+const contentType = computed(() =>
+  completedResponse.value?.headers.find(({ key }) => key.toLowerCase() === "content-type")?.value ??
+    "application/octet-stream"
+)
+const showDownloadTab = computed(() =>
+  !!completedResponse.value && (props.bodyIncomplete || checkingPreviewLimit.value ||
+    completedResponse.value.body.byteLength > previewLimitKiB.value * 1024)
+)
+const { downloadIcon, downloadResponse } = useDownloadResponse(
+  contentType,
+  responseBody,
+  () => t("filename.lens", { request_name: completedResponse.value?.req.name ?? doc.value.request.name })
+)
+const bodyLens = computed(() => {
+  if (!doc.value.response || showDownloadTab.value) return
+  const available = getSuitableLenses(doc.value.response)
+  return available.find(({ renderer }) => renderer === "json") ?? available[0]
+})
+
+const showResultsTab = computed(() =>
+  doc.value.response?.type !== "network_fail" && !props.isEditable
+)
 
 const showConsoleTab = computed(
   () => (doc.value.testResults?.consoleEntries?.length ?? 0) > 0
@@ -169,36 +203,23 @@ const consoleEntries = computed(() => {
   ) as ConsoleEntry[]
 })
 
-watch(
-  validLenses,
-  (newLenses: Lens[]) => {
-    if (newLenses.length === 0) {
-      selectedLensTab.value = "req-headers"
-      return
-    }
+const visibleTabs = computed(() => [
+  ...(bodyLens.value || showDownloadTab.value ? ["body"] : []),
+  ...(maybeHeaders.value ? ["headers"] : []),
+  ...(showResultsTab.value ? ["results"] : []),
+  ...(requestHeaders.value ? ["req-headers"] : []),
+  ...(showConsoleTab.value ? ["console"] : []),
+])
 
-    const validRenderers = [
-      ...newLenses.map((x) => x.renderer),
-      "headers",
-      "results",
-    ]
-
-    const { responseTabPreference } = doc.value
-
-    if (
-      responseTabPreference &&
-      validRenderers.includes(responseTabPreference)
-    ) {
-      selectedLensTab.value = responseTabPreference
-    } else {
-      selectedLensTab.value = newLenses[0].renderer
-    }
+const runnerTab = ref("")
+const selectedLensTab = computed({
+  get: () => {
+    const preferred = props.isTestRunner ? runnerTab.value : doc.value.responseTabPreference
+    return preferred && visibleTabs.value.includes(preferred) ? preferred : visibleTabs.value[0] ?? ""
   },
-  { immediate: true }
-)
-
-watch(selectedLensTab, (newLensID) => {
-  if (props.isTestRunner) return
-  doc.value.responseTabPreference = newLensID
+  set: (tab) => {
+    if (props.isTestRunner) runnerTab.value = tab
+    else doc.value.responseTabPreference = tab
+  },
 })
 </script>

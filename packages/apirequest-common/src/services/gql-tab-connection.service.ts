@@ -914,15 +914,15 @@ export class GQLTabConnectionService extends Service {
     const inheritedTestScripts = (options.inheritedScripts ?? []).map(
       (s) => s.testScript
     )
-    const syntheticScriptRequest: HoppRESTRequest = {
+    const syntheticScriptRequest = {
       ...getDefaultRESTRequest(),
       name: request.name,
-      method: "POST",
+      method: "POST" as const,
       endpoint: url,
       headers: request.headers,
       // GQL auth is a strict structural subset of REST auth, so the script's
       // read-only `hopp.request.auth` view stays faithful
-      auth: request.auth as HoppRESTRequest["auth"],
+      auth: request.auth,
       preRequestScript: request.preRequestScript ?? "",
       testScript: request.testScript ?? "",
     }
@@ -1569,7 +1569,7 @@ export class GQLTabConnectionService extends Service {
     // so the full union works (mirrors helpers/graphql/testRunner.ts).
     const syntheticRESTRequest: HoppRESTRequest = {
       ...getDefaultRESTRequest(),
-      method: "POST",
+      method: "POST" as const,
       endpoint: url,
     }
     const restAuth = auth as HoppRESTAuth

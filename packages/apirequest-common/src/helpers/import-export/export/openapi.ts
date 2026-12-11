@@ -1,8 +1,7 @@
-import { HoppCollection, HoppGQLRequest, HoppRESTRequest, isGQLRequest, makeCollection, parseRawKeyValueEntries, rawKeyValueEntriesToString } from "@apirequest/data";
+import { HoppCollection, HoppGQLRequest, HoppRESTRequest, isGQLRequest, makeCollection, parseRESTRequest, parseRawKeyValueEntries, rawKeyValueEntriesToString } from "@apirequest/data";
 import { OpenAPIV3_1 } from "openapi-types";
 import { assertCollectionLoaded } from "~/helpers/collection-summary";
 
-type AuthLike = HoppRESTRequest["auth"]
 
 /**
  * OpenAPI 3.1 PathItem permits only this fixed set of HTTP method keys.
@@ -103,43 +102,6 @@ function parseEndpoint(endpoint: string): {
 }
 
 /**
- * Resolve effective auth by walking parent inheritance: a request/folder with
- * `authType: "inherit"` adopts its nearest non-inherit ancestor; an explicit
- * `none/basic/...` overrides regardless of what the ancestor specifies.
- */
-function resolveEffectiveAuth(
-  ownAuth: AuthLike,
-  inheritedAuth: AuthLike | null
-): AuthLike | null {
-  if (ownAuth.authType === "inherit") return inheritedAuth
-  return ownAuth
-}
-
-/**
- * Compare two auths for OpenAPI export equivalence — would they emit the same
- * security scheme? Lets the exporter skip per-operation security when it would
- * duplicate the doc-level default. Credential values are not compared.
- */
-function authsMatchForOpenAPI(a: AuthLike | null, b: AuthLike | null): boolean {
-  const aActive = a?.authActive === true
-  const bActive = b?.authActive === true
-  if (!aActive && !bActive) return true
-  if (aActive !== bActive) return false
-  // Both active here.
-  if (a!.authType === "none" && b!.authType === "none") return true
-  if (a!.authType !== b!.authType) return false
-  // Same type — for OpenAPI emission what matters is the resulting scheme
-  // identity AND the requested scopes (OAuth2 ops with different scopes
-  // are distinct security requirements even when sharing a scheme).
-  const aResult = convertAuth(a as HoppRESTRequest["auth"])
-  const bResult = convertAuth(b as HoppRESTRequest["auth"])
-  if (aResult?.schemeName !== bResult?.schemeName) return false
-  const aScopes = [...(aResult?.scopes ?? [])].sort().join(" ")
-  const bScopes = [...(bResult?.scopes ?? [])].sort().join(" ")
-  return aScopes === bScopes
-}
-
-/**
  * Create a safe operationId from a request name
  */
 function sanitizeOperationId(name: string): string {
@@ -147,19 +109,6 @@ function sanitizeOperationId(name: string): string {
     .replace(/[^a-zA-Z0-9_\s-]/g, "")
     .replace(/\s+/g, "_")
     .replace(/-+/g, "_")
-}
-
-/**
- * Parse a space-separated scopes string into an OpenAPI scopes object.
- * Filters out empty/whitespace-only entries.
- */
-function parseScopes(scopes: string | undefined): Record<string, string> {
-  if (!scopes) return {}
-  const entries = scopes
-    .split(" ")
-    .filter((s) => s.length > 0)
-    .map((s) => [s, ""] as const)
-  return Object.fromEntries(entries)
 }
 
 /**
@@ -267,218 +216,6 @@ function convertBody(
   }
 }
 
-/**
- * Convert request auth to an OpenAPI security scheme entry.
- * Returns { schemeName, schemeObject, securityRequirement } or null if auth should be skipped.
- */
-function convertAuth(auth: HoppRESTRequest["auth"]): {
-  schemeName: string
-  scheme: OpenAPIV3_1.SecuritySchemeObject
-  scopes: string[]
-} | null {
-  if (!auth.authActive) return null
-
-  switch (auth.authType) {
-    case "basic":
-      return {
-        schemeName: "basicAuth",
-        scheme: { type: "http", scheme: "basic" },
-        scopes: [],
-      }
-    case "bearer":
-      return {
-        schemeName: "bearerAuth",
-        scheme: { type: "http", scheme: "bearer" },
-        scopes: [],
-      }
-    case "api-key": {
-      const addTo = auth.addTo === "QUERY_PARAMS" ? "query" : "header"
-      const sanitizedKey = (auth.key || "key")
-        .replace(/[^a-zA-Z0-9.\-_]/g, "_")
-        .replace(/_+/g, "_")
-      const name = `apiKey_${addTo}_${sanitizedKey}`
-      return {
-        schemeName: name,
-        scheme: {
-          type: "apiKey",
-          in: addTo,
-          name: auth.key || "api_key",
-        },
-        scopes: [],
-      }
-    }
-    case "jwt":
-      return {
-        schemeName: "jwtAuth",
-        scheme: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
-        scopes: [],
-      }
-    case "digest":
-      return {
-        schemeName: "digestAuth",
-        scheme: { type: "http", scheme: "digest" },
-        scopes: [],
-      }
-    case "aws-signature":
-      return {
-        schemeName: "awsSigV4",
-        scheme: {
-          type: "apiKey",
-          in: "header",
-          name: "Authorization",
-          description: "AWS Signature Version 4",
-        },
-        scopes: [],
-      }
-    case "hawk":
-      return {
-        schemeName: "hawkAuth",
-        scheme: {
-          type: "apiKey",
-          in: "header",
-          name: "Authorization",
-          description: "Hawk authentication",
-        },
-        scopes: [],
-      }
-    case "akamai-eg":
-      return {
-        schemeName: "akamaiEdgeGrid",
-        scheme: {
-          type: "apiKey",
-          in: "header",
-          name: "Authorization",
-          description: "Akamai EdgeGrid authentication",
-        },
-        scopes: [],
-      }
-    case "oauth-2": {
-      const flows: OpenAPIV3_1.OAuthFlowsObject = {}
-      const grantInfo = auth.grantTypeInfo
-      const scopes = parseScopes(grantInfo.scopes)
-
-      // OpenAPI 3.1 §4.8.30 requires `tokenUrl`/`authorizationUrl` to be
-      // non-empty URLs for the corresponding flow object. Skip flows whose
-      // endpoint(s) are missing rather than emit invalid (empty-URL) flows.
-      switch (grantInfo.grantType) {
-        case "AUTHORIZATION_CODE":
-          if (grantInfo.authEndpoint && grantInfo.tokenEndpoint) {
-            flows.authorizationCode = {
-              authorizationUrl: grantInfo.authEndpoint,
-              tokenUrl: grantInfo.tokenEndpoint,
-              scopes,
-            }
-          }
-          break
-        case "CLIENT_CREDENTIALS":
-          if (grantInfo.authEndpoint) {
-            flows.clientCredentials = {
-              tokenUrl: grantInfo.authEndpoint,
-              scopes,
-            }
-          }
-          break
-        case "PASSWORD":
-          if (grantInfo.authEndpoint) {
-            flows.password = {
-              tokenUrl: grantInfo.authEndpoint,
-              scopes,
-            }
-          }
-          break
-        case "IMPLICIT":
-          if (grantInfo.authEndpoint) {
-            flows.implicit = {
-              authorizationUrl: grantInfo.authEndpoint,
-              scopes,
-            }
-          }
-          break
-      }
-
-      // If no flow could be emitted, the resulting securityScheme would be
-      // `{ type: "oauth2", flows: {} }` — invalid per spec. Return null and
-      // let the caller flag it as unsupported (lossy).
-      if (Object.keys(flows).length === 0) return null
-
-      const scopeKeys = Object.keys(scopes)
-      return {
-        schemeName: "oauth2",
-        scheme: { type: "oauth2", flows },
-        scopes: scopeKeys,
-      }
-    }
-    default:
-      return null
-  }
-}
-
-/**
- * Register a security scheme and return the name it was registered under.
- * OAuth2 schemes merge flows by grant type and union scopes within a matching
- * flow. Non-OAuth2 schemes reuse the name when identical, or get a numeric
- * suffix when differing — never silently overwritten.
- */
-function registerSecurityScheme(
-  securitySchemes: Record<string, OpenAPIV3_1.SecuritySchemeObject>,
-  schemeName: string,
-  scheme: OpenAPIV3_1.SecuritySchemeObject
-): string {
-  const existing = securitySchemes[schemeName]
-
-  if (!existing) {
-    securitySchemes[schemeName] = scheme
-    return schemeName
-  }
-
-  if (existing.type === "oauth2" && scheme.type === "oauth2") {
-    type MergeableFlow = {
-      authorizationUrl?: string
-      tokenUrl?: string
-      refreshUrl?: string
-      scopes: Record<string, string>
-    }
-    const existingFlows = existing.flows as Record<string, MergeableFlow>
-    const newFlows = scheme.flows as Record<string, MergeableFlow>
-
-    for (const [flowType, newFlow] of Object.entries(newFlows)) {
-      const existingFlow = existingFlows[flowType]
-      if (!existingFlow) {
-        existingFlows[flowType] = newFlow
-        continue
-      }
-      existingFlow.scopes = { ...existingFlow.scopes, ...newFlow.scopes }
-    }
-
-    return schemeName
-  }
-
-  // Non-OAuth2: identical schemes share a name; differing schemes get suffixed.
-  const equalSchemes = (a: unknown, b: unknown) =>
-    JSON.stringify(a) === JSON.stringify(b)
-
-  if (equalSchemes(existing, scheme)) {
-    return schemeName
-  }
-
-  let counter = 2
-  for (;;) {
-    const candidate = `${schemeName}_${counter}`
-    const candidateExisting = securitySchemes[candidate]
-    if (!candidateExisting) {
-      securitySchemes[candidate] = scheme
-      return candidate
-    }
-    if (equalSchemes(candidateExisting, scheme)) {
-      return candidate
-    }
-    counter++
-  }
-}
-
-/**
- * Convert saved responses from a request to OpenAPI response objects
- */
 function convertResponses(
   responses: HoppRESTRequest["responses"]
 ): OpenAPIV3_1.ResponsesObject {
@@ -547,146 +284,6 @@ function convertResponses(
   return result
 }
 
-const redactOAuth2Params = <T extends { value: string }>(params: T[]): T[] =>
-  params.map((param) => ({ ...param, value: "" }))
-
-const redactOAuth2GrantToken = <T extends { token: string }>(grant: T): T => {
-  const redacted = { ...grant, token: "" } as T & { refreshToken?: string }
-  if ("refreshToken" in redacted) {
-    redacted.refreshToken = ""
-  }
-  return redacted
-}
-
-function sanitizeDroppedRequestAuth(auth: AuthLike): AuthLike {
-  switch (auth.authType) {
-    case "none":
-    case "inherit":
-      return auth
-    case "basic":
-      return { ...auth, username: "", password: "" }
-    case "bearer":
-      return { ...auth, token: "" }
-    case "api-key":
-      return { ...auth, value: "" }
-    case "oauth-2": {
-      const grantTypeInfo = auth.grantTypeInfo
-
-      switch (grantTypeInfo.grantType) {
-        case "AUTHORIZATION_CODE":
-          return {
-            ...auth,
-            grantTypeInfo: {
-              ...redactOAuth2GrantToken(grantTypeInfo),
-              clientSecret: "",
-              authRequestParams: redactOAuth2Params(
-                grantTypeInfo.authRequestParams
-              ),
-              tokenRequestParams: redactOAuth2Params(
-                grantTypeInfo.tokenRequestParams
-              ),
-              refreshRequestParams: redactOAuth2Params(
-                grantTypeInfo.refreshRequestParams
-              ),
-            },
-          }
-        case "CLIENT_CREDENTIALS":
-          return {
-            ...auth,
-            grantTypeInfo: {
-              ...redactOAuth2GrantToken(grantTypeInfo),
-              clientSecret: "",
-              tokenRequestParams: redactOAuth2Params(
-                grantTypeInfo.tokenRequestParams
-              ),
-              refreshRequestParams: redactOAuth2Params(
-                grantTypeInfo.refreshRequestParams
-              ),
-            },
-          }
-        case "PASSWORD":
-          return {
-            ...auth,
-            grantTypeInfo: {
-              ...redactOAuth2GrantToken(grantTypeInfo),
-              clientSecret: "",
-              username: "",
-              password: "",
-              tokenRequestParams: redactOAuth2Params(
-                grantTypeInfo.tokenRequestParams
-              ),
-              refreshRequestParams: redactOAuth2Params(
-                grantTypeInfo.refreshRequestParams
-              ),
-            },
-          }
-        case "IMPLICIT":
-          return {
-            ...auth,
-            grantTypeInfo: {
-              ...redactOAuth2GrantToken(grantTypeInfo),
-              authRequestParams: redactOAuth2Params(
-                grantTypeInfo.authRequestParams
-              ),
-              refreshRequestParams: redactOAuth2Params(
-                grantTypeInfo.refreshRequestParams
-              ),
-            },
-          }
-        default:
-          // Unknown grant type — fall back to inherit rather than leaking partial fields.
-          return { authType: "inherit", authActive: auth.authActive }
-      }
-    }
-    case "aws-signature":
-      return {
-        ...auth,
-        accessKey: "",
-        secretKey: "",
-        serviceToken: undefined,
-        signature: undefined,
-      }
-    case "digest":
-      return {
-        ...auth,
-        username: "",
-        password: "",
-        nonce: "",
-        cnonce: "",
-        opaque: "",
-      }
-    case "hawk":
-      return {
-        ...auth,
-        authId: "",
-        authKey: "",
-        user: undefined,
-        nonce: undefined,
-        ext: undefined,
-        app: undefined,
-        dlg: undefined,
-        timestamp: undefined,
-      }
-    case "akamai-eg":
-      return {
-        ...auth,
-        accessToken: "",
-        clientToken: "",
-        clientSecret: "",
-        nonce: undefined,
-        timestamp: undefined,
-      }
-    case "jwt":
-      return {
-        ...auth,
-        secret: "",
-        privateKey: "",
-        payload: "{}",
-        jwtHeaders: "{}",
-      }
-  }
-}
-
 function sanitizeDroppedRequestBody(
   body: HoppRESTRequest["body"]
 ): HoppRESTRequest["body"] {
@@ -724,7 +321,6 @@ function sanitizeRequestForDroppedExtension(
 ): HoppRESTRequest {
   return {
     ...request,
-    auth: sanitizeDroppedRequestAuth(request.auth),
     body: sanitizeDroppedRequestBody(request.body),
     preRequestScript: "",
     testScript: "",
@@ -750,7 +346,6 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
   const paths: OpenAPIV3_1.PathsObject = {}
   const tags: OpenAPIV3_1.TagObject[] = []
   const usedTagNames = new Set<string>()
-  const securitySchemes: Record<string, OpenAPIV3_1.SecuritySchemeObject> = {}
   const servers = new Set<string>()
   const usedOperationIds = new Set<string>()
   // OpenAPI keeps one operation per (path, method); stash later collisions for re-import.
@@ -838,9 +433,7 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
     requests: HoppRESTRequest[],
     tagPath: string | null,
     inheritedHeaders: HoppCollection["headers"][],
-    inheritedAuth: AuthLike | null,
-    inheritedVariables: ReadonlyArray<HoppCollection["variables"]>,
-    docLevelAuth: AuthLike | null
+    inheritedVariables: ReadonlyArray<HoppCollection["variables"]>
   ) {
     const variableValues = buildVariableValues(inheritedVariables)
     const secretKeys = collectSecretKeys(inheritedVariables)
@@ -886,14 +479,9 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
         OpenAPIV3_1.OperationObject
       >
       if (pathItem[method]) {
-        // Snapshot effective auth so restored duplicates don't lose inherited auth on unwrap.
-        const effectiveAuth = resolveEffectiveAuth(request.auth, inheritedAuth)
         droppedRequests.push({
           tagPath,
-          request: sanitizeRequestForDroppedExtension({
-            ...request,
-            auth: effectiveAuth ?? request.auth,
-          }),
+          request: sanitizeRequestForDroppedExtension(parseRESTRequest(request)),
         })
         continue
       }
@@ -1039,44 +627,6 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
         operation.requestBody = requestBody
       }
 
-      // Effective auth = nearest non-inherit ancestor (or own auth if explicit).
-      // Folder/collection auth is now respected via inheritedAuth.
-      const effectiveAuth = resolveEffectiveAuth(request.auth, inheritedAuth)
-      // Only emit `operation.security` when the request's effective auth
-      // *differs* from the doc-level auth. If they match, OpenAPI's natural
-      // inheritance from `doc.security` covers it — and skipping the emit
-      // is what makes round-tripping `request.auth = inherit` come back as
-      // `inherit` rather than as a duplicated copy on every request.
-      if (
-        effectiveAuth?.authActive &&
-        !authsMatchForOpenAPI(effectiveAuth, docLevelAuth)
-      ) {
-        if (effectiveAuth.authType === "none") {
-          operation.security = []
-        } else {
-          const authResult = convertAuth(effectiveAuth)
-          if (authResult) {
-            const name = registerSecurityScheme(
-              securitySchemes,
-              authResult.schemeName,
-              authResult.scheme
-            )
-            operation.security = [{ [name]: authResult.scopes }]
-          }
-        }
-      } else if (
-        // Special case: collection has auth but this request's effective auth
-        // is explicitly disabled (`authActive: false`) — either on the request
-        // itself or via a folder ancestor that opts out. Emit `[]` so the
-        // operation is exempted from doc.security at runtime.
-        docLevelAuth?.authActive &&
-        effectiveAuth &&
-        !effectiveAuth.authActive &&
-        effectiveAuth.authType !== "inherit"
-      ) {
-        operation.security = []
-      }
-
       pathItem[method] = operation
     }
   }
@@ -1085,17 +635,11 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
     folders: HoppCollection[],
     parentPath: string | null,
     inheritedHeaders: HoppCollection["headers"][],
-    inheritedAuth: AuthLike | null,
-    inheritedVariables: ReadonlyArray<HoppCollection["variables"]>,
-    docLevelAuth: AuthLike | null
+    inheritedVariables: ReadonlyArray<HoppCollection["variables"]>
   ) {
     for (const folder of folders) {
       const tagPath = parentPath ? `${parentPath}/${folder.name}` : folder.name
       const folderHeaders = [folder.headers, ...inheritedHeaders]
-      const folderAuth = resolveEffectiveAuth(
-        folder.auth as AuthLike,
-        inheritedAuth
-      )
       const folderVariables = [...inheritedVariables, folder.variables]
 
       if (!usedTagNames.has(tagPath)) {
@@ -1109,54 +653,32 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
         folder.requests as HoppRESTRequest[],
         tagPath,
         folderHeaders,
-        folderAuth,
-        folderVariables,
-        docLevelAuth
+        folderVariables
       )
       processFolders(
         folder.folders,
         tagPath,
         folderHeaders,
-        folderAuth,
-        folderVariables,
-        docLevelAuth
+        folderVariables
       )
     }
   }
 
   const rootHeaders = [collection.headers]
-  const collectionAuthAsRequest = collection.auth as AuthLike
-  // Root inheritance: a top-level "inherit" has no parent, so treat as no auth.
-  const rootInheritedAuth: AuthLike | null =
-    collectionAuthAsRequest.authType === "inherit"
-      ? null
-      : collectionAuthAsRequest
-
   const rootVariables: ReadonlyArray<HoppCollection["variables"]> = [
     collection.variables,
   ]
-  // The "doc-level auth" is what the importer will set as collection.auth,
-  // mirrored from `doc.security`. Operations whose effective auth matches it
-  // can omit `operation.security` and let OpenAPI's inheritance kick in.
-  const docLevelAuth: AuthLike | null = rootInheritedAuth?.authActive
-    ? rootInheritedAuth
-    : null
-
   processRequests(
     collection.requests as HoppRESTRequest[],
     null,
     rootHeaders,
-    rootInheritedAuth,
-    rootVariables,
-    docLevelAuth
+    rootVariables
   )
   processFolders(
     collection.folders,
     null,
     rootHeaders,
-    rootInheritedAuth,
-    rootVariables,
-    docLevelAuth
+    rootVariables
   )
 
   const doc: OpenAPIV3_1.Document = {
@@ -1185,25 +707,6 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
     // APIRequest-only x-* payload; OpenAPI consumers should ignore it.
     ;(doc as Record<string, unknown>)["x-apirequest-dropped-requests"] =
       droppedRequests
-  }
-
-  // Collection-level auth → global security (only when explicit and non-none)
-  if (rootInheritedAuth?.authActive) {
-    if (rootInheritedAuth.authType !== "none") {
-      const collectionAuth = convertAuth(rootInheritedAuth)
-      if (collectionAuth) {
-        const name = registerSecurityScheme(
-          securitySchemes,
-          collectionAuth.schemeName,
-          collectionAuth.scheme
-        )
-        doc.security = [{ [name]: collectionAuth.scopes }]
-      }
-    }
-  }
-
-  if (Object.keys(securitySchemes).length > 0) {
-    doc.components = { securitySchemes }
   }
 
   return { doc }

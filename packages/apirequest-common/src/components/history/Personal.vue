@@ -132,7 +132,7 @@
             class="min-w-0 flex-1"
             @toggle-star="toggleStar(entry.entry)"
             @delete-entry="deleteHistory(entry.entry)"
-            @use-entry="openHistory(toRaw(entry.entry))"
+            @use-entry="selectEntry(entry.entry)"
             @add-to-collection="addToCollection(entry.entry)"
           />
           <HistoryGraphqlMergedCard
@@ -142,13 +142,14 @@
             class="min-w-0 flex-1"
             @toggle-star="toggleStar(entry.entry)"
             @delete-entry="deleteHistory(entry.entry)"
-            @use-entry="openHistory(toRaw(entry.entry))"
+            @use-entry="selectEntry(entry.entry)"
           />
           <HoppButtonSecondary
             v-if="showResultActions && entry.entry.id"
-            :label="t('history_results.view')"
+            data-testid="history-open-request"
+            :label="t('history_results.open_request')"
             class="shrink-0"
-            @click="selectedResultId = entry.entry.id"
+            @click="openHistory(toRaw(entry.entry))"
           />
         </div>
       </details>
@@ -210,10 +211,12 @@
       />
     </div>
     <HistoryResultDialog
-      v-if="selectedResultId"
-      :key="selectedResultId"
-      :history-id="selectedResultId"
-      @close="selectedResultId = undefined"
+      v-if="selectedResult"
+      :key="selectedResult.id"
+      :history-id="selectedResult.id"
+      :method="selectedResult.method"
+      :endpoint="selectedResult.endpoint"
+      @close="selectedResult = undefined"
     />
     <HoppSmartConfirmModal
       :show="confirmRemove"
@@ -306,7 +309,7 @@ const hasFilters = computed(
 )
 const showMore = ref(false)
 const confirmRemove = ref(false)
-const selectedResultId = ref<string>()
+const selectedResult = ref<{ id: string; method: string; endpoint: string }>()
 const showResultActions = computed(
   () =>
     window.__APIREQUEST_NATIVE__ ||
@@ -538,6 +541,18 @@ const tabs = useService(WorkspaceTabsService)
 const initialization = useService(InitializationService)
 const router = useRouter()
 
+function selectEntry(entry: HistoryEntry) {
+  if (showResultActions.value && entry.id) {
+    selectedResult.value = {
+      id: entry.id,
+      method: isRESTEntry(entry) ? entry.request.method : "GraphQL",
+      endpoint: getAppropriateURL(entry),
+    }
+    return
+  }
+  void openHistory(toRaw(entry))
+}
+
 async function openHistory(entry: HistoryEntry) {
   const id = entry.id ?? ""
   if (busyEntries.value.has(id)) return
@@ -571,7 +586,6 @@ const restRequestsMatch = (a: HoppRESTRequest, b: HoppRESTRequest) =>
   isEqual(a.body, b.body) &&
   isEqual(a.headers, b.headers) &&
   isEqual(a.params, b.params) &&
-  isEqual(a.auth, b.auth) &&
   isEqual(a.requestVariables, b.requestVariables)
 
 const gqlRequestsMatch = (a: HoppGQLRequest, b: HoppGQLRequest) =>

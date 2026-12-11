@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { reactive } from "vue";
 import type { HistoryResultKind, HistoryResultPolicy, HistoryResultSnapshot } from "./workbench-history-results";
+import { DEFAULT_RESPONSE_PREVIEW_KIB } from "./service-capacity";
 
 const archivePaths = reactive(new Map<string, string>())
 const day = 86_400_000
@@ -93,6 +94,7 @@ export async function nativeHistoryAPI<T>(path: string, options?: RequestInit) {
     state: "saved",
     kind: item.result.kind,
     size: String(size),
+    previewLimitKiB: DEFAULT_RESPONSE_PREVIEW_KIB,
     metadata: item.result.metadata,
     attachments,
     canAttach: false,

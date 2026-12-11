@@ -1,5 +1,12 @@
 {
   "history_results": {
+    "incomplete_body": "Bản ghi chỉ lưu một phần phản hồi. Nội dung đầy đủ không có sẵn.",
+    "copy_headers": "Sao chép tiêu đề phản hồi",
+    "preview_too_large": "Nội dung vượt quá giới hạn xem trước {limit} KiB. Hãy tải xuống tệp đầy đủ.",
+    "copy_body": "Sao chép nội dung",
+    "empty_body": "Nội dung phản hồi trống.",
+    "download_to_view": "Tải tệp xuống để xem toàn bộ phản hồi.",
+    "open_request": "Mở yêu cầu",
     "automatic": "Dọn dẹp tự động",
     "cleaned": "Kết quả phản hồi đã được dọn dẹp.",
     "cleaned_report": "Đã dọn {count} kết quả ({size}).",
@@ -21,7 +28,6 @@
     "older_than_days": "Cũ hơn (ngày)",
     "preview_cleanup": "Xem trước dọn dẹp",
     "preview_report": "Có {count} kết quả phù hợp. Dự kiến giải phóng {size}.",
-    "preview_truncated": "Chỉ hiển thị một phần nội dung. Hãy tải kết quả đầy đủ.",
     "result_type": "Loại kết quả",
     "retention_days": "Giữ trong (ngày)",
     "save_file": "Lưu bản sao",

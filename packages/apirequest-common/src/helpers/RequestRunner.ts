@@ -23,10 +23,9 @@ import * as E from "fp-ts/Either"
 import * as O from "fp-ts/Option"
 import { flow, pipe } from "fp-ts/function"
 import { cloneDeep, isEqual } from "lodash-es"
-import { BehaviorSubject, Observable, Subject } from "rxjs"
-import { filter } from "rxjs/operators"
+import { firstValueFrom, fromEvent, Subject } from "rxjs"
+import { filter, takeUntil } from "rxjs/operators"
 import { Ref } from "vue"
-import { map } from "fp-ts/Either"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { getService } from "~/modules/dioc"
 import {
@@ -54,7 +53,6 @@ import {
   SecretEnvironmentService,
   SecretVariable,
 } from "~/services/secret-environment.service"
-import { HoppTab } from "~/services/tab"
 import { createRESTNetworkRequestStream } from "./network"
 import { HoppRequestDocument } from "./tab/document"
 import { stripIterationVarsFromEnvs } from "./runner/iteration-vars"
@@ -412,36 +410,54 @@ export const runPostRequestScript = (
     })
   )
 }
-/**
- * Executes the tab's REST request end-to-end: pre-request script, env/auth
- * templating, network call, then post-request (test) script with env/cookie
- * writeback and history capture.
- *
- * @param tab The tab whose document request is run; response/testResults are
- * written back onto it
- * @param runOptions `isolatedEnvs` (embeds) runs with an empty env set and
- * skips every viewer-store writeback (envs, cookies, history)
- * @returns A cancel function and a promise of the response stream (`Left` on
- * script failure or cancellation)
- */
-export function runRESTRequest$(
-  tab: Ref<HoppTab<HoppRequestDocument>>,
-  runOptions?: {
-    // Embeds: empty env set for templating/scripts, no env/cookie/history
-    // writeback to the viewer's stores
-    isolatedEnvs?: boolean
+/** Runs and settles a REST request on its originating document. */
+export async function runRESTRequest(
+  document: HoppRequestDocument,
+  { isolatedEnvs }: { isolatedEnvs?: boolean } = {}
+) {
+  if (document.cancelFunction) return
+
+  const { request } = document
+  const abort = new AbortController()
+  document.cancelFunction = () => {
+    abort.abort()
+    document.cancelFunction = undefined
+    document.requestStartedAt = undefined
+    document.response = null
+    document.requestCancelled = true
+    document.testResults = undefined
   }
-): [
-  () => void,
-  Promise<
-    E.Left<Error | "cancellation"> | E.Right<Observable<HoppRESTResponse>>
-  >,
-] {
-  const { request, inheritedProperties } = tab.value.document
-  const requestAuth =
-    request.auth.authType === "inherit" && request.auth.authActive
-      ? inheritedProperties?.auth.inheritedAuth
-      : request.auth
+  document.requestStartedAt = performance.now()
+  document.requestCancelled = false
+  document.response = { type: "loading", req: request }
+  document.testResults = null
+
+  try {
+    const response = await executeRESTRequest(document, abort.signal, isolatedEnvs)
+    if (abort.signal.aborted) return
+    document.response = response
+    document.testResults ??= {
+      ...emptyRunnerTestResult(),
+      scriptError: response.type === "script_fail",
+    }
+  } catch (error) {
+    if (abort.signal.aborted) return
+    document.response = { type: "network_fail", req: request, error }
+    document.testResults = emptyRunnerTestResult()
+  } finally {
+    if (!abort.signal.aborted) {
+      document.cancelFunction = undefined
+      document.requestStartedAt = undefined
+    }
+  }
+}
+
+async function executeRESTRequest(
+  document: HoppRequestDocument,
+  signal: AbortSignal,
+  isolatedEnvs = false
+): Promise<HoppRESTResponse> {
+  const { request, inheritedProperties } = document
   const inheritedHeaders = inheritedProperties?.headers
     ?.filter((header) => header.inheritedHeader)
     .map((header) => header.inheritedHeader!)
@@ -451,72 +467,12 @@ export function runRESTRequest$(
   ]
   const resolvedRequest: HoppRESTRequest = {
     ...request,
-    auth: requestAuth ?? { authType: "none", authActive: false },
     headers: requestHeaders,
   }
-  if (import.meta.env.VITE_WORKBENCH_WEB) {
-    const inherited = inheritedProperties?.scripts ?? []
-    if ([request.preRequestScript, request.testScript, ...inherited.flatMap((script) => [
-      script.preRequestScript, script.testScript,
-    ])].some(hasActualScript)) {
-      const abort = new AbortController()
-      const snapshot = cloneDeep(request)
-      const isolated = runOptions?.isolatedEnvs
-      const environment = isolated ? emptyInitialEnvironmentState() : captureInitialEnvironmentState()
-      const result = new BehaviorSubject<HoppRESTResponse>({ type: "loading", req: snapshot })
-      void executeBackendRequest({
-        draft: cloneDeep(resolvedRequest),
-        envs: environment.initialEnvs,
-        ancestorPre: inherited.map((script) => script.preRequestScript),
-        ancestorPost: inherited.map((script) => script.testScript),
-        variables: transformInheritedCollectionVariablesToAggregateEnv(inheritedProperties?.variables ?? []),
-        history: !isolated && settingsStore.value.RECORD_HISTORY && isHistoryStoreEnabled.value
-          ? { protocol: "REST", request: snapshot, requestID: snapshot.id ?? snapshot._ref_id }
-          : undefined,
-      }, abort.signal).then((response) => {
-        if (abort.signal.aborted) return
-        if ("scriptError" in response) {
-          result.next({ type: "script_fail", error: new Error(response.scriptError) })
-          return
-        }
-        const tests = executionTests(response)
-        if (!isolated && hasEnvironmentChanges(environment.initialEnvsForComparison, tests.envs)) {
-          updateEnvsAfterTestScript(tests.envs, environment.initialEnvironmentIndex, environment.initialEnvName,
-            environment.initialEnvsForComparison, environment.initialEnvID)
-        }
-        if (response.requestVariables && tab.value.document.request === request)
-          tab.value.document.request.requestVariables = response.requestVariables
-        tab.value.document.testResults = {
-          ...translateToSandboxTestResults(tests, environment.initialGlobalEnvs, environment.initialSelectedEnvs),
-          scriptError: response.tests?._tag === "Left",
-        }
-        const bytes = decodeExecutionBody(response.body)
-        result.next({
-          type: "success", req: snapshot, headers: response.headers, body: bytes.buffer,
-          statusCode: response.status, statusText: response.statusText,
-          meta: { responseDuration: response.duration, responseSize: bytes.length },
-        })
-      }).catch((error) => {
-        if (!abort.signal.aborted) result.next({ type: "network_fail", req: snapshot, error })
-      }).finally(() => result.complete())
-      return [() => abort.abort(), Promise.resolve(E.right(result))]
-    }
-  }
-  const historyRequest = tab.value.document.request
-  const historyRequestId = tab.value.document.saveContext
-    ? (historyRequest.id ?? historyRequest._ref_id)
-    : undefined
-  let cancelCalled = false
-  let cancelFunc: (() => void) | null = null
-  const cancel = () => {
-    cancelCalled = true
-    cancelFunc?.()
-  }
-  // Isolated runs never see the viewer's cookie jar — independent of the
-  // platform's cookiesEnabled flag
-  const cookieJarEntries = runOptions?.isolatedEnvs
-    ? null
-    : getCookieJarEntries()
+  const inheritedScripts = inheritedProperties?.scripts ?? []
+  const environment = isolatedEnvs
+    ? emptyInitialEnvironmentState()
+    : captureInitialEnvironmentState()
   const {
     initialGlobalEnvs,
     initialEnvID,
@@ -525,198 +481,174 @@ export function runRESTRequest$(
     initialEnvName,
     initialEnvs,
     initialEnvsForComparison,
-  } = runOptions?.isolatedEnvs
-    ? emptyInitialEnvironmentState()
-    : captureInitialEnvironmentState()
-  // Extract inherited scripts from collection hierarchy, filtering out empty/module-prefix-only scripts
-  const inheritedScripts = inheritedProperties?.scripts ?? []
+  } = environment
+  const recordWebHistory = import.meta.env.VITE_WORKBENCH_WEB &&
+    !isolatedEnvs && settingsStore.value.RECORD_HISTORY && isHistoryStoreEnabled.value
+
+  if (import.meta.env.VITE_WORKBENCH_WEB && [
+    request.preRequestScript,
+    request.testScript,
+    ...inheritedScripts.flatMap((script) => [script.preRequestScript, script.testScript]),
+  ].some(hasActualScript)) {
+    const snapshot = cloneDeep(request)
+    const response = await executeBackendRequest({
+      draft: cloneDeep(resolvedRequest),
+      envs: initialEnvs,
+      ancestorPre: inheritedScripts.map((script) => script.preRequestScript),
+      ancestorPost: inheritedScripts.map((script) => script.testScript),
+      variables: transformInheritedCollectionVariablesToAggregateEnv(inheritedProperties?.variables ?? []),
+      history: recordWebHistory
+        ? { protocol: "REST", request: snapshot, requestID: snapshot.id ?? snapshot._ref_id }
+        : undefined,
+    }, signal)
+    signal.throwIfAborted()
+    if ("scriptError" in response) {
+      return { type: "script_fail", error: new Error(response.scriptError) }
+    }
+    const tests = executionTests(response)
+    if (!isolatedEnvs && hasEnvironmentChanges(initialEnvsForComparison, tests.envs)) {
+      updateEnvsAfterTestScript(tests.envs, initialEnvironmentIndex, initialEnvName,
+        initialEnvsForComparison, initialEnvID)
+    }
+    if (response.requestVariables && document.request === request)
+      document.request.requestVariables = response.requestVariables
+    const bytes = decodeExecutionBody(response.body)
+    document.testResults = {
+      ...translateToSandboxTestResults(tests, initialGlobalEnvs, initialSelectedEnvs),
+      scriptError: response.tests?._tag === "Left",
+    }
+    return {
+      type: "success", req: snapshot, headers: response.headers, body: bytes.buffer,
+      statusCode: response.status, statusText: response.statusText,
+      meta: { responseDuration: response.duration, responseSize: bytes.length },
+    }
+  }
+
+  const historyRequestId = document.saveContext
+    ? (request.id ?? request._ref_id)
+    : undefined
+  const cookieJarEntries = isolatedEnvs ? null : getCookieJarEntries()
   const inheritedPreRequestScripts = inheritedScripts
-    .map((s) => s.preRequestScript)
+    .map((script) => script.preRequestScript)
     .filter(hasActualScript)
   const inheritedTestScripts = inheritedScripts
-    .map((s) => s.testScript)
+    .map((script) => script.testScript)
     .filter(hasActualScript)
-  const res = delegatePreRequestScriptRunner(
+
+  const preRequestScriptResult = await delegatePreRequestScriptRunner(
     resolvedRequest,
     initialEnvs,
     cookieJarEntries,
-    inheritedPreRequestScripts
-  ).then(async (preRequestScriptResult) => {
-    if (cancelCalled) return E.left("cancellation" as const)
-    if (E.isLeft(preRequestScriptResult)) {
-      return E.left({
-        name: "PreRequestScriptError",
-        message: preRequestScriptResult.left,
-      })
+    inheritedPreRequestScripts,
+    signal
+  )
+  signal.throwIfAborted()
+  if (E.isLeft(preRequestScriptResult)) {
+    return {
+      type: "script_fail",
+      error: { name: "PreRequestScriptError", message: preRequestScriptResult.left },
     }
-    const finalRequestVariables =
-      tab.value.document.request.requestVariables.map(
-        (v: HoppRESTRequestVariable) => {
-          if (v.active) {
-            return {
-              key: v.key,
-              initialValue: v.value,
-              currentValue: v.value,
-              secret: false,
-            }
-          }
-          return []
-        }
-      )
-    const collectionVariables =
-      transformInheritedCollectionVariablesToAggregateEnv(
-        tab.value.document.inheritedProperties?.variables || []
-      ).map(({ key, initialValue, currentValue, secret }) => ({
-        key,
-        initialValue,
-        currentValue,
-        secret,
-      }))
-    const finalRequest = applyScriptRequestUpdates(
-      resolvedRequest,
-      preRequestScriptResult.right.updatedRequest
-    )
-    // Propagate changes to request variables from the scripting context to the UI
-    tab.value.document.request.requestVariables = finalRequest.requestVariables
-    const finalEnvs = {
-      environments: preRequestScriptResult.right.updatedEnvs,
-      requestVariables: finalRequestVariables as Environment["variables"],
-      collectionVariables,
+  }
+
+  const finalRequestVariables = request.requestVariables.map((v: HoppRESTRequestVariable) => {
+    if (v.active) {
+      return { key: v.key, initialValue: v.value, currentValue: v.value, secret: false }
     }
-    const finalEnvsWithNonEmptyValues = filterNonEmptyEnvironmentVariables(
-      combineEnvVariables(finalEnvs)
-    )
-    const effectiveRequest = await getEffectiveRESTRequest(
-      finalRequest,
-      {
-        id: "env-id",
-        v: 2,
-        name: "Env",
-        variables: finalEnvsWithNonEmptyValues,
-      },
-      false,
-      false,
-      // Isolated runs resolve missing body vars to "" like the URL/headers
-      !runOptions?.isolatedEnvs
-    )
-    const [stream, cancelRun] = await createRESTNetworkRequestStream(
-      effectiveRequest,
-      // Isolated runs also opt out of the interceptor-level cookie jar
-      {
-        noCookieJar: runOptions?.isolatedEnvs,
-        history: import.meta.env.VITE_WORKBENCH_WEB && !runOptions?.isolatedEnvs &&
-          settingsStore.value.RECORD_HISTORY && isHistoryStoreEnabled.value
-          ? { protocol: "REST", request: historyRequest, requestID: historyRequestId }
-          : undefined,
-      }
-    )
-    cancelFunc = cancelRun
-    const subscription = stream
-      .pipe(filter((res) => res.type === "success" || res.type === "fail"))
-      .subscribe(async (res) => {
-        if (res.type === "success" || res.type === "fail") {
-          // Sole subscriber persists history — skip for isolated runs
-          if (!import.meta.env.VITE_WORKBENCH_WEB && !runOptions?.isolatedEnvs) {
-            executedResponses$.next({ ...res, historyRequestId })
-          }
-          const postRequestScriptResult = await runPostRequestScript(
-            preRequestScriptResult.right.updatedEnvs,
-            res.req,
-            {
-              status: res.statusCode,
-              body: getTestableBody(res),
-              headers: res.headers,
-              statusText: res.statusText,
-              responseTime: res.meta.responseDuration,
-            },
-            preRequestScriptResult.right.updatedCookies ?? null,
-            inheritedTestScripts
-          )
-          if (E.isRight(postRequestScriptResult)) {
-            // set the response in the tab so that multiple tabs can run request simultaneously
-            tab.value.document.response = res
-            // Combine console entries from pre and post request scripts
-            const combinedResult = pipe(
-              postRequestScriptResult,
-              map((result) => ({
-                ...result,
-                consoleEntries: [
-                  ...(preRequestScriptResult.right.consoleEntries ?? []),
-                  ...(result.consoleEntries ?? []),
-                ],
-              }))
-            ) as E.Right<SandboxTestResult>
-            tab.value.document.testResults = translateToSandboxTestResults(
-              combinedResult.right,
-              initialGlobalEnvs,
-              initialSelectedEnvs
-            )
-            // Skip env writeback for isolated runs
-            if (
-              !runOptions?.isolatedEnvs &&
-              hasEnvironmentChanges(
-                initialEnvsForComparison, // Initial environment when request started
-                postRequestScriptResult.right.envs // Final script environment after test script execution
-              )
-            ) {
-              updateEnvsAfterTestScript(
-                combinedResult.right.envs,
-                initialEnvironmentIndex,
-                initialEnvName,
-                initialEnvsForComparison,
-                initialEnvID
-              )
-            }
-            const updatedCookies = postRequestScriptResult.right.updatedCookies
-            if (updatedCookies && cookieJarEntries !== null) {
-              // The script's `updatedCookies` is the post-script state of
-              // its pre-script view, so a set difference against the
-              // pre-script snapshot gives the actual mutations. Cookies
-              // the script returned identical to what it received get
-              // skipped because the response capture may have updated
-              // them in the jar in the interim and re-upserting the
-              // script's stale copy would overwrite that. Cookies the
-              // script omitted from its returned array are treated as
-              // deletes, restoring `hopp.cookies.delete` semantics.
-              //
-              // Skipped entirely when `cookieJarEntries` is null
-              // (cookies disabled on the platform). The previous
-              // `?? []` made the empty pre-script snapshot classify
-              // every script cookie as new and never as removed, so
-              // delete-by-omission silently broke on non-desktop.
-              await applyScriptCookieDelta(cookieJarEntries, updatedCookies)
-            }
-          } else {
-            console.error(
-              "[Post-Request Script Error]",
-              postRequestScriptResult.left
-            )
-            tab.value.document.testResults = {
-              description: "",
-              expectResults: [],
-              tests: [],
-              envDiff: {
-                global: {
-                  additions: [],
-                  deletions: [],
-                  updations: [],
-                },
-                selected: {
-                  additions: [],
-                  deletions: [],
-                  updations: [],
-                },
-              },
-              scriptError: true,
-              consoleEntries: [],
-            }
-          }
-          subscription.unsubscribe()
-        }
-      })
-    return E.right(stream)
+    return []
   })
-  return [cancel, res]
+  const collectionVariables = transformInheritedCollectionVariablesToAggregateEnv(
+    inheritedProperties?.variables ?? []
+  ).map(({ key, initialValue, currentValue, secret }) => ({
+    key,
+    initialValue,
+    currentValue,
+    secret,
+  }))
+  const finalRequest = applyScriptRequestUpdates(
+    resolvedRequest,
+    preRequestScriptResult.right.updatedRequest
+  )
+  if (document.request === request) {
+    document.request.requestVariables = finalRequest.requestVariables
+  }
+  const finalEnvs = {
+    environments: preRequestScriptResult.right.updatedEnvs,
+    requestVariables: finalRequestVariables as Environment["variables"],
+    collectionVariables,
+  }
+  const finalEnvsWithNonEmptyValues = filterNonEmptyEnvironmentVariables(
+    combineEnvVariables(finalEnvs)
+  )
+  const effectiveRequest = await getEffectiveRESTRequest(
+    finalRequest,
+    { id: "env-id", v: 2, name: "Env", variables: finalEnvsWithNonEmptyValues },
+    false,
+    false,
+    !isolatedEnvs
+  )
+  signal.throwIfAborted()
+  const [stream, cancelNetwork] = createRESTNetworkRequestStream(effectiveRequest, {
+    noCookieJar: isolatedEnvs,
+    history: recordWebHistory
+      ? { protocol: "REST", request, requestID: historyRequestId }
+      : undefined,
+  })
+  signal.addEventListener("abort", cancelNetwork, { once: true })
+  const response = await firstValueFrom(
+    stream.pipe(
+      filter((result) => result.type !== "loading"),
+      takeUntil(fromEvent(signal, "abort"))
+    )
+  ).finally(() => signal.removeEventListener("abort", cancelNetwork))
+  signal.throwIfAborted()
+  if (response.type !== "success" && response.type !== "fail") return response
+
+  document.response = response
+  if (!import.meta.env.VITE_WORKBENCH_WEB && !isolatedEnvs) {
+    executedResponses$.next({ ...response, historyRequestId })
+  }
+  const postRequestScriptResult = await runPostRequestScript(
+    preRequestScriptResult.right.updatedEnvs,
+    response.req,
+    {
+      status: response.statusCode,
+      body: getTestableBody(response),
+      headers: response.headers,
+      statusText: response.statusText,
+      responseTime: response.meta.responseDuration,
+    },
+    preRequestScriptResult.right.updatedCookies ?? null,
+    inheritedTestScripts,
+    signal
+  )
+  signal.throwIfAborted()
+  if (E.isLeft(postRequestScriptResult)) {
+    console.error("[Post-Request Script Error]", postRequestScriptResult.left)
+    document.testResults = { ...emptyRunnerTestResult(), scriptError: true }
+    return response
+  }
+
+  const tests = postRequestScriptResult.right
+  document.testResults = translateToSandboxTestResults(
+    {
+      ...tests,
+      consoleEntries: [
+        ...(preRequestScriptResult.right.consoleEntries ?? []),
+        ...(tests.consoleEntries ?? []),
+      ],
+    },
+    initialGlobalEnvs,
+    initialSelectedEnvs
+  )
+  if (!isolatedEnvs && hasEnvironmentChanges(initialEnvsForComparison, tests.envs)) {
+    updateEnvsAfterTestScript(tests.envs, initialEnvironmentIndex, initialEnvName,
+      initialEnvsForComparison, initialEnvID)
+  }
+  // Apply only script changes so unchanged cookies cannot overwrite the response jar.
+  if (tests.updatedCookies && cookieJarEntries !== null) {
+    await applyScriptCookieDelta(cookieJarEntries, tests.updatedCookies)
+  }
+  return response
 }
 export function updateEnvsAfterTestScript(
   finalEnvs: TestResult["envs"],

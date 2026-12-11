@@ -18,12 +18,8 @@ export async function prepareLoadTest(
   inherited: HoppInheritedProperty | undefined,
   interceptor: KernelInterceptorService
 ) {
-  // 冻结本次压测的鉴权、继承头和环境；运行时编辑原请求不影响已确认的目标。
+  // 冻结本次压测的请求头和环境；运行时编辑原请求不影响已确认的目标。
   const snapshot = cloneDeep(request)
-  if (snapshot.auth.authType === "inherit" && inherited?.auth)
-    snapshot.auth = cloneDeep(
-      inherited.auth.inheritedAuth
-    ) as HoppRESTRequest["auth"]
   snapshot.headers = [
     ...(inherited?.headers.map((item) => ({ ...item.inheritedHeader })) ?? []),
     ...snapshot.headers,

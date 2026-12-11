@@ -55,6 +55,12 @@ export function isRESTRequest(
 export function requestHasSharedSecrets(
   req: HoppRESTRequest | HoppGQLRequest
 ): boolean {
+  if (req.headers.some((header) =>
+    header.active && /^(authorization|cookie|proxy-authorization|x-api-key)$/i.test(header.key) &&
+    header.value.trim().length > 0
+  )) return true
+  if (!isGQLRequest(req)) return false
+
   const auth = req.auth as
     | undefined
     | (Record<string, unknown> & { authActive?: boolean; authType?: string })

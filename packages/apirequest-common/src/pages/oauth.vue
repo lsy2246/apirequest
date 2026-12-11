@@ -119,7 +119,7 @@ onMounted(async () => {
   const document = workspaceTabs.currentActiveTab.value?.document
 
   if (
-    (document?.type === "request" || document?.type === "gql-request") &&
+    document?.type === "gql-request" &&
     document.request.auth.authType === "oauth-2"
   ) {
     const grant = document.request.auth.grantTypeInfo

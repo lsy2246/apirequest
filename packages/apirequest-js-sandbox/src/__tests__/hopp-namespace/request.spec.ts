@@ -6,9 +6,9 @@ import {
 import { describe, expect, test } from "vitest"
 
 import { runPreRequestScript, runTestScript } from "~/web"
-import { TestResponse } from "~/types"
+import { ScriptRequest, TestResponse } from "~/types"
 
-const baseRequest: HoppRESTRequest = {
+const baseRequest: ScriptRequest = {
   v: "16",
   name: "Test Request",
   endpoint: "https://example.com/api",
@@ -32,6 +32,15 @@ const testResponse: TestResponse = {
 }
 
 describe("hopp.request", () => {
+  test("REST scripts have no auth property or authorization setter", async () => {
+    const { auth: _auth, ...request } = baseRequest
+    await expect(runPreRequestScript(`
+      console.log("auth" in hopp.request, "setAuth" in hopp.request)
+    `, { request, envs: { global: [], selected: [] } })).resolves.toEqualRight(
+      expect.objectContaining({ consoleEntries: [expect.objectContaining({ args: [false, false] })] })
+    )
+  })
+
   test("hopp.request basic properties are accessible from pre-request script", () => {
     const envs = { global: [], selected: [] }
 

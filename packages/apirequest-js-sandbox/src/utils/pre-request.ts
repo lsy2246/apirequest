@@ -3,13 +3,13 @@ import {
   HoppRESTHeaders,
   HoppRESTParams,
   HoppRESTReqBody,
-  HoppRESTRequest,
 } from "@apirequest/data"
 import { cloneDeep } from "lodash"
+import type { ScriptRequest } from "~/types"
 
-export const getRequestSetterMethods = (request: HoppRESTRequest) => {
+export const getRequestSetterMethods = (request: ScriptRequest) => {
   // Clone to allow safe mutations internally
-  const updatedRequest = <HoppRESTRequest>cloneDeep(request)
+  const updatedRequest = cloneDeep(request)
 
   // Mutation methods
   const setUrl = (url: string) => {
@@ -107,6 +107,7 @@ export const getRequestSetterMethods = (request: HoppRESTRequest) => {
   }
 
   const setAuth = (newAuth: HoppRESTAuth) => {
+    if (!updatedRequest.auth) throw new Error("Authorization is only available for GraphQL requests")
     // Runtime validations given the input is user controlled
     if (
       typeof newAuth !== "object" ||

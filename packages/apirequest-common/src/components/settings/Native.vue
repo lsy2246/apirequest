@@ -3,24 +3,10 @@
     <p v-if="loadError" role="alert" class="text-red-500">
       {{ t("history_results.error") }}
     </p>
-    <div class="mb-4 flex items-center gap-2">
-      <span v-if="selectedDomain !== '*'" class="truncate font-semibold">
-        {{ selectedDomain }}
-      </span>
-      <HoppButtonSecondary
-        :icon="IconSettings"
-        :label="t('settings.manage_domains_overrides')"
-        :aria-label="t('settings.manage_domains_overrides')"
-        outline
-        class="ml-auto rounded"
-        @click="showDomainModal = true"
-      />
-    </div>
-
     <div class="flex flex-col space-y-4">
       <div class="flex items-center">
         <WorkbenchToggle
-          :on="domainSettings[selectedDomain]?.security?.verifyHost"
+          :on="requestSettings.security?.verifyHost"
           @change="toggleVerifyHost"
         >
           {{ t("settings.verify_host") }}
@@ -29,7 +15,7 @@
 
       <div class="flex items-center">
         <WorkbenchToggle
-          :on="domainSettings[selectedDomain]?.security?.verifyPeer"
+          :on="requestSettings.security?.verifyPeer"
           @change="toggleVerifyPeer"
         >
           {{ t("settings.verify_peer") }}
@@ -38,7 +24,7 @@
 
       <div class="flex items-center">
         <WorkbenchToggle
-          :on="domainSettings[selectedDomain]?.options?.followRedirects ?? true"
+          :on="requestSettings.options?.followRedirects ?? true"
           @change="toggleFollowRedirects"
         >
           {{ t("settings.follow_redirects") }}
@@ -62,7 +48,7 @@
 
       <div class="flex items-center">
         <WorkbenchToggle
-          :on="!!domainSettings[selectedDomain]?.proxy"
+          :on="!!requestSettings.proxy"
           @change="toggleProxy"
         >
           {{ t("settings.proxy") }}
@@ -78,7 +64,7 @@
         }}
       </p>
       <div
-        v-if="domainSettings[selectedDomain]?.proxy"
+        v-if="requestSettings.proxy"
         class="flex flex-col space-y-2"
       >
         <HoppSmartInput
@@ -99,55 +85,6 @@
     </div>
 
     <HoppSmartModal
-      v-if="showDomainModal"
-      :title="t('settings.manage_domains_overrides')"
-      @close="showDomainModal = false"
-    >
-      <template #body>
-        <div class="space-y-4 p-4">
-          <div class="flex space-x-2">
-            <HoppSmartInput
-              v-model="newDomain"
-              :placeholder="'example.com'"
-              class="flex-1"
-            />
-            <HoppButtonSecondary
-              v-tippy="{ theme: 'tooltip', content: t('settings.add_domain') }"
-              :icon="IconPlus"
-              outline
-              class="rounded"
-              @click="addDomain"
-            />
-          </div>
-          <div class="space-y-2">
-            <div
-              v-for="domain in domains"
-              :key="domain"
-              class="flex items-center justify-between p-2 rounded opacity-50 hover:bg-primaryLight hover:cursor-pointer hover:opacity-100"
-              :class="{ 'bg-primaryLight': domain === selectedDomain }"
-              @click="selectDomain(domain)"
-            >
-              <span class="py-2.5 truncate max-w-[80%]">{{
-                domain === "*" ? t("settings.global_defaults") : domain
-              }}</span>
-              <HoppButtonSecondary
-                v-if="domain !== '*'"
-                v-tippy="{
-                  theme: 'tooltip',
-                  content: t('settings.remove_domain'),
-                }"
-                :icon="IconTrash"
-                outline
-                class="rounded"
-                @click.stop="removeDomain(domain)"
-              />
-            </div>
-          </div>
-        </div>
-      </template>
-    </HoppSmartModal>
-
-    <HoppSmartModal
       v-if="showClientCertModal"
       dialog
       :title="t('settings.client_certificates')"
@@ -161,17 +98,17 @@
                 <label>{{ t("settings.certificate") }}</label>
                 <HoppButtonSecondary
                   :icon="
-                    domainSettings[selectedDomain]?.security?.certificates
+                    requestSettings.security?.certificates
                       ?.client?.kind === 'pem' &&
-                    domainSettings[selectedDomain]?.security?.certificates
+                    requestSettings.security?.certificates
                       ?.client?.cert
                       ? IconFile
                       : IconPlus
                   "
                   :label="
-                    (domainSettings[selectedDomain]?.security?.certificates
+                    (requestSettings.security?.certificates
                       ?.client?.kind === 'pem' &&
-                      domainSettings[selectedDomain]?.security?.certificates
+                      requestSettings.security?.certificates
                         ?.client?.cert?.name) ||
                     t('settings.select_file')
                   "
@@ -183,17 +120,17 @@
                 <label>{{ t("settings.key") }}</label>
                 <HoppButtonSecondary
                   :icon="
-                    domainSettings[selectedDomain]?.security?.certificates
+                    requestSettings.security?.certificates
                       ?.client?.kind === 'pem' &&
-                    domainSettings[selectedDomain]?.security?.certificates
+                    requestSettings.security?.certificates
                       ?.client?.key
                       ? IconFile
                       : IconPlus
                   "
                   :label="
-                    (domainSettings[selectedDomain]?.security?.certificates
+                    (requestSettings.security?.certificates
                       ?.client?.kind === 'pem' &&
-                      domainSettings[selectedDomain]?.security?.certificates
+                      requestSettings.security?.certificates
                         ?.client?.key?.name) ||
                     t('settings.select_file')
                   "
@@ -209,17 +146,17 @@
                 <label>{{ t("settings.certificate") }}</label>
                 <HoppButtonSecondary
                   :icon="
-                    domainSettings[selectedDomain]?.security?.certificates
+                    requestSettings.security?.certificates
                       ?.client?.kind === 'pfx' &&
-                    domainSettings[selectedDomain]?.security?.certificates
+                    requestSettings.security?.certificates
                       ?.client?.data
                       ? IconFile
                       : IconPlus
                   "
                   :label="
-                    (domainSettings[selectedDomain]?.security?.certificates
+                    (requestSettings.security?.certificates
                       ?.client?.kind === 'pfx' &&
-                      domainSettings[selectedDomain]?.security?.certificates
+                      requestSettings.security?.certificates
                         ?.client?.data?.name) ||
                     t('settings.select_file')
                   "
@@ -266,7 +203,7 @@
         <div class="flex flex-col space-y-4">
           <ul class="mx-4 border border-divider rounded">
             <li
-              v-for="(cert, index) in domainSettings[selectedDomain]?.security
+              v-for="(cert, index) in requestSettings.security
                 ?.certificates?.ca"
               :key="index"
               class="flex border-dividerDark px-2 items-center justify-between"
@@ -320,20 +257,22 @@
 
 <script setup lang="ts">
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
-import { ref, reactive, computed, onMounted } from "vue"
+import { ref, computed, onMounted } from "vue"
 import { useService } from "dioc/vue"
 import { useI18n } from "@composables/i18n"
 import { useCertificatePicker } from "@composables/picker"
 import { KernelInterceptorNativeStore } from "~/platform/std/kernel-interceptors/native/store"
 import { platform } from "~/platform"
-import { proxyURLWithCredentials } from "~/helpers/functional/domain-settings"
+import {
+  proxyURLWithCredentials,
+  type InputRequestSettings,
+} from "~/helpers/functional/request-settings"
 
 import IconTrash from "~icons/lucide/trash"
 import IconCheckCircle from "~icons/lucide/check-circle"
 import IconCircle from "~icons/lucide/circle"
 import IconFile from "~icons/lucide/file"
 import IconPlus from "~icons/lucide/plus"
-import IconSettings from "~icons/lucide/settings"
 import IconFileKey from "~icons/lucide/file-key"
 import IconFileBadge from "~icons/lucide/file-badge"
 
@@ -342,20 +281,15 @@ const store = useService(KernelInterceptorNativeStore)
 const settingsReady = ref(false)
 const loadError = ref(false)
 
-const selectedDomain = ref("*")
-const domainSettings = reactive<Record<string, any>>({})
-const showDomainModal = ref(false)
-const newDomain = ref("")
-const domains = ref<string[]>(store.getDomains())
+const requestSettings = ref(store.getSettings())
 const proxyURL = computed(() =>
-  proxyURLWithCredentials(domainSettings[selectedDomain.value]?.proxy)
+  proxyURLWithCredentials(requestSettings.value.proxy)
 )
 
 const showClientCertModal = ref(false)
 const showCACertModal = ref(false)
 const isClientCertIncomplete = computed(() => {
-  const client =
-    domainSettings[selectedDomain.value]?.security?.certificates?.client
+  const client = requestSettings.value.security?.certificates?.client
   if (!client) return false
 
   return client.kind === "pem"
@@ -374,22 +308,22 @@ const {
   async onPEMCertChange(file) {
     if (!file) return
 
+    const client = requestSettings.value.security?.certificates?.client
     const cert = {
       include: true,
       name: file.name,
       size: file.size,
-      lastModified: file.lastModified,
+      lastModified: new Date(file.lastModified).toISOString(),
       content: new Uint8Array(await file.arrayBuffer()),
     }
 
-    updateDomainSettings({
+    updateSettings({
       security: {
         certificates: {
           client: {
             kind: "pem",
             cert,
-            key: domainSettings[selectedDomain.value]?.security?.certificates
-              ?.client?.key,
+            key: client?.kind === "pem" ? client.key : undefined,
           },
         },
       },
@@ -398,22 +332,22 @@ const {
   async onPEMKeyChange(file) {
     if (!file) return
 
+    const client = requestSettings.value.security?.certificates?.client
     const key = {
       include: true,
       name: file.name,
       size: file.size,
-      lastModified: file.lastModified,
+      lastModified: new Date(file.lastModified).toISOString(),
       content: new Uint8Array(await file.arrayBuffer()),
     }
 
-    updateDomainSettings({
+    updateSettings({
       security: {
         certificates: {
           client: {
             kind: "pem",
             key,
-            cert: domainSettings[selectedDomain.value]?.security?.certificates
-              ?.client?.cert,
+            cert: client?.kind === "pem" ? client.cert : undefined,
           },
         },
       },
@@ -426,11 +360,11 @@ const {
       include: true,
       name: file.name,
       size: file.size,
-      lastModified: file.lastModified,
+      lastModified: new Date(file.lastModified).toISOString(),
       content: new Uint8Array(await file.arrayBuffer()),
     }
 
-    updateDomainSettings({
+    updateSettings({
       security: {
         certificates: {
           client: {
@@ -447,14 +381,13 @@ const {
       include: true,
       name: file.name,
       size: file.size,
-      lastModified: file.lastModified,
+      lastModified: new Date(file.lastModified).toISOString(),
       content: new Uint8Array(await file.arrayBuffer()),
     }
 
-    const currentCerts =
-      domainSettings[selectedDomain.value]?.security?.certificates?.ca || []
+    const currentCerts = requestSettings.value.security?.certificates?.ca ?? []
 
-    updateDomainSettings({
+    updateSettings({
       security: {
         certificates: {
           ca: [...currentCerts, cert],
@@ -464,82 +397,50 @@ const {
   },
 })
 
-function addDomain() {
-  if (newDomain.value) {
-    const domain = newDomain.value.toLowerCase()
-    store.saveDomainSettings(domain, { version: "v1" })
-    domains.value.push(domain)
-    newDomain.value = ""
-  }
-}
-
-function removeDomain(domain: string) {
-  store.clearDomainSettings(domain)
-  domains.value = domains.value.filter((d) => d !== domain)
-  if (selectedDomain.value === domain) {
-    selectedDomain.value = "*"
-  }
-}
-
-function selectDomain(domain: string) {
-  selectedDomain.value = domain
-  if (!domainSettings[domain]) {
-    const settings = store.getDomainSettings(domain)
-    domainSettings[domain] = settings
-  }
-  showDomainModal.value = false
-}
-
-function updateDomainSettings(newSettings: any) {
+function updateSettings(newSettings: Partial<InputRequestSettings>) {
   if (!settingsReady.value) return
-  const domain = selectedDomain.value
-  if (!domainSettings[domain]) {
-    domainSettings[domain] = { version: "v1" }
-  }
+  const currentSettings = requestSettings.value
 
-  const currentSettings = domainSettings[domain]
-
-  domainSettings[domain] = {
+  requestSettings.value = {
     ...currentSettings,
     ...newSettings,
     security: {
-      ...currentSettings?.security,
+      ...currentSettings.security,
       ...newSettings.security,
       certificates: {
-        ...currentSettings?.security?.certificates,
+        ...currentSettings.security?.certificates,
         ...newSettings.security?.certificates,
       },
     },
     options: {
-      ...currentSettings?.options,
+      ...currentSettings.options,
       ...newSettings.options,
     },
   }
 
-  store.saveDomainSettings(domain, domainSettings[domain])
+  void store.saveSettings(requestSettings.value)
 }
 
 function toggleVerifyHost() {
-  updateDomainSettings({
+  updateSettings({
     security: {
-      verifyHost: !domainSettings[selectedDomain.value]?.security?.verifyHost,
+      verifyHost: !requestSettings.value.security?.verifyHost,
     },
   })
 }
 
 function toggleVerifyPeer() {
-  updateDomainSettings({
+  updateSettings({
     security: {
-      verifyPeer: !domainSettings[selectedDomain.value]?.security?.verifyPeer,
+      verifyPeer: !requestSettings.value.security?.verifyPeer,
     },
   })
 }
 
 function toggleFollowRedirects() {
-  const currentValue =
-    domainSettings[selectedDomain.value]?.options?.followRedirects ?? true
+  const currentValue = requestSettings.value.options?.followRedirects ?? true
 
-  updateDomainSettings({
+  updateSettings({
     options: {
       followRedirects: !currentValue,
     },
@@ -547,26 +448,25 @@ function toggleFollowRedirects() {
 }
 
 function toggleProxy() {
-  updateDomainSettings({
-    proxy: domainSettings[selectedDomain.value]?.proxy
+  updateSettings({
+    proxy: requestSettings.value.proxy
       ? undefined
       : { url: "" },
   })
 }
 
 function updateProxyUrl(value: string) {
-  const current = domainSettings[selectedDomain.value]?.proxy
-  updateDomainSettings({
+  const current = requestSettings.value.proxy
+  updateSettings({
     proxy: { ...current, url: value, auth: undefined },
   })
 }
 
 function updatePFXPassword(value: string) {
-  const currentClient =
-    domainSettings[selectedDomain.value]?.security?.certificates?.client
+  const currentClient = requestSettings.value.security?.certificates?.client
   if (currentClient?.kind !== "pfx") return
 
-  updateDomainSettings({
+  updateSettings({
     security: {
       certificates: {
         client: {
@@ -579,15 +479,14 @@ function updatePFXPassword(value: string) {
 }
 
 function toggleCACertFromStore(index: number) {
-  const currentCerts =
-    domainSettings[selectedDomain.value]?.security?.certificates?.ca || []
+  const currentCerts = requestSettings.value.security?.certificates?.ca ?? []
   const newCerts = [...currentCerts]
   newCerts[index] = {
     ...newCerts[index],
     include: !newCerts[index].include,
   }
 
-  updateDomainSettings({
+  updateSettings({
     security: {
       certificates: {
         ca: newCerts,
@@ -597,12 +496,11 @@ function toggleCACertFromStore(index: number) {
 }
 
 function clearCACert(index: number) {
-  const currentCerts =
-    domainSettings[selectedDomain.value]?.security?.certificates?.ca || []
+  const currentCerts = requestSettings.value.security?.certificates?.ca ?? []
   const newCerts = [...currentCerts]
   newCerts.splice(index, 1)
 
-  updateDomainSettings({
+  updateSettings({
     security: {
       certificates: {
         ca: newCerts.length ? newCerts : undefined,
@@ -612,7 +510,7 @@ function clearCACert(index: number) {
 }
 
 function clearClientCerts() {
-  updateDomainSettings({
+  updateSettings({
     security: {
       certificates: {
         client: undefined,
@@ -624,8 +522,7 @@ function clearClientCerts() {
 onMounted(async () => {
   try {
     await store.whenReady()
-    domains.value = store.getDomains()
-    domainSettings["*"] = store.getDomainSettings("*")
+    requestSettings.value = store.getSettings()
     settingsReady.value = true
   } catch {
     loadError.value = true

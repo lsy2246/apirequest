@@ -12,8 +12,6 @@ import { HoppRESTHeaders, HoppRESTParams } from "./v/7"
 
 import { HoppRESTReqBody } from "./v/10/body"
 
-import { HoppRESTAuth } from "./v/15/auth"
-
 import { HoppRESTRequestResponses } from "../rest-request-response"
 import { generateUniqueRefId } from "../utils/collection"
 import V17_VERSION, { HoppRESTCurlOptions } from "./v/17"
@@ -81,7 +79,6 @@ export type HoppRESTRequest = InferredEntity<typeof HoppRESTRequest>
 const HoppRESTRequestEq = Eq.struct<HoppRESTRequest>({
   id: undefinedEq(S.Eq),
   v: S.Eq,
-  auth: lodashIsEqualEq,
   body: lodashIsEqualEq,
   endpoint: S.Eq,
   headers: mapThenEq(
@@ -135,10 +132,6 @@ export function getDefaultRESTRequest(): HoppRESTRequest {
     params: [],
     headers: [],
     method: "GET",
-    auth: {
-      authType: "inherit",
-      authActive: true,
-    },
     preRequestScript: "",
     testScript: "",
     body: {

@@ -2,6 +2,7 @@ import { HoppModule } from ".";
 import { ref, onMounted } from "vue";
 import { usePwaPrompt } from "@composables/pwa";
 import { registerSW } from "virtual:pwa-register";
+import { currentWorkbenchBuild } from "~/helpers/workbench-update";
 
 export type HoppPWARegistrationStatus =
   | { status: "NOT_INSTALLED" }
@@ -85,7 +86,7 @@ export default <HoppModule>{
   },
   onRootSetup() {
     onMounted(() => {
-      usePwaPrompt()
+      if (!currentWorkbenchBuild()) usePwaPrompt()
     })
   },
 }

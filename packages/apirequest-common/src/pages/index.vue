@@ -335,30 +335,31 @@ const currentTabID = computed({
     activeTabs.value.find((tab) => tab.id === tabs.currentTabID.value)?.id ??
     activeTabs.value[0]?.id ??
     "",
-  set: (id: string) => tabs.setActiveTab(id),
+  set: (id: string) => tabs.selectTabForNavigation(id),
 })
 
 watch(
   [requestWorkspace, currentTabID, pageActive, () => activeTabs.value.length],
-  ([workspace, id, active], _, onCleanup) => {
+  async ([workspace, id, active], _, onCleanup) => {
     if (!workspace || !id || !active) return
-    const frame = requestAnimationFrame(() => {
-      const strip = workspace.querySelector<HTMLElement>(
-        ".request-windows > .tabs > div:first-child"
-      )
-      const tab = strip?.querySelector<HTMLElement>("button.tab.active")
-      if (!strip?.clientWidth || tab?.id !== `removable-tab-${id}`) return
+    let cancelled = false
+    onCleanup(() => { cancelled = true })
+    // New windows register their tab heads on mount. Settle scrolling before paint.
+    await nextTick()
+    if (cancelled) return
+    const strip = workspace.querySelector<HTMLElement>(
+      ".request-windows > .tabs > div:first-child"
+    )
+    const tab = strip?.querySelector<HTMLElement>("button.tab.active")
+    if (!strip?.clientWidth || tab?.id !== `removable-tab-${id}`) return
 
-      const start = strip.getBoundingClientRect().left + strip.clientLeft
-      const bounds = tab.getBoundingClientRect()
-      const left = bounds.left - start
-      const right = bounds.right - start - strip.clientWidth
-      const shift =
-        left < 0 || bounds.width > strip.clientWidth ? left : Math.max(0, right)
-      // Settle the shared window's smooth reveal inside the horizontal strip.
-      strip.scrollTo({ left: strip.scrollLeft + shift, behavior: "instant" })
-    })
-    onCleanup(() => cancelAnimationFrame(frame))
+    const start = strip.getBoundingClientRect().left + strip.clientLeft
+    const bounds = tab.getBoundingClientRect()
+    const left = bounds.left - start
+    const right = bounds.right - start - strip.clientWidth
+    const shift =
+      left < 0 || bounds.width > strip.clientWidth ? left : Math.max(0, right)
+    strip.scrollTo({ left: strip.scrollLeft + shift, behavior: "instant" })
   },
   { flush: "post" }
 )

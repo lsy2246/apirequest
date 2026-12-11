@@ -691,7 +691,7 @@ const setAccessTokenInActiveContext = (
   const workspaceTab = workspaceTabsService.currentActiveTab.value
   if (!workspaceTab) return
   if (
-    "request" in workspaceTab.document &&
+    workspaceTab.document.type === "gql-request" &&
     workspaceTab.document.request &&
     workspaceTab.document.request.auth.authType === "oauth-2" &&
     accessToken
@@ -701,7 +701,7 @@ const setAccessTokenInActiveContext = (
 
   if (
     refreshToken &&
-    "request" in workspaceTab.document &&
+    workspaceTab.document.type === "gql-request" &&
     workspaceTab.document.request &&
     workspaceTab.document.request.auth.authType === "oauth-2"
   ) {

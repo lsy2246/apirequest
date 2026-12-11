@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use regex::Regex;
 use std::collections::HashMap;
 
-pub const MAX_BYTES: usize = 10 * 1024 * 1024;
+const MAX_RULE_FILE_BYTES: usize = 10 * 1024 * 1024;
 const REGEX_INPUT_LIMIT_KIB: usize = 64;
 pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
@@ -397,11 +397,11 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
                     .decode(text(file, "data"))
                     .map_err(|_| bad("file data"))?;
                 check(
-                    data.len() <= MAX_BYTES && B64.encode(&data) == text(file, "data"),
+                    data.len() <= MAX_RULE_FILE_BYTES && B64.encode(&data) == text(file, "data"),
                     "file size",
                 )?;
                 file_bytes += data.len();
-                check(file_bytes <= 2 * MAX_BYTES, "files exceed 20 MiB")?;
+                check(file_bytes <= 2 * MAX_RULE_FILE_BYTES, "files exceed 20 MiB")?;
                 check(
                     matches!(text(file, "disposition"), "inline" | "attachment"),
                     "file disposition",

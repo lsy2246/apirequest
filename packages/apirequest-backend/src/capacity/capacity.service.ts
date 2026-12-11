@@ -24,6 +24,7 @@ const defaultValues = {
   relayConcurrency: 32,
   relayTimeoutSeconds: 120,
   relayBodyMiB: 32,
+  responsePreviewKiB: 256,
   collectionImportMiB: 50,
   configImportMiB: 90,
   detailBatchSize: 200,

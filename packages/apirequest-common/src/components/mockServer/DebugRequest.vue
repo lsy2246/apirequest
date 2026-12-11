@@ -89,10 +89,11 @@
       <h4>{{ t("mock_tools.trace") }}</h4>
       <MatchTrace :trace="result.trace"
     /></template>
-    <pre
-      v-if="response"
-      class="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-primaryLight p-3 text-tiny"
-      >{{ JSON.stringify(response, null, 2) }}</pre>
+    <div v-if="response" class="space-y-3">
+      <p>{{ t("response.status") }} {{ response.status }}</p>
+      <LogPayload :label="t('response.headers')" :value="response.headers" />
+      <MockResponseBody :value="response.body" :headers="response.headers" />
+    </div>
   </section>
 </template>
 <script setup lang="ts">
@@ -104,8 +105,11 @@ import {
   type MockRule,
   type MockTrace,
   type MockForward,
+  type MockHTTPResponse,
 } from "~/helpers/mockServer/rules"
 import MatchTrace from "./MatchTrace.vue"
+import LogPayload from "./LogPayload.vue"
+import MockResponseBody from "./MockResponseBody.vue"
 const props = defineProps<{
   serverID: string
   rules?: MockRule[]
@@ -129,7 +133,7 @@ const result = ref<{
     fallback: MockForward | null
     trace: MockTrace[]
   }>(),
-  response = ref<unknown>()
+  response = ref<MockHTTPResponse>()
 function request() {
   let parsed: unknown = body.value
   try {

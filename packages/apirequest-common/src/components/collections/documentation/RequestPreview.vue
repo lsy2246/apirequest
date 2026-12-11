@@ -55,7 +55,7 @@
         />
 
         <CollectionsDocumentationSectionsAuth
-          :auth="request?.auth"
+          :auth="(request as HoppGQLRequest).auth"
           :inherited-auth="inheritedProperties?.auth"
         />
 
@@ -92,11 +92,6 @@
             :eager="eagerCodeSample"
           />
         </slot>
-
-        <CollectionsDocumentationSectionsAuth
-          :auth="request?.auth"
-          :inherited-auth="inheritedProperties?.auth"
-        />
 
         <CollectionsDocumentationSectionsHeaders
           :headers="exampleHeaders"

@@ -1,3 +1,4 @@
+import { restRequestPayload } from 'src/rest-request-payload';
 import {
   BadRequestException,
   ConflictException,
@@ -188,6 +189,6 @@ export class WorkspaceIndexService {
         throw new NotFoundException('Request not found');
       rows.push(...found);
     }
-    return rows;
+    return rows.map((row) => ({ ...row, request: restRequestPayload(row.request) }));
   }
 }

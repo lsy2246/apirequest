@@ -1,3 +1,4 @@
+import { restRequestPayload } from 'src/rest-request-payload';
 import { ConflictException, Injectable } from '@nestjs/common';
 import { USER_COLL_DEST_SAME, USER_COLL_IS_PARENT_COLL, USER_COLL_NOT_FOUND, USER_COLL_NOT_SAME_TYPE, USER_COLL_NOT_SAME_USER, USER_COLL_REORDERING_FAILED, USER_COLL_SAME_NEXT_COLL, USER_COLL_SHORT_TITLE, USER_COLL_ALREADY_ROOT, USER_NOT_FOUND, USER_NOT_OWNER, USER_COLL_INVALID_JSON, USER_COLL_DATA_INVALID, USER_COLLECTION_CREATION_FAILED } from 'src/errors';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -1417,7 +1418,7 @@ export class UserCollectionService {
 
     const transformedRequests = requests.map((requestObj) => ({
       ...requestObj,
-      request: JSON.stringify(requestObj.request),
+      request: JSON.stringify(restRequestPayload(requestObj.request)),
     }));
 
     return E.right(<UserCollectionDuplicatedData>{

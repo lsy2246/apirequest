@@ -1,7 +1,7 @@
 <template>
   <HoppSmartModal
     dialog
-    :styles="mode === 'logs' ? 'sm:max-w-3xl' : 'sm:max-w-lg'"
+    :styles="mode === 'logs' ? 'mock-log-modal sm:max-w-3xl' : 'sm:max-w-lg'"
     :title="
       server.name +
       ' · ' +
@@ -10,7 +10,7 @@
     @close="$emit('close')"
   >
     <template #body>
-      <div class="mock-form min-w-0 space-y-4">
+      <div ref="formContent" class="mock-form min-w-0 space-y-4">
         <p v-if="error" role="alert" class="text-red-500">{{ error }}</p>
         <p v-if="notice" role="status" class="text-green-600">{{ notice }}</p>
         <form
@@ -57,16 +57,17 @@
               <input
                 v-model="search"
                 type="search"
-                :aria-label="t('action.search')"
-                :placeholder="t('action.search')"
+                :aria-label="t('mock_tools.search_log_page')"
+                :placeholder="t('mock_tools.search_log_page')"
                 class="mock-field min-w-0 flex-1"
               /><HoppButtonSecondary
                 :label="t('workbench_mcp.refresh')"
-                :disabled="busy"
-                @click="loadLogs(false)"
+                :disabled="busy || initialLoading"
+                :loading="refreshing"
+                @click="refreshLogs"
               /><HoppButtonSecondary
                 :label="t('mock_tools.clear_logs')"
-                :disabled="busy"
+                :disabled="busy || initialLoading"
                 @click="clearConfirm = true"
               />
             </div>
@@ -84,11 +85,23 @@
                 @click="clearConfirm = false"
               />
             </div>
+            <WorkbenchLoadingRows
+              v-if="initialLoading"
+              class="animate-pulse motion-reduce:animate-none"
+              :panel="false"
+              :rows="3"
+            />
             <p
-              v-if="!filtered.length"
+              v-else-if="logPage && !filtered.length"
               class="p-4 text-center text-secondaryLight"
             >
-              {{ t("mock_server.no_logs") }}
+              {{
+                t(
+                  logPage.entries.length
+                    ? "mock_tools.no_matching_logs"
+                    : "mock_server.no_logs"
+                )
+              }}
             </p>
             <article
               v-for="log in filtered"
@@ -128,12 +141,6 @@
                 </p>
               </button>
             </article>
-            <HoppButtonSecondary
-              v-if="hasMore"
-              :label="t('mock_tools.load_more')"
-              :disabled="busy"
-              @click="loadLogs(true)"
-            />
           </template>
           <section v-if="detail" class="mock-log-detail min-w-0 space-y-4">
             <header class="min-w-0 space-y-3">
@@ -232,9 +239,10 @@
                   :label="t('response.headers')"
                   :value="detail.responseHeaders"
                 />
-                <LogPayload
-                  :label="t('response.body')"
-                  :value="detail.responseBody ?? t('mock_tools.no_recording')"
+                <MockResponseBody
+                  :value="detail.responseBody"
+                  :headers="detail.responseHeaders"
+                  :incomplete="detail.mockMatch?.bodyTruncated"
                 />
               </div>
             </details>
@@ -246,31 +254,64 @@
               <summary>
                 {{ t("mock_tools.replay") }} · {{ t("mock_tools.response") }}
               </summary>
-              <LogPayload class="mt-3" :value="replayed" />
+              <div class="log-panel-content">
+                <p>{{ t("response.status") }} {{ replayed.status }}</p>
+                <LogPayload :label="t('response.headers')" :value="replayed.headers" />
+                <MockResponseBody :value="replayed.body" :headers="replayed.headers" />
+              </div>
             </details>
           </section>
         </section>
       </div>
     </template>
+    <template v-if="mode === 'logs'" #footer>
+      <nav
+        v-if="!detail && (pageIndex > 0 || logPage?.hasNext)"
+        :aria-label="t('mock_tools.logs')"
+        class="flex w-full items-center justify-between gap-2"
+      >
+        <HoppButtonSecondary
+          :label="t('workbench.previous_page')"
+          :disabled="busy || pageIndex === 0"
+          @click="loadLogs(pageIndex - 1)"
+        />
+        <span role="status" class="whitespace-nowrap text-tiny text-secondaryLight">
+          {{ t("workbench_mcp.page_number", { page: pageIndex + 1 }) }}
+        </span>
+        <HoppButtonSecondary
+          :label="t('workbench.next_page')"
+          :disabled="busy || !logPage?.hasNext"
+          @click="loadLogs(pageIndex + 1)"
+        />
+      </nav>
+    </template>
   </HoppSmartModal>
 </template>
 <script setup lang="ts">
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
-import { computed, onMounted, ref } from "vue"
+import { computed, nextTick, onMounted, ref } from "vue"
 import { useI18n } from "~/composables/i18n"
 import {
   mockRuleAPI,
   defaultForward,
   type RuleServer,
   type MockRuleState,
-  type MockRuleLog,
   type MockLogDetail,
   type MockRule,
+  type MockHTTPResponse,
 } from "~/helpers/mockServer/rules"
+import {
+  fetchMockLogPage,
+  forgetMockLogFirstPage,
+  prepareMockLogFirstPage,
+  type MockLogPage,
+} from "~/helpers/mockServer/logs"
+import WorkbenchLoadingRows from "~/components/workbench/LoadingRows.vue"
 import DebugRequest from "./DebugRequest.vue"
 import ForwardFields from "./ForwardFields.vue"
 import MatchTrace from "./MatchTrace.vue"
 import LogPayload from "./LogPayload.vue"
+import MockResponseBody from "./MockResponseBody.vue"
 const props = defineProps<{
   server: RuleServer
   initialPath?: string
@@ -281,6 +322,8 @@ const emit = defineEmits<{
   changed: []
   capture: [server: RuleServer, rule: MockRule]
 }>()
+const firstPage =
+  props.mode === "logs" ? prepareMockLogFirstPage(props.server.id) : undefined
 const t = useI18n(),
   busy = ref(false),
   error = ref(""),
@@ -289,14 +332,18 @@ const t = useI18n(),
   fallback = ref(false),
   recording = ref(false),
   forward = ref(defaultForward()),
-  logs = ref<MockRuleLog[]>([]),
-  hasMore = ref(false),
+  logPage = ref<MockLogPage>(firstPage?.data),
+  pageIndex = ref(0),
+  initialLoading = ref(!!firstPage && !firstPage.data),
+  refreshing = ref(false),
+  formContent = ref<HTMLElement>(),
   search = ref(""),
   detail = ref<MockLogDetail>(),
-  replayed = ref<unknown>(),
+  replayed = ref<MockHTTPResponse>(),
   clearConfirm = ref(false)
+let logListChanged = false
 const filtered = computed(() =>
-  logs.value.filter((v) =>
+  (logPage.value?.entries ?? []).filter((v) =>
     (v.requestMethod + " " + v.requestPath + " " + (v.mockMatch?.name || ""))
       .toLowerCase()
       .includes(search.value.toLowerCase())
@@ -322,17 +369,50 @@ async function fetchState() {
   recording.value = state.value?.options?.recording === true
 }
 onMounted(() => {
-  void run(() => (props.mode === "logs" ? fetchLogs(false) : fetchState()))
+  if (firstPage) void loadInitialLogs(firstPage.request)
+  else void run(fetchState)
 })
-async function fetchLogs(append: boolean) {
-  const page = await mockRuleAPI<MockRuleLog[]>(
-    `${props.server.id}/logs?skip=${append ? logs.value.length : 0}`
-  )
-  hasMore.value = page.length === 100
-  logs.value = append ? [...logs.value, ...page] : page
+async function loadInitialLogs(request: Promise<MockLogPage>) {
+  try {
+    const page = await request
+    if (!logListChanged) logPage.value = page
+  } catch (failure) {
+    if (!logPage.value) error.value = String(failure)
+  } finally {
+    initialLoading.value = false
+  }
 }
-function loadLogs(append: boolean) {
-  void run(() => fetchLogs(append))
+async function fetchLogs(index: number, refresh = false) {
+  logListChanged = true
+  const page =
+    index === 0
+      ? await prepareMockLogFirstPage(props.server.id, refresh).request
+      : await fetchMockLogPage(props.server.id, index)
+  if (!page.entries.length && index > 0) {
+    // Logs may have been cleared while this page was open.
+    if (logPage.value) logPage.value = { ...logPage.value, hasNext: false }
+    return
+  }
+  const changedPage = index !== pageIndex.value
+  logPage.value = page
+  pageIndex.value = index
+  if (changedPage) {
+    await nextTick()
+    formContent.value?.parentElement?.scrollTo({ top: 0 })
+  }
+}
+function loadLogs(index: number) {
+  void run(() => fetchLogs(index))
+}
+function refreshLogs() {
+  void run(async () => {
+    refreshing.value = true
+    try {
+      await fetchLogs(0, true)
+    } finally {
+      refreshing.value = false
+    }
+  })
 }
 function closeDetail() {
   detail.value = undefined
@@ -352,7 +432,7 @@ function replay() {
         `${props.server.id}/logs/${entry.id}/replay`,
         {}
       )
-      await fetchLogs(false)
+      await fetchLogs(0, true)
       emit("changed")
     })
 }
@@ -369,10 +449,12 @@ function capture() {
 }
 function clearLogs() {
   void run(async () => {
+    logListChanged = true
     await mockRuleAPI(`${props.server.id}/logs/clear`, {})
-    logs.value = []
+    forgetMockLogFirstPage(props.server.id)
+    logPage.value = { entries: [], hasNext: false }
+    pageIndex.value = 0
     detail.value = undefined
-    hasMore.value = false
     clearConfirm.value = false
   })
 }
@@ -401,6 +483,9 @@ function reset() {
 }
 </script>
 <style scoped>
+:global(.mock-log-modal > div:last-child:empty) {
+  display: none;
+}
 .log-request-line {
   @apply flex min-w-0 items-start gap-2;
 }

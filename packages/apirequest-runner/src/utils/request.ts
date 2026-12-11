@@ -1,3 +1,4 @@
+import { isGQLStubRequest } from "./gql-request";
 import { snapshotRequest } from "@apirequest/data";
 import {
   Environment,
@@ -320,7 +321,7 @@ export const processRequest =
       query: pairs(requestConfig.params ?? {}),
       body: requestConfig.data,
       mediaType: effectiveRequest.body.contentType,
-      auth: effectiveRequest.auth,
+      ...(isGQLStubRequest(effectiveRequest) ? { auth: effectiveRequest.auth } : {}),
     }, [...updatedEnvs.global, ...updatedEnvs.selected, ...(collectionVariables ?? []), ...request.requestVariables]);
     report.endpoint = report.requestSnapshot.address;
     params.onPrepared?.(report.requestSnapshot);
@@ -446,7 +447,7 @@ export const preProcessRequest = (
   collection: HoppCollection
 ): HoppRESTRequest => {
   const tempRequest = Object.assign({}, request);
-  const { headers: parentHeaders, auth: parentAuth } = collection;
+  const { headers: parentHeaders } = collection;
 
   if (!tempRequest.v) {
     tempRequest.v = RESTReqSchemaVersion;
@@ -482,12 +483,6 @@ export const preProcessRequest = (
   }
   if (!tempRequest.testScript) {
     tempRequest.testScript = "";
-  }
-
-  if (tempRequest.auth?.authType === "inherit") {
-    tempRequest.auth = parentAuth;
-  } else if (!tempRequest.auth) {
-    tempRequest.auth = { authActive: false, authType: "none" };
   }
 
   if (!tempRequest.body) {

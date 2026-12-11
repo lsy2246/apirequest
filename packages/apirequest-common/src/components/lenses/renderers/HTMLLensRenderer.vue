@@ -177,7 +177,7 @@ const filename = t("filename.lens", {
 })
 const { downloadIcon, downloadResponse } = useDownloadResponse(
   "text/html",
-  responseBodyText,
+  computed(() => props.response.body),
   `${filename}.html`
 )
 

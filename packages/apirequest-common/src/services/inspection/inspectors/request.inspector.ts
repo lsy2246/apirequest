@@ -59,30 +59,6 @@ export class RequestInspectorService extends Service implements Inspector {
       }),
     },
     {
-      matcher: (req) => (req.auth.authType === "digest" ? {} : null),
-      requires: { type: "auth", name: "digest" },
-      createInspection: () => ({
-        id: "digest-auth",
-        icon: markRaw(IconAlertTriangle),
-        text: { type: "text", text: this.t("inspections.auth.digest") },
-        severity: 2,
-        isApplicable: true,
-        locations: { type: "url" },
-      }),
-    },
-    {
-      matcher: (req) => (req.auth.authType === "hawk" ? {} : null),
-      requires: { type: "auth", name: "hawk" },
-      createInspection: () => ({
-        id: "hawk-auth",
-        icon: markRaw(IconAlertTriangle),
-        text: { type: "text", text: this.t("inspections.auth.hawk") },
-        severity: 2,
-        isApplicable: true,
-        locations: { type: "url" },
-      }),
-    },
-    {
       matcher: (req) => {
         const index = req.headers.findIndex((h) =>
           h.active !== false && h.key.toLowerCase() === "cookie"

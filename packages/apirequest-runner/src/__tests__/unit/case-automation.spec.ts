@@ -69,7 +69,7 @@ function input(cases: RequestCase[], config: Record<string, unknown> = {}) {
           id: "source",
           name: "Chat",
           endpoint,
-          auth: { authType: "bearer", authActive: true, token: "valid" },
+          headers: [{ key: "Authorization", value: "Bearer valid", active: true, description: "" }],
         },
       ],
     },

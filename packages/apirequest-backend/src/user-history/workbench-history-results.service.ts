@@ -1,3 +1,4 @@
+import { restRequestPayload } from 'src/rest-request-payload';
 import {
   BadRequestException,
   ConflictException,
@@ -255,7 +256,7 @@ export class WorkbenchHistoryResultsService {
       select: { id: true, reqType: true, executedOn: true, isStarred: true, request: true, responseMetadata: true },
     });
     if (!entry) throw new NotFoundException('History entry not found');
-    return entry;
+    return { ...entry, request: restRequestPayload(entry.request) };
   }
 
   async detail(uid: string, id: string) {
@@ -330,6 +331,7 @@ export class WorkbenchHistoryResultsService {
     ) {
       return {
         text: responseMetadata,
+        size: BigInt(Buffer.byteLength(responseMetadata)),
         contentType: 'application/json',
         name: 'response.json',
       };
@@ -342,6 +344,7 @@ export class WorkbenchHistoryResultsService {
       if (!attachment) throw new NotFoundException();
       return {
         path: join(this.root, result.id, attachment.id),
+        size: attachment.size,
         contentType: attachment.contentType,
         name: attachment.name,
       };
@@ -351,6 +354,7 @@ export class WorkbenchHistoryResultsService {
       contentType.split('/')[1]?.replace(/[^a-z\d]/gi, '') || 'bin';
     return {
       path: join(this.root, result.id, 'body'),
+      size: result.size,
       contentType,
       name: `response.${extension}`,
     };

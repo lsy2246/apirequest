@@ -33,14 +33,18 @@
     setParams: (params) => inputs.setRequestParams(params),
     removeParam: (key) => inputs.removeRequestParam(key),
     setBody: (body) => inputs.setRequestBody(body),
-    setAuth: (auth) => inputs.setRequestAuth(auth),
     // Request variables
     variables: {
       get: (key) => inputs.getRequestVariable(key),
       set: (key, value) => inputs.setRequestVariable(key, value),
     },
   }
-  ;["url", "method", "params", "headers", "body", "auth"].forEach((prop) => {
+  const readableProps = ["url", "method", "params", "headers", "body"]
+  if ("auth" in inputs.getRequestProps()) {
+    readableProps.push("auth")
+    requestProps.setAuth = (auth) => inputs.setRequestAuth(auth)
+  }
+  readableProps.forEach((prop) => {
     Object.defineProperty(requestProps, prop, {
       enumerable: true,
       configurable: false,

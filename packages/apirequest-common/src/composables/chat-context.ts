@@ -57,13 +57,6 @@ const serializeRequest = (req: HoppRESTRequest, mask: Mask): string => {
   if (headers.length) {
     lines.push("Headers:\n" + pairLines(headers, mask))
   }
-  if (
-    req.auth?.authType &&
-    req.auth.authType !== "none" &&
-    req.auth.authType !== "inherit"
-  ) {
-    lines.push(`Auth: ${req.auth.authType}`)
-  }
   const body = req.body
   if (
     body &&

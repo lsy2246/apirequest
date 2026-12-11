@@ -108,6 +108,11 @@ export const STORE_KEYS = {
 } as const
 
 export class PersistenceService extends Service {
+  private saveWorkspaceTabsForUpdate?: () => Promise<boolean>
+
+  public async saveBeforeWorkbenchUpdate() {
+    return (await this.saveWorkspaceTabsForUpdate?.()) ?? true
+  }
   public static readonly ID = "PERSISTENCE_SERVICE"
 
   // TODO: Consider swapping this with platform dependent `StoreLike` impl
@@ -754,12 +759,18 @@ export class PersistenceService extends Service {
       try {
         await write(newData)
         saveErrorShown = false
+        return true
       } catch (error) {
         pendingEdits = true
         console.error("Unable to save workspace tabs", error)
         if (!saveErrorShown) useToast().error("接口标签保存失败，请保留当前页面并检查浏览器存储。")
         saveErrorShown = true
+        return false
       }
+    }
+    this.saveWorkspaceTabsForUpdate = () => {
+      debounceTabEdits.cancel()
+      return persistTabs(this.workspaceTabsService.persistableTabState.value)
     }
     const flushTabs = () => {
       if (!pendingEdits) return

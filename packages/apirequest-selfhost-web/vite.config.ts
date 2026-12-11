@@ -418,6 +418,7 @@ export default defineConfig({
             .replace("{{nav-links}}", () => links)
 
           const bundle = context.bundle ?? {}
+          const entry = html.match(/<script\b[^>]*\bsrc="(\/assets\/index-[\w-]+\.js)"/i)?.[1]
           const pageAssets: Record<string, string[]> = {}
           for (const chunk of Object.values(bundle)) {
             if (chunk.type !== "chunk") continue
@@ -524,11 +525,19 @@ export default defineConfig({
           html = html.replace(/<link[^>]*rel="preload"[^>]*as="font"[^>]*>/g, "")
           return html
             .replace(/<html\b/i, "$& data-workbench-web")
+            .replace("</head>", () => entry ? `<meta name="apirequest-build" content="${entry}"></head>` : "</head>")
             .replace(/<link rel="stylesheet"([^>]*href="[^"]*\/assets\/[^"]+\.css"[^>]*)>/g, (link, attributes) =>
               `<link rel="stylesheet"${attributes} data-workbench-styles media="print" onload="this.media='all'"><noscript>${link}</noscript>`)
             .replace("</head>", () => `${preloadPage}${restoreTabs}<style id="workbench-startup-css">${navCSS}\n${startupCSS}</style></head>`)
             .replace('<div id="app"></div>', () => `<div id="app" inert></div>\n${startup}`)
         },
+      },
+      async writeBundle(options) {
+        if (nativeBuild || !options.dir) return
+        const html = await readFile(path.join(options.dir, "index.html"), "utf8")
+        const entry = html.match(/<meta name="apirequest-build" content="([^"]+)">/)?.[1]
+        if (!entry) throw new Error("Workbench build entry is missing")
+        await writeFile(path.join(options.dir, "frontend-version.json"), JSON.stringify({ entry }))
       },
     },
     {

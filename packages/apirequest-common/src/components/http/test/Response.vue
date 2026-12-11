@@ -21,12 +21,6 @@
         <span class="text-red-500">{{ doc.error }}</span>
       </span>
     </div>
-    <p
-      v-if="doc.reportResponse?.response?.bodyTruncated"
-      class="border-b border-divider p-3 text-secondaryLight"
-    >
-      {{ t("workbench.report_body_truncated") }}
-    </p>
     <pre
       v-if="
         doc.reportResponse?.errorDetails?.length ||
@@ -55,6 +49,7 @@
       :document="lensDocument"
       :is-editable="false"
       :is-test-runner="true"
+      :body-incomplete="doc.reportResponse?.response?.bodyTruncated"
       :show-response="showResponse"
       :tab-id="tabId"
     />

@@ -12,10 +12,6 @@ export const createBaseRequest = (
     headers: [],
     preRequestScript: "",
     testScript: "",
-    auth: {
-      authType: "inherit",
-      authActive: true,
-    },
     body: {
       contentType: null,
       body: null,

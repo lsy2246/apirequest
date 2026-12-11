@@ -67,11 +67,6 @@ describe("collection request definitions", () => {
     original._ref_id = "request-ref"
     original.description = "Keep this description"
     original.responses = { "200": [] }
-    original.auth = {
-      authActive: true,
-      authType: "bearer",
-      token: "<<stripeSecretKey>>",
-    }
     original.requestVariables = [
       { key: "customerId", value: "cus_123", active: true },
     ]
@@ -112,11 +107,6 @@ describe("collection request definitions", () => {
       _ref_id: "request-ref",
       description: "Keep this description",
       responses: { "200": [] },
-      auth: {
-        authActive: true,
-        authType: "bearer",
-        token: "<<stripeSecretKey>>",
-      },
       requestVariables: [{ key: "customerId", value: "cus_123", active: true }],
       headers: [
         {

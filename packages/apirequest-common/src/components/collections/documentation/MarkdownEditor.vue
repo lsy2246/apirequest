@@ -151,7 +151,8 @@ const handleBlur = () => {
 }
 
 // Watch for content changes to dynamically adjust textarea height
-watch(internalContent, () => {
+watch(internalContent, (value) => {
+  if (editMode.value) emit("update:modelValue", value)
   nextTick(() => {
     adjustTextareaHeight()
   })

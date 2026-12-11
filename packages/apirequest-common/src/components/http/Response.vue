@@ -5,6 +5,7 @@
       :is-embed="isEmbed"
       :is-loading="loading"
       :cancelled="doc.requestCancelled"
+      :started-at="doc.requestStartedAt"
       can-retry
       @retry="invokeAction('request.send-cancel')"
     />

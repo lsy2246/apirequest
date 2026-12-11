@@ -20,7 +20,6 @@ export async function requestAsCurl(request: HoppRESTRequest | HoppGQLRequest) {
       method: "POST",
       endpoint: request.url,
       headers: request.headers,
-      auth: request.auth,
       body: {
         contentType: "application/json",
         body: JSON.stringify({ query: request.query, variables }),

@@ -1,7 +1,6 @@
 <template>
-  <section class="workbench-panel p-5 sm:p-8" data-testid="service-capacity">
-    <h3 class="heading">服务容量</h3>
-    <p v-if="loading" class="mt-4 text-secondaryLight" role="status">
+  <section data-testid="service-capacity">
+    <p v-if="loading" class="text-secondaryLight" role="status">
       正在读取服务容量…
     </p>
     <p v-if="error" class="mt-4 text-red-500" role="alert">{{ error }}</p>
@@ -11,7 +10,7 @@
       label="重试"
       @click="load"
     />
-    <form v-if="view" class="mt-4 space-y-5" @submit.prevent="save">
+    <form v-if="view" class="space-y-5" @submit.prevent="save">
       <fieldset v-for="group in groups" :key="group.title" class="space-y-2">
         <legend class="mb-2 font-medium text-secondaryDark">
           {{ group.title }}
@@ -106,10 +105,11 @@ const groups = [
   },
   {
     title: "数据大小",
-    hint: "Web 转发会流式返回上游响应。单份 MCP 配置最高 99 MiB，受桥接接口的 100 MiB 输入容量约束。",
+    hint: "Web 转发会流式返回上游响应。调试页和历史记录的响应正文超过预览上限时可下载完整文件。单份 MCP 配置最高 99 MiB，受桥接接口的 100 MiB 输入容量约束。",
     fields: [
       ["detailBatchSize", "工作台接口详情批量大小", "条 / 批"],
       ["relayBodyMiB", "Web 转发请求正文上限", "MiB"],
+      ["responsePreviewKiB", "响应正文预览上限", "KiB"],
       ["collectionImportMiB", "集合导入 API 大小", "MiB"],
       ["configImportMiB", "配置包导入大小", "MiB"],
       ["jsonBodyMaxMiB", "普通 JSON 请求体", "MiB"],

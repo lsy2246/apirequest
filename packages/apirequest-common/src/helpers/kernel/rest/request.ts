@@ -3,22 +3,16 @@ import * as T from "fp-ts/Task";
 import * as O from "fp-ts/Option";
 import { pipe } from "fp-ts/function";
 
-import { Method, RelayRequest, ContentType, AuthType } from "@apirequest/kernel";
+import { Method, RelayRequest, ContentType } from "@apirequest/kernel";
 import { EffectiveHoppRESTRequest } from "~/helpers/utils/EffectiveURL";
 
-import { transformAuth, transformContent } from "~/helpers/kernel/common";
-import { defaultAuth } from "~/helpers/kernel/common/auth";
+import { transformContent } from "~/helpers/kernel/common";
 import { preProcessRelayRequest } from "~/helpers/functional/process-request";
 import { queryEncodingEnabled } from "~/helpers/rest/request-settings";
 import { filterActiveToRecord, filterActiveParams } from "~/helpers/functional/filter-active";
 
 export const RESTRequest = {
   async toRequest(request: EffectiveHoppRESTRequest): Promise<RelayRequest> {
-    const auth = await pipe(
-      transformAuth(request.auth),
-      TE.getOrElse(() => T.of<AuthType>(defaultAuth))
-    )()
-
     const content = await pipe(
       transformContent(request),
       TE.getOrElse(() => T.of<O.Option<ContentType>>(O.none)),
@@ -36,7 +30,6 @@ export const RESTRequest = {
         version: "HTTP/1.1",
         headers,
         params,
-        auth,
         content,
       },
       queryEncodingEnabled(request) ? "enable" : "disable"

@@ -8,7 +8,6 @@ import * as A from "fp-ts/Array";
 import { flow, pipe } from "fp-ts/function";
 import * as O from "fp-ts/Option";
 import parser from "yargs-parser/browser";
-import { getAuthObject } from "./sub_helpers/auth";
 import { getHeaders, recordToHoppHeaders } from "./sub_helpers/headers";
 import { getCookies } from "./sub_helpers/cookies";
 import { objHasArrayProperty, objHasProperty } from "~/helpers/functional/object";
@@ -51,8 +50,8 @@ export const parseCurlCommand = (curlCommand: string) => {
     parser(sanitizedCurlCommand, {
       // 这些开关没有参数，避免解析器把后面的请求地址当作选项值。
       boolean: curlFlagNames.flat(),
-      string: ["url", "output"],
-      alias: { output: "o" },
+      string: ["url", "output", "user"],
+      alias: { output: "o", user: "u" },
     }),
     extractedJSONData
   )
@@ -86,12 +85,7 @@ export const parseCurlCommand = (curlCommand: string) => {
   const headerObject = getHeaders(parsedArguments)
   const { headers } = headerObject
   let { rawContentType } = headerObject
-  const hoppHeaders = pipe(
-    headers,
-    O.fromPredicate(() => Object.keys(headers).length > 0),
-    O.map(recordToHoppHeaders),
-    O.getOrElse(() => defaultRESTReq.headers)
-  )
+  const hoppHeaders = recordToHoppHeaders(headers)
 
   const method = getMethod(parsedArguments)
   const cookies = getCookies(parsedArguments)
@@ -111,7 +105,20 @@ export const parseCurlCommand = (curlCommand: string) => {
   }
 
   const urlObject = getURLObject(parsedArguments)
-  const auth = getAuthObject(parsedArguments, headers, urlObject)
+  const userOption = Array.isArray(parsedArguments.user)
+    ? parsedArguments.user.at(-1)
+    : parsedArguments.user
+  const credentials = typeof userOption === "string"
+    ? userOption
+    : urlObject.username
+      ? `${decodeURIComponent(urlObject.username)}:${decodeURIComponent(urlObject.password)}`
+      : ""
+  if (credentials && !hoppHeaders.some(({ key }) => key.toLowerCase() === "authorization")) {
+    const pair = credentials.includes(":") ? credentials : `${credentials}:`
+    const bytes = new TextEncoder().encode(pair)
+    const encoded = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
+    hoppHeaders.push({ key: "Authorization", value: `Basic ${encoded}`, active: true, description: "" })
+  }
 
   let rawData: string | string[] = pipe(
     parsedArguments,
@@ -280,7 +287,6 @@ export const parseCurlCommand = (curlCommand: string) => {
     headers: hoppHeaders,
     preRequestScript: defaultRESTReq.preRequestScript,
     testScript: defaultRESTReq.testScript,
-    auth,
     body: finalBody,
     requestVariables: defaultRESTReq.requestVariables,
     responses: {},

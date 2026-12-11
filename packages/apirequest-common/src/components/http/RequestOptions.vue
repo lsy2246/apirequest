@@ -120,17 +120,16 @@ const HttpPreRequestScript = getRequestOptionComponent("preRequestScript")
 const HttpTests = getRequestOptionComponent("tests")
 const HttpRequestVariables = getRequestOptionComponent("requestVariables")
 
-const _VALID_OPTION_TABS = [
+const validOptionTabs = [
   "params",
   "bodyParams",
   "headers",
-  "authorization",
   "preRequestScript",
   "tests",
   "requestVariables",
 ] as const
 
-export type RESTOptionTabs = (typeof _VALID_OPTION_TABS)[number]
+export type RESTOptionTabs = (typeof validOptionTabs)[number]
 
 const t = useI18n()
 
@@ -267,6 +266,7 @@ const hasInheritedTestScripts = computed(() => {
 })
 
 defineActionHandler("request.open-tab", ({ tab }) => {
-  if (tab !== "authorization") selectedOptionTab.value = tab as RESTOptionTabs
+  const option = validOptionTabs.find((option) => option === tab)
+  if (option) selectOption(option)
 })
 </script>

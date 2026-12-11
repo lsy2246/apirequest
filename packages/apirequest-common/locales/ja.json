@@ -1,5 +1,12 @@
 {
   "history_results": {
+    "incomplete_body": "この記録にはレスポンスの一部のみが保存されています。完全なボディは利用できません。",
+    "copy_headers": "レスポンスヘッダーをコピー",
+    "preview_too_large": "ボディが {limit} KiB のプレビュー上限を超えています。ファイル全体をダウンロードしてください。",
+    "copy_body": "ボディをコピー",
+    "empty_body": "レスポンスボディは空です。",
+    "download_to_view": "ファイルをダウンロードしてレスポンス全体を確認できます。",
+    "open_request": "リクエストを開く",
     "automatic": "自動クリーンアップ",
     "cleaned": "レスポンス結果は削除されました。",
     "cleaned_report": "{count} 件の結果を削除しました（{size}）。",
@@ -21,7 +28,6 @@
     "older_than_days": "指定日数より前",
     "preview_cleanup": "削除対象を確認",
     "preview_report": "{count} 件が対象です。解放予定容量 {size}。",
-    "preview_truncated": "本文の一部を表示しています。全体はダウンロードできます。",
     "result_type": "結果の種類",
     "retention_days": "保持日数",
     "save_file": "コピーを保存",

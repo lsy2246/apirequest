@@ -14,11 +14,15 @@ import { getI18n } from "./i18n"
 import { completePageProgress, startPageProgress } from "./loadingbar"
 import { getService } from "./dioc"
 import { InitializationService } from "~/services/initialization.service"
+import { PersistenceService } from "~/services/persistence"
+import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
 import { prepareRemoteCollectionNavigation } from "~/helpers/remote-collections"
 import { workbenchNavigationItems } from "~/helpers/workbench-navigation-items"
 import { prepareRequestOption } from "~/helpers/request-option-components"
 import { prepareAutomationReports, prepareWorkbenchPage } from "~/helpers/workbench-page-data"
+import { checkWorkbenchVersion, configureWorkbenchUpdate, currentWorkbenchBuild, updateWorkbenchBeforeOpening } from "~/helpers/workbench-update"
 import type { WorkbenchReport } from "~/composables/workbenchReports"
+import { settingsStore } from "~/newstore/settings"
 
 declare module "vue-router" {
   interface RouteMeta {
@@ -68,6 +72,20 @@ export default <HoppModule>{
       routes,
     })
     const toast = useToast()
+    if (currentWorkbenchBuild()) {
+      configureWorkbenchUpdate({
+        blocked: () => {
+          const tabs = getService(WorkspaceTabsService)
+          return (location.pathname === "/" && !!tabs.getActiveTab()?.document.isDirty) ||
+            tabs.getTabs().some(({ document }) =>
+              (document.type === "request" && !!document.cancelFunction) ||
+              (document.type === "gql-request" && document.testResults === null) ||
+              (document.type === "test-runner" && ["running", "pausing", "paused"].includes(document.status))
+            )
+        },
+        flush: () => getService(PersistenceService).saveBeforeWorkbenchUpdate(),
+      })
+    }
     let pendingNavigation:
       | {
           to: RouteLocationNormalized
@@ -88,18 +106,21 @@ export default <HoppModule>{
       }
     }
 
-    function showNavigationError(to: RouteLocationNormalized) {
+    function showNavigationError(to: RouteLocationNormalized, updateBlocked = false) {
       if (pendingNavigation?.to !== to) return
 
       finishLoading()
       if (pendingNavigation.errorToast !== undefined) return
 
       const t = getI18n()
-      pendingNavigation.errorToast = toast.error(t("app.route_load_failed"), {
+      pendingNavigation.errorToast = toast.error(t(updateBlocked ? "app.update_blocked" : "app.route_load_failed"), {
         duration: Infinity,
         action: {
-          label: t("app.reload"),
-          onClick: () => window.location.reload(),
+          label: t(updateBlocked ? "action.retry" : "app.reload"),
+          onClick: () => {
+            if (updateBlocked) void router.push(to.fullPath)
+            else window.location.assign(to.fullPath)
+          },
         },
       })
     }
@@ -119,6 +140,13 @@ export default <HoppModule>{
       _isLoadingInitialRoute.value = isInitialRoute(from)
       if (to.path !== from.path) startPageProgress(500)
 
+      if (currentWorkbenchBuild() && !isInitialRoute(from)) {
+        const update = await updateWorkbenchBeforeOpening(to.fullPath, undefined, {
+          stillRequested: () => pendingNavigation?.to === to,
+        })
+        if (update === "updating" || pendingNavigation?.to !== to) return false
+      }
+
       const onBeforeRouteChangePromises: Promise<any>[] = []
       const automationOverview = to.path === "/automation" && !to.query.report && !to.query.run
 
@@ -130,10 +158,16 @@ export default <HoppModule>{
       }
 
       if (import.meta.env.VITE_WORKBENCH_WEB &&
-          ["/automation", "/mock", "/history", "/ai-access", "/capture"].includes(to.path) &&
+          ["/automation", "/mock", "/history", "/ai-access", "/capture", "/documentation"].includes(to.path) &&
           (to.path !== "/automation" || automationOverview)) {
-        const preparation = prepareWorkbenchPage(to.path, to.query)
-          ?.catch((error) => console.error("Unable to prepare page data", error))
+        const pageData = to.path === "/documentation"
+          ? getService(InitializationService).waitForRequestContext().then(() =>
+              settingsStore.value.ENABLE_EXPERIMENTAL_DOCUMENTATION
+                ? prepareWorkbenchPage(to.path, to.query)
+                : undefined
+            )
+          : prepareWorkbenchPage(to.path, to.query)
+        const preparation = pageData?.catch((error) => console.error("Unable to prepare page data", error))
         if (automationOverview || to.path === "/ai-access") {
           if (automationOverview && preparation) to.meta.automationReports = prepareAutomationReports()
           onBeforeRouteChangePromises.push(loadRouteLocation(to))
@@ -164,7 +198,6 @@ export default <HoppModule>{
         onBeforeRouteChangePromises.push(
           getService(InitializationService).ensureWorkspaceTabs().then(async () => {
             if (to.path !== "/") return
-            const { WorkspaceTabsService } = await import("~/services/tab/workspace-tabs")
             const document = getService(WorkspaceTabsService).currentActiveTab.value?.document
             if (document?.type === "request" &&
                 (!document.requestModePreference || document.requestModePreference === "debug"))
@@ -185,9 +218,14 @@ export default <HoppModule>{
       await Promise.all(onBeforeRouteChangePromises)
     })
 
-    router.onError((error, to) => {
+    router.onError(async (error, to) => {
       console.error(error)
-      showNavigationError(to)
+      if (pendingNavigation?.to !== to) return
+      const update = await updateWorkbenchBeforeOpening(to.fullPath, undefined, {
+        force: true,
+        stillRequested: () => pendingNavigation?.to === to,
+      })
+      if (update !== "updating") showNavigationError(to, update === "blocked")
     })
 
     // Instead of this a better architecture is for the router
@@ -211,6 +249,14 @@ export default <HoppModule>{
     })
 
     app.use(router)
+
+    if (currentWorkbenchBuild()) {
+      const checkWhenVisible = () => {
+        if (document.visibilityState === "visible") void checkWorkbenchVersion()
+      }
+      window.addEventListener("focus", checkWhenVisible)
+      document.addEventListener("visibilitychange", checkWhenVisible)
+    }
 
     HOPP_MODULES.forEach((mod) => mod.onRouterInit?.(app, router))
     platform.addedHoppModules?.forEach((mod) => mod.onRouterInit?.(app, router))

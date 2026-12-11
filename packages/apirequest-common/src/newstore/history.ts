@@ -63,7 +63,7 @@ export function makeGQLHistoryEntry(
 }
 
 export function translateToNewRESTHistory(
-  value: RESTHistoryEntry
+  value: Omit<RESTHistoryEntry, "request"> & { request: unknown }
 ): RESTHistoryEntry {
   if (value.v !== 1) throw new Error("Invalid current history entry")
   return { ...value, request: parseRESTRequest(value.request) }

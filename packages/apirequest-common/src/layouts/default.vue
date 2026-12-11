@@ -56,7 +56,7 @@
                     v-slot="{ Component, route }"
                     class="flex min-w-0 flex-1"
                   >
-                    <KeepAlive :max="6">
+                    <KeepAlive :max="retainedPages.size">
                       <component v-if="retainedPages.has(route.path)" :is="Component" :key="route.path" />
                     </KeepAlive>
                     <component v-if="!retainedPages.has(route.path)" :is="Component" />
@@ -127,7 +127,7 @@ import { SpotlightService } from "~/services/spotlight";
 import { UIExtensionService } from "~/services/ui-extension.service";
 
 const router = useRouter()
-const retainedPages = new Set(["/", "/history", "/ai-access", "/automation", "/mock", "/capture"])
+const retainedPages = new Set(["/", "/history", "/ai-access", "/automation", "/mock", "/capture", "/documentation"])
 const environmentManagerTarget = shallowRef<HTMLElement | null>(null)
 provide(environmentManagerTargetKey, environmentManagerTarget)
 // 顶栏移除后，实例公告仍由布局持有，避免丢失独立于导航的通知。

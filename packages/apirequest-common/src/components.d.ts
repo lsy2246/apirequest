@@ -163,7 +163,6 @@ declare module 'vue' {
     HoppSmartTree: typeof import('@apirequest/ui')['HoppSmartTree']
     HoppSmartWindow: typeof import('@apirequest/ui')['HoppSmartWindow']
     HoppSmartWindows: typeof import('@apirequest/ui')['HoppSmartWindows']
-    HttpAuthorization: typeof import('./components/http/Authorization.vue')['default']
     HttpAuthorizationApiKey: typeof import('./components/http/authorization/ApiKey.vue')['default']
     HttpAuthorizationAWSSign: typeof import('./components/http/authorization/AWSSign.vue')['default']
     HttpAuthorizationBasic: typeof import('./components/http/authorization/Basic.vue')['default']

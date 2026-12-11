@@ -584,7 +584,7 @@ export class TestRunnerService extends Service {
     sourceParentPath: number[] = [],
     folderPath: string[] = [],
     parentHeaders?: HoppRESTHeaders,
-    parentAuth?: HoppRESTRequest["auth"],
+    parentAuth?: HoppCollection["auth"],
     parentVariables: HoppCollection["variables"] = [],
     parentPreRequestScripts: string[] = [],
     parentTestScripts: string[] = [],
@@ -696,13 +696,13 @@ export class TestRunnerService extends Service {
         shareScopeID,
         request: {
           ...request,
-          auth:
-            request.auth.authType === "inherit" && request.auth.authActive
-              ? inheritedAuth
-              : request.auth,
-          headers: isGQLRequest(request)
-            ? request.headers
-            : [...inheritedHeaders, ...request.headers],
+          ...(isGQLRequest(request)
+            ? {
+                auth: request.auth.authType === "inherit" && request.auth.authActive
+                  ? inheritedAuth
+                  : request.auth,
+              }
+            : { headers: [...inheritedHeaders, ...request.headers] }),
         } as TestRunnerRequest,
         collection,
         folderPath,

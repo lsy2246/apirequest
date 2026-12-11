@@ -13,7 +13,6 @@ export function snapshotRESTRequest(
       query: request.effectiveFinalParams,
       body: request.effectiveFinalBody,
       mediaType: request.body.contentType,
-      auth: request.auth,
     },
     variables
   )

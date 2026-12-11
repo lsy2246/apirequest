@@ -228,6 +228,11 @@ export type MockLogDetail = MockRuleLog & {
   responseHeaders: Record<string, string>
   responseBody?: unknown
 }
+export type MockHTTPResponse = {
+  status: number
+  headers: Record<string, string | string[] | undefined>
+  body: unknown
+}
 export const defaultForward = (): MockForward => ({
   url: "",
   path: "",

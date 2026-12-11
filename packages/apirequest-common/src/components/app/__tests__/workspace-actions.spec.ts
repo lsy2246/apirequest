@@ -74,7 +74,7 @@ describe("workspace request copy action", () => {
     invokeAction("share.request", {
       request: {
         ...getDefaultRESTRequest(),
-        auth: { authType: "bearer", authActive: true, token: "secret" },
+        headers: [{ key: "Authorization", value: "Bearer secret", active: true, description: "" }],
       },
     })
 

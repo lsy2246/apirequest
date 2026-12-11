@@ -27,21 +27,6 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
     2
   )
 
-  const oauthAuth = {
-    authType: "oauth-2" as const,
-    authActive: true,
-    grantTypeInfo: {
-      authEndpoint: "<<mockUrl>>/oauth/authorize",
-      clientID: "",
-      grantType: "IMPLICIT" as const,
-      scopes: "write:pets read:pets",
-      token: "",
-      authRequestParams: [],
-      refreshRequestParams: [],
-    },
-    addTo: "HEADERS" as const,
-  }
-
   const requests: HoppRESTRequest[] = [
     // addPet request
     {
@@ -57,7 +42,6 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
         contentType: "application/json",
         body: petBody,
       },
-      auth: oauthAuth,
       requestVariables: [],
       responses: {},
       description: "",
@@ -76,7 +60,6 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
         contentType: "application/json",
         body: petBody,
       },
-      auth: oauthAuth,
       requestVariables: [],
       responses: {},
       description: "",
@@ -102,7 +85,6 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
         contentType: null,
         body: null,
       },
-      auth: oauthAuth,
       requestVariables: [],
       responses: {},
       description: "",
@@ -120,13 +102,6 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
       body: {
         contentType: null,
         body: null,
-      },
-      auth: {
-        authType: "api-key",
-        authActive: true,
-        key: "api_key",
-        value: "",
-        addTo: "HEADERS",
       },
       requestVariables: [],
       responses: {},
@@ -146,7 +121,6 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
         contentType: "application/x-www-form-urlencoded",
         body: "name=doggie&status=available",
       },
-      auth: oauthAuth,
       requestVariables: [],
       responses: {},
       description: "",
@@ -172,7 +146,6 @@ export function getExampleMockRequests(): HoppRESTRequest[] {
         contentType: null,
         body: null,
       },
-      auth: oauthAuth,
       requestVariables: [],
       responses: {},
       description: "",

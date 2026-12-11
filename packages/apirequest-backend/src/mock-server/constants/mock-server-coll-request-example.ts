@@ -20,20 +20,6 @@ export const mockServerCollRequestExample = (
           endpoint: baseEnv + '/v2/pet',
           params: [],
           headers: [],
-          auth: {
-            authType: 'oauth-2',
-            authActive: true,
-            grantTypeInfo: {
-              authEndpoint: baseEnv + '/oauth/authorize',
-              clientID: '',
-              grantType: 'IMPLICIT',
-              scopes: 'write:pets read:pets',
-              token: '',
-              authRequestParams: [],
-              refreshRequestParams: [],
-            },
-            addTo: 'HEADERS',
-          },
           body: {
             contentType: 'application/json',
             body: '{\n\t"id": 1,\n\t"category": {\n\t\t"id": 1,\n\t\t"name": "string"\n\t},\n\t"name": "doggie",\n\t"photoUrls": [\n\t\t"string"\n\t],\n\t"tags": [],\n\t"status": "available"\n}',
@@ -58,20 +44,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'addPet',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: 'application/json',
                   body: '{\n\t"id": 1,\n\t"category": {\n\t\t"id": 1,\n\t\t"name": "string"\n\t},\n\t"name": "doggie",\n\t"photoUrls": [\n\t\t"string"\n\t],\n\t"tags": [],\n\t"status": "available"\n}',
@@ -93,20 +65,6 @@ export const mockServerCollRequestExample = (
           endpoint: baseEnv + '/v2/pet',
           params: [],
           headers: [],
-          auth: {
-            authType: 'oauth-2',
-            authActive: true,
-            grantTypeInfo: {
-              authEndpoint: baseEnv + '/oauth/authorize',
-              clientID: '',
-              grantType: 'IMPLICIT',
-              scopes: 'write:pets read:pets',
-              token: '',
-              authRequestParams: [],
-              refreshRequestParams: [],
-            },
-            addTo: 'HEADERS',
-          },
           body: {
             contentType: 'application/json',
             body: '{\n\t"id": 1,\n\t"category": {\n\t\t"id": 1,\n\t\t"name": "string"\n\t},\n\t"name": "doggie",\n\t"photoUrls": [\n\t\t"string"\n\t],\n\t"tags": [],\n\t"status": "available"\n}',
@@ -131,20 +89,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'updatePet',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: 'application/json',
                   body: '{\n\t"id": 1,\n\t"category": {\n\t\t"id": 1,\n\t\t"name": "string"\n\t},\n\t"name": "doggie",\n\t"photoUrls": [\n\t\t"string"\n\t],\n\t"tags": [],\n\t"status": "available"\n}',
@@ -172,20 +116,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'updatePet',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: 'application/json',
                   body: '{\n\t"id": 1,\n\t"category": {\n\t\t"id": 1,\n\t\t"name": "string"\n\t},\n\t"name": "doggie",\n\t"photoUrls": [\n\t\t"string"\n\t],\n\t"tags": [],\n\t"status": "available"\n}',
@@ -213,20 +143,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'updatePet',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: 'application/json',
                   body: '{\n\t"id": 1,\n\t"category": {\n\t\t"id": 1,\n\t\t"name": "string"\n\t},\n\t"name": "doggie",\n\t"photoUrls": [\n\t\t"string"\n\t],\n\t"tags": [],\n\t"status": "available"\n}',
@@ -256,20 +172,6 @@ export const mockServerCollRequestExample = (
             },
           ],
           headers: [],
-          auth: {
-            authType: 'oauth-2',
-            authActive: true,
-            grantTypeInfo: {
-              authEndpoint: baseEnv + '/oauth/authorize',
-              clientID: '',
-              grantType: 'IMPLICIT',
-              scopes: 'write:pets read:pets',
-              token: '',
-              authRequestParams: [],
-              refreshRequestParams: [],
-            },
-            addTo: 'HEADERS',
-          },
           body: {
             contentType: null,
             body: null,
@@ -294,20 +196,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'findPetsByStatus',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: null,
                   body: null,
@@ -343,20 +231,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'findPetsByStatus',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: null,
                   body: null,
@@ -386,13 +260,6 @@ export const mockServerCollRequestExample = (
           endpoint: baseEnv + '/v2/pet/<<petId>>',
           params: [],
           headers: [],
-          auth: {
-            authType: 'api-key',
-            addTo: 'HEADERS',
-            authActive: true,
-            key: 'api_key',
-            value: '',
-          },
           body: {
             contentType: null,
             body: null,
@@ -423,13 +290,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'getPetById',
-                auth: {
-                  authType: 'api-key',
-                  addTo: 'HEADERS',
-                  authActive: true,
-                  key: 'api_key',
-                  value: '',
-                },
                 body: {
                   contentType: null,
                   body: null,
@@ -463,13 +323,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'getPetById',
-                auth: {
-                  authType: 'api-key',
-                  addTo: 'HEADERS',
-                  authActive: true,
-                  key: 'api_key',
-                  value: '',
-                },
                 body: {
                   contentType: null,
                   body: null,
@@ -503,13 +356,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'getPetById',
-                auth: {
-                  authType: 'api-key',
-                  addTo: 'HEADERS',
-                  authActive: true,
-                  key: 'api_key',
-                  value: '',
-                },
                 body: {
                   contentType: null,
                   body: null,
@@ -537,20 +383,6 @@ export const mockServerCollRequestExample = (
           endpoint: baseEnv + '/v2/pet/<<petId>>',
           params: [],
           headers: [],
-          auth: {
-            authType: 'oauth-2',
-            authActive: true,
-            grantTypeInfo: {
-              authEndpoint: baseEnv + '/oauth/authorize',
-              clientID: '',
-              grantType: 'IMPLICIT',
-              scopes: 'write:pets read:pets',
-              token: '',
-              authRequestParams: [],
-              refreshRequestParams: [],
-            },
-            addTo: 'HEADERS',
-          },
           body: {
             contentType: 'application/x-www-form-urlencoded',
             body: 'name: \nstatus: ',
@@ -581,20 +413,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'updatePetWithForm',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: 'application/x-www-form-urlencoded',
                   body: 'name: \nstatus: ',
@@ -629,20 +447,6 @@ export const mockServerCollRequestExample = (
               description: '',
             },
           ],
-          auth: {
-            authType: 'oauth-2',
-            authActive: true,
-            grantTypeInfo: {
-              authEndpoint: baseEnv + '/oauth/authorize',
-              clientID: '',
-              grantType: 'IMPLICIT',
-              scopes: 'write:pets read:pets',
-              token: '',
-              authRequestParams: [],
-              refreshRequestParams: [],
-            },
-            addTo: 'HEADERS',
-          },
           body: {
             contentType: null,
             body: null,
@@ -673,20 +477,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'deletePet',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: null,
                   body: null,
@@ -727,20 +517,6 @@ export const mockServerCollRequestExample = (
               originalRequest: {
                 v: '6',
                 name: 'deletePet',
-                auth: {
-                  authType: 'oauth-2',
-                  authActive: true,
-                  grantTypeInfo: {
-                    authEndpoint: baseEnv + '/oauth/authorize',
-                    clientID: '',
-                    grantType: 'IMPLICIT',
-                    scopes: 'write:pets read:pets',
-                    token: '',
-                    authRequestParams: [],
-                    refreshRequestParams: [],
-                  },
-                  addTo: 'HEADERS',
-                },
                 body: {
                   contentType: null,
                   body: null,

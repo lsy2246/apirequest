@@ -185,7 +185,7 @@ export class NativeKernelInterceptorService
       // one from their responses. Without that, a stale or blank
       // `access_token` cookie was read in preference to the bearer token
       // and desktop login stalled. Read from the original request because
-      // `completeRequest` rebuilds `meta` from domain settings.
+      // `completeRequest` rebuilds `meta` from the saved request settings.
       const useCookieJar = request.meta?.options?.cookies !== false
       if (useCookieJar) {
         await this.cookieJar.applyCookiesToRequest(effectiveRequest)

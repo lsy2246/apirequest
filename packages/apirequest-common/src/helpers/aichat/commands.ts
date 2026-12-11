@@ -449,11 +449,14 @@ export function runChatCommand(
     )
     if (m) {
       if (!req) return NEED_REQUEST
-      req.auth = { authActive: true, authType: "bearer", token: m[1] }
+      req.headers = [
+        ...req.headers.filter((header) => header.key.toLowerCase() !== "authorization"),
+        { key: "Authorization", value: `Bearer ${m[1]}`, active: true, description: "" },
+      ]
       return {
         handled: true,
         changed: true,
-        reply: "✓ Set Bearer token authentication.",
+        reply: "✓ Set the Authorization header.",
       }
     }
   }
@@ -620,11 +623,14 @@ export function applyToolCall(
           changed: false,
           reply: "No token was provided.",
         }
-      req.auth = { authActive: true, authType: "bearer", token }
+      req.headers = [
+        ...req.headers.filter((header) => header.key.toLowerCase() !== "authorization"),
+        { key: "Authorization", value: `Bearer ${token}`, active: true, description: "" },
+      ]
       return {
         handled: true,
         changed: true,
-        reply: "✓ Set Bearer token authentication.",
+        reply: "✓ Set the Authorization header.",
       }
     }
 
@@ -861,11 +867,14 @@ export function applyGQLToolCall(
           changed: false,
           reply: "No token was provided.",
         }
-      req.auth = { authActive: true, authType: "bearer", token }
+      req.headers = [
+        ...req.headers.filter((header) => header.key.toLowerCase() !== "authorization"),
+        { key: "Authorization", value: `Bearer ${token}`, active: true, description: "" },
+      ]
       return {
         handled: true,
         changed: true,
-        reply: "✓ Set Bearer token authentication.",
+        reply: "✓ Set the Authorization header.",
       }
     }
 

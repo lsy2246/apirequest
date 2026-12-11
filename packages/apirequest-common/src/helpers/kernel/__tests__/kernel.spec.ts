@@ -16,7 +16,6 @@ describe("GraphQL Response Transformation", () => {
     headers: [],
     query: "",
     variables: "",
-    auth: { authType: "none", authActive: true },
     operationName: "TestQuery",
     operationType: "query",
   }
@@ -139,10 +138,10 @@ describe("GraphQL Request Transformation", () => {
     v: 10,
     name: "Test Query",
     url: "https://api.example.com/graphql",
+    auth: { authType: "none", authActive: true },
     headers: [],
     query: "",
     variables: "",
-    auth: { authType: "none", authActive: true },
     description: null,
     responses: {},
     preRequestScript: "",
@@ -162,7 +161,6 @@ describe("GraphQL Request Transformation", () => {
       method: "POST",
       version: "HTTP/1.1",
       headers: { "content-type": "application/json" },
-      auth: { kind: "none" },
       content: {
         kind: "json",
         content: { query: "query { hello }", variables: undefined },
@@ -247,8 +245,7 @@ describe("REST Response Transformation", () => {
       headers: [],
       preRequestScript: "",
       testScript: "",
-      auth: { authType: "none", authActive: true },
-      body: { contentType: null, body: null },
+        body: { contentType: null, body: null },
       requestVariables: [],
       responses: {},
     }
@@ -283,8 +280,7 @@ describe("REST Response Transformation", () => {
       headers: [],
       preRequestScript: "",
       testScript: "",
-      auth: { authType: "none", authActive: true },
-      body: { contentType: null, body: null },
+        body: { contentType: null, body: null },
       requestVariables: [],
       responses: {},
     }
@@ -313,7 +309,6 @@ describe("REST Request Transformation", () => {
     headers: [],
     preRequestScript: "",
     testScript: "",
-    auth: { authType: "none", authActive: true },
     body: { contentType: null, body: null },
     requestVariables: [],
     responses: {},
@@ -331,27 +326,26 @@ describe("REST Request Transformation", () => {
       method: "GET",
       headers: {},
       params: {},
-      auth: { kind: "none" },
     })
   })
 
-  it("includes auth parameters when basic auth is active", async () => {
-    const request: EffectiveHoppRESTRequest = {
+  it("sends explicit headers without applying saved REST authorization", async () => {
+    const request = {
       ...baseEffectiveRequest,
       auth: {
-        authType: "basic",
+        authType: "basic" as const,
         authActive: true,
         username: "testuser",
         password: "testpass",
       },
+      effectiveFinalHeaders: [
+        { key: "Authorization", value: "Bearer explicit", active: true, description: "" },
+      ],
     }
 
     const result = await RESTRequest.toRequest(request)
 
-    expect(result.auth).toMatchObject({
-      kind: "basic",
-      username: "testuser",
-      password: "testpass",
-    })
+    expect(result).not.toHaveProperty("auth")
+    expect(result.headers).toEqual({ Authorization: "Bearer explicit" })
   })
 })

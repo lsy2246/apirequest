@@ -157,7 +157,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue"
+import { onActivated, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from "vue"
 import type {
   Publication,
   PublicationDetails,
@@ -168,6 +168,7 @@ import { useI18n } from "~/composables/i18n"
 import { useDocumentationVisibility } from "~/composables/documentationVisibility"
 import { useToast } from "~/composables/toast"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
+import { takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 import IconBook from "~icons/lucide/book-open"
 import IconPlus from "~icons/lucide/plus"
 import PublicationEditor from "./PublicationEditor.vue"
@@ -180,7 +181,8 @@ const t = useI18n()
 const toast = useToast()
 const { copy } = useClipboard()
 const { isDocumentationVisible } = useDocumentationVisibility()
-const publications = shallowRef<Publication[]>()
+const initialPublications = takeWorkbenchPageData("/documentation")
+const publications = shallowRef<Publication[]>(initialPublications)
 const error = ref("")
 const editor = shallowRef<{
   scope: PublicationFolder
@@ -281,6 +283,18 @@ onBeforeUnmount(() => {
   clearPreparedEditor()
 })
 
+let returning = false
+onDeactivated(() => {
+  returning = true
+  listRequest?.abort()
+  clearPreparedEditor()
+  editor.value = undefined
+  deleteTarget.value = undefined
+})
+onActivated(() => {
+  if (returning && isDocumentationVisible.value) void loadPublications()
+})
+
 async function loadPublications() {
   listRequest?.abort()
   const request = new AbortController()
@@ -368,9 +382,10 @@ async function deletePublication() {
 
 watch(
   isDocumentationVisible,
-  (visible) => {
+  (visible, previouslyVisible) => {
     if (visible) {
-      void loadPublications()
+      if (!initialPublications || previouslyVisible !== undefined) void loadPublications()
+      else if (initialPublications[0]) prepareSettings(initialPublications[0].id)
       void prepareScope()
     } else {
       listRequest?.abort()

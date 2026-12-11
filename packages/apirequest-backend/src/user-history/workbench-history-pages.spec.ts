@@ -43,9 +43,10 @@ describe('history summary pages', () => {
   });
 
   it('only reads a full entry belonging to the authenticated owner', async () => {
-    const row = { id: 'a', request: { headers: [{ key: 'x-test', value: 'original' }] }, responseMetadata: { statusCode: 200 } };
+    const request = { endpoint: '/test', headers: [{ key: 'x-test', value: 'original' }] };
+    const row = { id: 'a', request: { ...request, auth: { authType: 'bearer', token: 'old' } }, responseMetadata: { statusCode: 200 } };
     prisma.userHistory.findFirst.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
-    await expect(service.historyEntry('owner', 'a')).resolves.toBe(row);
+    await expect(service.historyEntry('owner', 'a')).resolves.toEqual({ ...row, request });
     expect(prisma.userHistory.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'a', userUid: 'owner' } }));
     await expect(service.historyEntry('other', 'a')).rejects.toThrow(NotFoundException);
   });

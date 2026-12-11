@@ -1948,7 +1948,9 @@
   Object.freeze(hoppResponse)
   // Immutable getters under the `request` namespace
   const requestProps = {}
-  ;["url", "method", "params", "headers", "body", "auth"].forEach((prop) => {
+  const readableProps = ["url", "method", "params", "headers", "body"]
+  if ("auth" in inputs.getRequestProps()) readableProps.push("auth")
+  readableProps.forEach((prop) => {
     Object.defineProperty(requestProps, prop, {
       enumerable: true,
       configurable: false,

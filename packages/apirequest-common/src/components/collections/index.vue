@@ -1142,7 +1142,6 @@ const onAddExample = async () => {
     headers: request.headers,
     params: request.params,
     body: request.body,
-    auth: request.auth,
     requestVariables: request.requestVariables,
   })
   // Create a new example response with default values and original request

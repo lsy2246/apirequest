@@ -1,3 +1,4 @@
+import { restRequestPayload } from 'src/rest-request-payload';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { PubSubService } from '../pubsub/pubsub.service';
@@ -32,7 +33,7 @@ export class UserRequestService {
     return {
       ...dbRequest,
       type: ReqType[dbRequest.type],
-      request: JSON.stringify(dbRequest.request),
+      request: JSON.stringify(restRequestPayload(dbRequest.request)),
     };
   }
 
@@ -151,7 +152,7 @@ export class UserRequestService {
             data: {
               collectionID,
               title,
-              request: jsonRequest.right,
+              request: restRequestPayload(jsonRequest.right),
               type: ReqType[type],
               orderIndex: lastUserRequest ? lastUserRequest.orderIndex + 1 : 1,
               userUid: user.uid,
@@ -199,7 +200,7 @@ export class UserRequestService {
       const jsonRequestE = stringToJson(request);
       if (E.isLeft(jsonRequestE)) return E.left(jsonRequestE.left);
       this.assertRequestLoaded(jsonRequestE.right);
-      jsonRequest = jsonRequestE.right;
+      jsonRequest = restRequestPayload(jsonRequestE.right);
     }
 
     const updatedRequest = await this.prisma.userRequest.update({

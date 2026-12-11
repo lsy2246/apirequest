@@ -250,9 +250,10 @@ export type HoppRequestDocument = {
    */
   inheritedProperties?: HoppInheritedProperty
 
-  /**
-   * The function responsible for cancelling the tab request call
-   */
+  /** Start time of the in-flight run, on the performance clock. */
+  requestStartedAt?: number
+
+  /** Cancels the in-flight run. */
   cancelFunction?: () => void
 }
 

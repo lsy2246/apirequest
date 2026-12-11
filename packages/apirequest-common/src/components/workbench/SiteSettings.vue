@@ -1,7 +1,6 @@
 <template>
-  <section class="workbench-panel p-5 sm:p-8" data-testid="site-settings">
-    <h3 class="heading">{{ t("site_settings.title") }}</h3>
-    <p class="mt-2 text-secondaryLight">{{ t("site_settings.help") }}</p>
+  <section data-testid="site-settings">
+    <p class="text-secondaryLight">{{ t("site_settings.help") }}</p>
     <p v-if="loading" class="mt-4" role="status">{{ t("state.loading") }}</p>
     <form
       v-else-if="!loadFailed"

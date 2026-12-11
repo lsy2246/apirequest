@@ -184,6 +184,7 @@
 import { v4 as uuidV4 } from "uuid"
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue"
+import { useWorkbenchUpdateBlocker } from "~/helpers/workbench-update"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import { useService } from "dioc/vue"
@@ -244,6 +245,7 @@ const config = reactive<LoadTestConfig>({
 })
 const running = ref(false)
 const preparing = ref(false)
+useWorkbenchUpdateBlocker(() => running.value || preparing.value)
 const confirming = ref(false)
 const confirmedTarget = ref("")
 const report = shallowRef<LoadTestReport>()

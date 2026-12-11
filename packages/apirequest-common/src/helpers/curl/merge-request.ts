@@ -10,7 +10,6 @@ export function mergeCurlRequest(
     ...current,
     endpoint: imported.endpoint,
     method: imported.method,
-    auth: imported.auth,
     body: imported.body,
     curlOptions: imported.curlOptions,
     params: imported.params.map((param) => ({

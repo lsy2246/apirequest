@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { RESTReqSchemaVersion } from "@apirequest/data";
+import { getDefaultGQLRequest, getDefaultRESTRequest, RESTReqSchemaVersion } from "@apirequest/data";
+import { prepareWorkbenchRequest } from "../../workbench-script";
 import { collectionsRunner } from "../../utils/collections";
 vi.mock("../../utils/collections", () => ({
   collectionsRunner: vi.fn(async () => []),
@@ -9,6 +10,34 @@ import {
   runWorkbenchAutomation,
   type WorkbenchRecovery,
 } from "../../workbench";
+
+it("uses explicit REST credentials and keeps GraphQL authorization enabled", async () => {
+  const endpoint = "http://127.0.0.1:3188/probe";
+  const run = {
+    envs: { selected: [], global: [] },
+    ancestorPre: [],
+    ancestorPost: [],
+    variables: [],
+  };
+  const bearer = { authType: "bearer", authActive: true, token: "generated" } as const;
+  const rest = { ...getDefaultRESTRequest(), endpoint, auth: bearer };
+  const prepare = (draft: Parameters<typeof prepareWorkbenchRequest>[0]["draft"]) =>
+    prepareWorkbenchRequest({ ...run, draft }, new AbortController().signal);
+
+  const result = await prepare(rest);
+  expect(result).toMatchObject({ _tag: "Right" });
+  expect(result._tag === "Right" && result.right.relay.headers.authorization).toBeUndefined();
+
+  const query = await prepare({
+    ...rest,
+    auth: { authType: "api-key", authActive: true, key: "legacy", value: "ignored", addTo: "QUERY_PARAMS" },
+    headers: [{ key: "Authorization", value: "Bearer explicit", active: true, description: "" }],
+  });
+  expect(query).toMatchObject({ right: { relay: { url: endpoint, headers: { authorization: "Bearer explicit" } } } });
+
+  const gql = await prepare({ ...getDefaultGQLRequest(), url: endpoint, query: "{ ping }", auth: bearer });
+  expect(gql).toMatchObject({ right: { relay: { headers: { authorization: "Bearer generated" } } } });
+});
 
 describe("runWorkbenchAutomation", () => {
   it("disables scripts at every collection and request level without mutating the saved tree", async () => {

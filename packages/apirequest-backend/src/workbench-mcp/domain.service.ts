@@ -1,3 +1,4 @@
+import { restRequestPayload } from 'src/rest-request-payload';
 import { workbenchEvents } from '../workbench-events';
 import {
   BadRequestException,
@@ -130,7 +131,7 @@ export class McpDomainService {
       where: { ...this.where(kind, uid), id },
     });
     if (!row) throw new NotFoundException('Configuration not found');
-    return this.clean(row);
+    return this.clean(kind === 'request' ? { ...row, request: restRequestPayload(row.request) } : row);
   }
   // 删除目录的预览包含整棵受影响子树，审批期间新增接口也会导致版本冲突。
   async before(change: Change, uid: string) {

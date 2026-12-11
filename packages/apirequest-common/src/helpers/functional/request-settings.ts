@@ -3,7 +3,7 @@ import * as O from "fp-ts/Option"
 import * as E from "fp-ts/Either"
 import { StoreFile, RelayRequest } from "@apirequest/kernel"
 
-export type InputDomainSetting = {
+export type InputRequestSettings = {
   version: "v1"
   security?: {
     certificates?: {
@@ -55,7 +55,7 @@ export type InputDomainSetting = {
 }
 
 export function proxyURLWithCredentials(
-  proxy?: InputDomainSetting["proxy"]
+  proxy?: InputRequestSettings["proxy"]
 ): string {
   if (!proxy) return ""
   if (!proxy.auth) return proxy.url
@@ -149,7 +149,7 @@ const convertCaCerts = (certs?: StoreFile[]): O.Option<Uint8Array[]> =>
   )
 
 const convertSecurity = (
-  security?: InputDomainSetting["security"]
+  security?: InputRequestSettings["security"]
 ): O.Option<Pick<RelayRequest, "proxy" | "security">["security"]> =>
   pipe(
     O.fromNullable(security),
@@ -189,7 +189,7 @@ const convertSecurity = (
   )
 
 const convertProxy = (
-  proxy?: InputDomainSetting["proxy"]
+  proxy?: InputRequestSettings["proxy"]
 ): O.Option<Pick<RelayRequest, "proxy" | "security">["proxy"]> =>
   pipe(
     O.fromNullable(proxy),
@@ -232,7 +232,7 @@ const convertProxy = (
   )
 
 const convertOptions = (
-  options?: InputDomainSetting["options"]
+  options?: InputRequestSettings["options"]
 ): O.Option<NonNullable<RelayRequest["meta"]>["options"]> =>
   pipe(
     O.fromNullable(options),
@@ -251,8 +251,8 @@ const convertOptions = (
     O.filter((opts) => Object.keys(opts).length > 0)
   )
 
-export const convertDomainSetting = (
-  input: InputDomainSetting
+export const convertRequestSettings = (
+  input: InputRequestSettings
 ): E.Either<Error, Pick<RelayRequest, "proxy" | "security" | "meta">> => {
   if (input.version !== "v1") {
     return E.left(new Error("Invalid version"))

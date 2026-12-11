@@ -1,3 +1,4 @@
+import { restRequestPayload } from 'src/rest-request-payload';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Interval } from '@nestjs/schedule';
@@ -295,7 +296,7 @@ export class WorkbenchCloudSync {
         if (env && !dependencies.includes(env)) dependencies.push(env);
       }
       entries.push(make('request', id, row.title, {
-        request: { ...dataOf(row.request), name: row.title, _ref_id: id.slice('request:'.length) },
+        request: { ...restRequestPayload(dataOf(row.request)), name: row.title, _ref_id: id.slice('request:'.length) },
         cases: testCases,
       }, dependencies, parent));
     }

@@ -28,7 +28,8 @@ describe('service capacity', () => {
   it('starts with existing limits, applies saved values and supports reset', async () => {
     const { service, db } = fixture();
     expect(service.current.relayConcurrency).toBe(32);
-    await service.save(owner, { relayConcurrency: 2, batchReads: 4 }, 0);
+    await service.save(owner, { relayConcurrency: 2, batchReads: 4, responsePreviewKiB: 64 }, 0);
+    expect(service.view().values.responsePreviewKiB).toBe(64);
     expect(service.rate('batchReads')).toEqual({ limit: 4, ttl: 10000 });
     expect(service.rate('externalMcp')).toEqual({ limit: 100, ttl: 10000 });
     expect(service.current.relayConcurrency).toBe(2);
@@ -38,6 +39,7 @@ describe('service capacity', () => {
       }),
     );
     await service.save(owner, {}, 1);
+    expect(service.current.responsePreviewKiB).toBe(256);
     expect(service.current.relayConcurrency).toBe(32);
   });
 

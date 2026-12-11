@@ -26,7 +26,6 @@ import {
   compareMockValue,
 } from './mock-engine';
 
-export const MAX_RECORD_BYTES = 10 * 1024 * 1024;
 const hopHeaders = new Set([
   'host',
   'connection',
@@ -151,8 +150,6 @@ export async function proxyMock(
   };
   res.once('close', cancel);
   const chunks: Buffer[] = [];
-  let bytes = 0;
-  let truncated = false;
   try {
     await new Promise<void>((resolve, reject) => {
       const upstream = (
@@ -201,12 +198,7 @@ export async function proxyMock(
             };
             const capture = new Transform({
               transform(chunk: Buffer, _encoding, done) {
-                if (recording) {
-                  if (bytes + chunk.length <= MAX_RECORD_BYTES)
-                    chunks.push(Buffer.from(chunk));
-                  else truncated = true;
-                  bytes += chunk.length;
-                }
+                if (recording) chunks.push(Buffer.from(chunk));
                 done(null, chunk);
               },
               flush(done) {
@@ -224,7 +216,6 @@ export async function proxyMock(
                       );
                 res.locals.mockMatch = {
                   ...res.locals.mockMatch,
-                  bodyTruncated: truncated,
                   encoded: !!reply.headers['content-encoding'],
                 };
                 done();
@@ -543,15 +534,7 @@ export class MockTransportService
     return new Promise((resolve, reject) => {
       const call = httpRequest(url, { method, headers }, (reply) => {
         const chunks: Buffer[] = [];
-        let size = 0;
-        reply.on('data', (chunk) => {
-          size += chunk.length;
-          if (size > MAX_RECORD_BYTES) {
-            call.destroy(new Error('Replay response exceeds 10 MiB'));
-            return;
-          }
-          chunks.push(chunk);
-        });
+        reply.on('data', (chunk: Buffer) => chunks.push(chunk));
         reply.on('error', reject);
         reply.on('end', () =>
           resolve({

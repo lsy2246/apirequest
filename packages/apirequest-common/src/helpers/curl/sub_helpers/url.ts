@@ -83,7 +83,7 @@ export function getURLObject(parsedArguments: parser.Arguments) {
   return pipe(
     [...explicitURLs, ...parsedArguments._.slice(1)],
     A.findFirstMap(parseURL),
-    O.getOrElse(() => {
+    O.getOrElse<URL>(() => {
       // 找不到地址时交给导入界面报错，避免把原请求头带到默认回显地址。
       throw new Error("No valid URL found in cURL command")
     })

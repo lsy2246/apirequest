@@ -171,7 +171,9 @@
           <summary class="cursor-pointer px-6 py-4 font-semibold text-secondaryDark">
             {{ section.label }}
           </summary>
-          <component v-if="openedSections.has(section.id)" :is="section.component" />
+          <div v-if="openedSections.has(section.id)" class="min-w-0 px-6 pb-6">
+            <component :is="section.component" />
+          </div>
         </details>
         <WorkbenchDataSyncAuto v-if="backgroundSyncReady" />
       </template>

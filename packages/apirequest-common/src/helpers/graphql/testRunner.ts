@@ -148,7 +148,7 @@ export async function runTestRunnerGQLRequest(
     stripIterationVarsFromEnvs(envs, iterationVarKeys, initialEnvs.selected)
 
   // --- Pre-request script stage --- (short-circuits when no script exists)
-  const scriptSyntheticRequest: HoppRESTRequest = {
+  const scriptSyntheticRequest = {
     ...getDefaultRESTRequest(),
     name: request.name,
     method: "POST",

@@ -38,6 +38,7 @@ export type HistoryResultDetail =
       state: "saved"
       kind: HistoryResultKind
       size: string
+      previewLimitKiB: number
       metadata: HistoryResultMetadata
       canAttach: boolean
       attachments: {

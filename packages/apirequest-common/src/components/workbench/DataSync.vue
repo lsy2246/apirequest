@@ -1,15 +1,12 @@
 <template>
-  <section class="workbench-panel p-5 sm:p-8" data-testid="data-sync">
-    <div class="mb-5">
-      <h3 class="heading">数据管理</h3>
-      <p class="mt-2 text-secondaryLight">
-        {{
-          nativeBackup
-            ? "统一导入导出数据，支持工作区备份和云端同步。"
-            : "按数据类型选择导入、导出或同步，所选类型包含其中的全部数据。"
-        }}
-      </p>
-    </div>
+  <section data-testid="data-sync">
+    <p class="mb-5 text-secondaryLight">
+      {{
+        nativeBackup
+          ? "统一导入导出数据，支持工作区备份和云端同步。"
+          : "按数据类型选择导入、导出或同步，所选类型包含其中的全部数据。"
+      }}
+    </p>
     <div
       class="mb-5 grid grid-cols-3 gap-1 rounded-lg bg-primaryLight p-1 sm:flex"
       role="tablist"

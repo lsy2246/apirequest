@@ -10,11 +10,11 @@ import {
   normalizeAggregateEnvs,
   filterNonEmptyEnvironmentVariables,
 } from "../environments"
-import { getComputedAuthHeaders } from "../EffectiveURL"
+import { getComputedGQLAuthHeaders } from "../EffectiveURL"
 import { AggregateEnvironment } from "~/newstore/environments"
 import { HoppInheritedProperty } from "../../types/HoppInheritedProperties"
 
-// A request that inherits auth from a parent collection resolves `<<var>>` from
+// A GraphQL request that inherits auth from a parent collection resolves `<<var>>` from
 // three sources, highest precedence first:
 //   request variable > collection variable > environment variable
 // `getEffectiveVariablesForRequest` builds that ordered list; the preview and the
@@ -54,10 +54,11 @@ const collectionVar = (
 // Pass auth via a request-like object so the context stays a real `{ auth, headers }`
 // value — keeps working if an auth type starts reading the surrounding request.
 const authHeaderFor = async (vars: Environment["variables"]) => {
-  const headers = await getComputedAuthHeaders(vars, {
-    auth: collectionAuth,
-    headers: [],
-  })
+  const headers = await getComputedGQLAuthHeaders(
+    vars,
+    { auth: { authType: "inherit", authActive: true }, headers: [] },
+    collectionAuth
+  )
   return headers.find((h) => h.key === "Authorization")?.value
 }
 

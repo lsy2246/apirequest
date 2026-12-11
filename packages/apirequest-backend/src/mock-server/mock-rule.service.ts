@@ -388,9 +388,15 @@ export class MockRuleService {
     await this.requireRuleServer(id, uid);
     return this.prisma.$queryRaw<any[]>`
       SELECT id, "requestMethod", "requestPath", "responseStatus", "responseTime", "executedAt",
-        ("mockMatch" - 'rawRequestBase64' - 'trace') AS "mockMatch"
-      FROM "MockServerLog" WHERE "mockServerID" = ${id}
-      ORDER BY "executedAt" DESC, id DESC OFFSET ${skip} LIMIT 100
+        jsonb_strip_nulls(to_jsonb(summary)) AS "mockMatch"
+      FROM (
+        SELECT id, "requestMethod", "requestPath", "responseStatus", "responseTime", "executedAt", "mockMatch"
+        FROM "MockServerLog" WHERE "mockServerID" = ${id}
+        ORDER BY "executedAt" DESC, id DESC OFFSET ${skip} LIMIT 26
+      ) page
+      LEFT JOIN LATERAL jsonb_to_record(page."mockMatch")
+        AS summary(name text, upstream text, recorded boolean) ON true
+      ORDER BY "executedAt" DESC, id DESC
     `;
   }
 

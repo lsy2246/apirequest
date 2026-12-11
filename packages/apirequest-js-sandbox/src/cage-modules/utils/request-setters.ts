@@ -3,12 +3,11 @@ import {
   HoppRESTHeaders,
   HoppRESTParams,
   HoppRESTReqBody,
-  HoppRESTRequest,
 } from "@apirequest/data"
 import { CageModuleCtx, defineSandboxFn } from "faraday-cage/modules"
 
 import { getRequestSetterMethods } from "~/utils/pre-request"
-import { RequestSetterMethodsResult } from "~/types"
+import { RequestSetterMethodsResult, ScriptRequest } from "~/types"
 
 /**
  * Creates request setter methods for pre-request scripts
@@ -16,7 +15,7 @@ import { RequestSetterMethodsResult } from "~/types"
  */
 export const createRequestSetterMethods = (
   ctx: CageModuleCtx,
-  request: HoppRESTRequest
+  request: ScriptRequest
 ): RequestSetterMethodsResult => {
   const { methods: requestMethods, updatedRequest } =
     getRequestSetterMethods(request)

@@ -191,7 +191,7 @@ const filename = t("filename.lens", {
 
 const { downloadIcon, downloadResponse } = useDownloadResponse(
   responseType.value,
-  responseBodyText,
+  computed(() => props.response.body),
   `${filename}.xml`
 )
 

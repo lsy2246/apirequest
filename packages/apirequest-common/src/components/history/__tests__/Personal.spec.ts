@@ -34,7 +34,12 @@ vi.mock("vue-router", () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock("~/composables/i18n", () => ({ useI18n: () => (key: string) => key, useFullI18n: () => ({ locale: { value: "en" } }) }))
 vi.mock("~/composables/toast", () => ({ useToast: () => ({ error: mocks.error, success: vi.fn() }) }))
 vi.mock("~/helpers/actions", () => ({ defineActionHandler: vi.fn(), invokeAction: mocks.action }))
-vi.mock("../ResultDialog.vue", () => ({ default: { render: () => null } }))
+vi.mock("../ResultDialog.vue", () => ({
+  default: defineComponent({
+    props: ["historyId"],
+    setup: (props) => () => h("div", { "data-result": props.historyId }),
+  }),
+}))
 vi.mock("~/components/workbench/State.vue", () => ({ default: { props: ["title"], template: '<div>{{ title }}<slot /></div>' } }))
 vi.mock("../rest/Card.vue", () => ({ default: defineComponent({
   props: ["entry"], emits: ["use-entry", "delete-entry", "toggle-star", "add-to-collection"],
@@ -95,10 +100,13 @@ it("shows loaded records while the recording setting is still loading", async ()
   expect(root.textContent).not.toContain("state.loading")
   expect(root.textContent).not.toContain("history.disabled")
   await click('[data-action="use-entry"]')
-  expect(mocks.createTab).toHaveBeenCalled()
+  expect(root.querySelector('[data-result="first"]')).not.toBeNull()
+  expect(mocks.detail).not.toHaveBeenCalled()
+  expect(mocks.createTab).not.toHaveBeenCalled()
+  expect(mocks.push).not.toHaveBeenCalled()
 })
 
-it("loads summaries only, pages with a cursor, and restores full request details on click", async () => {
+it("loads summaries only, pages with a cursor, and restores full details via Open request", async () => {
   await mount()
   expect(root.textContent).toContain("https://first.test")
   expect(mocks.detail).not.toHaveBeenCalled()
@@ -106,7 +114,9 @@ it("loads summaries only, pages with a cursor, and restores full request details
   mocks.query.mockResolvedValueOnce({ entries: [entry("second")], next: null })
   await click('[data-testid="history-next-page"]')
   expect(mocks.query.mock.calls.at(-1)![0].before).toEqual({ id: "first", executedAt: 1000 })
-  await click('[data-action="use-entry"]')
+  const openRequest = root.querySelector('[data-testid="history-open-request"]')
+  expect(openRequest?.textContent).toBe("history_results.open_request")
+  await click('[data-testid="history-open-request"]')
   expect(mocks.detail).toHaveBeenCalledWith("second")
   expect(mocks.createTab).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({ endpoint: "https://full.test" }) }))
   expect(mocks.push).toHaveBeenCalledWith("/")
@@ -158,7 +168,7 @@ it("shows an explicit error on list and detail failures and allows retry", async
   await settle()
   expect(root.textContent).toContain("https://first.test")
   mocks.detail.mockRejectedValueOnce(new Error("deleted"))
-  await click('[data-action="use-entry"]')
+  await click('[data-testid="history-open-request"]')
   expect(mocks.error).toHaveBeenCalledWith("history.load_failed")
   expect(mocks.createTab).not.toHaveBeenCalled()
 })

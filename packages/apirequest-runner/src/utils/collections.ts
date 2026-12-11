@@ -225,7 +225,6 @@ const processCollection = async (
                 headers: collection.headers.map((inheritedHeader) => ({
                   inheritedHeader,
                 })),
-                auth: { inheritedAuth: collection.auth },
               })
             : cloneDeep(base);
           request.name = name;

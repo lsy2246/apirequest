@@ -124,13 +124,19 @@ fn log(service: &MockService, id: &str, log_id: &str) -> CommandResult<Value> {
 }
 fn capture(log: &Value) -> CommandResult<Value> {
     use std::io::Read;
+    if log["mockMatch"]["bodyTruncated"] == true || log["mockMatch"]["requestTruncated"] == true {
+        return Err("Recording is incomplete".into());
+    }
+    if log["responseBody"].is_null() || number(log, "responseStatus", 0) < 200 {
+        return Err("Recording has no reusable HTTP response".into());
+    }
     let mut decoded = log.clone();
     let encoding = text(&log["responseHeaders"], "content-encoding");
     if !encoding.is_empty() && encoding != "identity" {
         let bytes = B64
             .decode(text(&log["responseBody"], "data"))
             .map_err(|_| bad("encoded recording"))?;
-        let decoder: Box<dyn Read> = match encoding {
+        let mut decoder: Box<dyn Read> = match encoding {
             "gzip" => Box::new(flate2::read::GzDecoder::new(bytes.as_slice())),
             "deflate" => Box::new(flate2::read::ZlibDecoder::new(bytes.as_slice())),
             "br" => Box::new(brotli::Decompressor::new(bytes.as_slice(), 4096)),
@@ -138,12 +144,8 @@ fn capture(log: &Value) -> CommandResult<Value> {
         };
         let mut bytes = Vec::new();
         decoder
-            .take((MAX_BYTES + 1) as u64)
             .read_to_end(&mut bytes)
             .map_err(|_| bad("encoded recording"))?;
-        if bytes.len() > MAX_BYTES {
-            return Err(bad("decoded recording exceeds 10 MiB"));
-        }
         decoded["responseBody"] =
             record_body(&bytes, text(&log["responseHeaders"], "content-type"));
         decoded["responseHeaders"]
@@ -152,13 +154,6 @@ fn capture(log: &Value) -> CommandResult<Value> {
             .remove("content-encoding");
     }
     let log = &decoded;
-
-    if log["mockMatch"]["bodyTruncated"] == true || log["mockMatch"]["requestTruncated"] == true {
-        return Err("Recording is incomplete".into());
-    }
-    if log["responseBody"].is_null() || number(log, "responseStatus", 0) < 200 {
-        return Err("Recording has no reusable HTTP response".into());
-    }
     let binary = log["responseBody"]["encoding"] == "base64";
     let mut headers = json!({});
     for (k, v) in log["responseHeaders"].as_object().into_iter().flatten() {
@@ -406,7 +401,22 @@ impl MockService {
                 .find(|(k, _)| k == "skip")
                 .and_then(|(_, v)| v.parse().ok())
                 .unwrap_or(0);
-            return Ok(json!(records(self,id,skip,100)?.iter().map(|v|json!({"id":v["id"],"requestMethod":v["requestMethod"],"requestPath":v["requestPath"],"responseStatus":v["responseStatus"],"responseTime":v["responseTime"],"executedAt":v["executedAt"],"mockMatch":v["mockMatch"]})).collect::<Vec<_>>()));
+            return Ok(json!(records(self, id, skip, 26)?
+                .iter()
+                .map(|log| json!({
+                    "id": log["id"],
+                    "requestMethod": log["requestMethod"],
+                    "requestPath": log["requestPath"],
+                    "responseStatus": log["responseStatus"],
+                    "responseTime": log["responseTime"],
+                    "executedAt": log["executedAt"],
+                    "mockMatch": {
+                        "name": log["mockMatch"]["name"],
+                        "upstream": log["mockMatch"]["upstream"],
+                        "recorded": log["mockMatch"]["recorded"],
+                    },
+                }))
+                .collect::<Vec<_>>()));
         } else if action == "move" && write_request {
             if current["revision"] != data["revision"] {
                 return Err("Mock rules changed. Refresh before moving.".into());
@@ -553,15 +563,7 @@ async fn dispatch(
         let reply = call.send().await.map_err(|e| e.to_string())?;
         let status = reply.status().as_u16();
         let headers = header_values(reply.headers());
-        let mut stream = reply.bytes_stream();
-        let mut body = Vec::new();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| e.to_string())?;
-            if body.len() + chunk.len() > MAX_BYTES {
-                return Err("Response exceeds 10 MiB".into());
-            }
-            body.extend_from_slice(&chunk)
-        }
+        let body = reply.bytes().await.map_err(|e| e.to_string())?;
         return Ok(
             json!({"status":status,"headers":headers,"body":record_body(&body,text(&headers,"content-type"))}),
         );
@@ -811,11 +813,8 @@ pub(super) async fn respond(
         json!({"ruleID":selection["rule"]["id"],"name":selection["rule"]["name"],"hit":selection["hit"],"step":selection["stepNumber"],"action":original_action})
     };
     meta["trace"] = result["trace"].clone();
-    meta["requestTruncated"] = json!(body.len() > MAX_BYTES);
-    if body.len() <= MAX_BYTES {
-        meta["rawRequestBase64"] = json!(B64.encode(&body));
-    }
-    let mut log = json!({"requestMethod":method,"requestPath":path,"requestHeaders":headers,"requestBody":if body.len()<=MAX_BYTES{request["body"].clone()}else{Value::Null},"requestQuery":request["query"],"responseStatus":0,"responseHeaders":{},"responseBody":null,"responseTime":0,"executedAt":executed,"mockMatch":meta});
+    meta["rawRequestBase64"] = json!(B64.encode(&body));
+    let mut log = json!({"requestMethod":method,"requestPath":path,"requestHeaders":headers,"requestBody":request["body"],"requestQuery":request["query"],"responseStatus":0,"responseHeaders":{},"responseBody":null,"responseTime":0,"executedAt":executed,"mockMatch":meta});
     let delay = step["delayMs"]
         .as_u64()
         .unwrap_or(server.delay_in_ms.into());
@@ -1168,11 +1167,7 @@ pub(super) async fn respond(
                 match chunk {
                     Ok(chunk) => {
                         if recording {
-                            let remaining = MAX_BYTES - captured.len();
-                            if chunk.len() > remaining {
-                                truncated = true;
-                            }
-                            captured.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+                            captured.extend_from_slice(&chunk);
                         }
                         if sender.send(Ok(Frame::data(chunk))).await.is_err() {
                             truncated = true;
@@ -1798,6 +1793,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(binary.as_ref(), &[0, 255, 128, 1]);
+        let large_body = "x".repeat(10 * 1024 * 1024) + "end";
+        let large_response = dispatch(
+            service.clone(),
+            format!("{id}/test"),
+            json!({"method":"POST","path":"/large","rawBody":large_body}),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(large_response["status"], 201);
+        let large_response_body: Value = serde_json::from_str(text(&large_response, "body")).unwrap();
+        assert!(text(&large_response_body, "body") == large_body);
         tokio::time::sleep(Duration::from_millis(10)).await;
         let records = records(&service, id, 0, 100).unwrap();
         let proxy_log = records
@@ -1808,6 +1815,15 @@ mod tests {
             .iter()
             .find(|v| v["requestPath"] == "/binary")
             .unwrap();
+        let large_log_id = records
+            .iter()
+            .find(|v| v["requestPath"] == "/large")
+            .map(|entry| text(entry, "id"))
+            .unwrap();
+        let large_log = log(&service, id, large_log_id).unwrap();
+        assert_eq!(large_log["mockMatch"]["bodyTruncated"], false);
+        assert!(text(&large_log, "requestBody") == large_body);
+        assert!(text(&large_log, "responseBody") == text(&large_response, "body"));
         let replay = dispatch(
             service.clone(),
             format!("{id}/logs/{}/replay", text(proxy_log, "id")),

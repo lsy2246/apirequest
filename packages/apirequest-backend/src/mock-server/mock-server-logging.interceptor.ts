@@ -10,7 +10,7 @@ import { Request, Response } from 'express';
 import { MockServer } from 'src/generated/prisma/client';
 import { MockServerService } from './mock-server.service';
 import { MockRequestGuard } from './mock-request.guard';
-import { MAX_RECORD_BYTES, recordedBody } from './mock-transport';
+import { recordedBody } from './mock-transport';
 
 @Injectable()
 export class MockServerLoggingInterceptor implements NestInterceptor {
@@ -22,9 +22,7 @@ export class MockServerLoggingInterceptor implements NestInterceptor {
     const mockServerId = (request as any).mockServerId as string;
     if (!mockServer || !mockServerId) return next.handle();
     const started = Date.now();
-    let logged = false,
-      bytes = 0,
-      truncated = false;
+    let logged = false;
     const chunks: Buffer[] = [];
     const capture = (chunk: any, encoding?: any) => {
       if (chunk == null || response.locals.mockMatch?.upstream) return;
@@ -36,9 +34,7 @@ export class MockServerLoggingInterceptor implements NestInterceptor {
               ? (encoding as BufferEncoding)
               : undefined,
           );
-      bytes += value.length;
-      if (bytes <= MAX_RECORD_BYTES) chunks.push(Buffer.from(value));
-      else truncated = true;
+      chunks.push(Buffer.from(value));
     };
     const write = response.write.bind(response),
       end = response.end.bind(response);
@@ -68,14 +64,10 @@ export class MockServerLoggingInterceptor implements NestInterceptor {
         ]),
       );
       const raw = (request as any).rawBody as Buffer | undefined;
-      const requestTruncated = !!raw && raw.length > MAX_RECORD_BYTES;
       const match = {
         ...response.locals.mockMatch,
-        bodyTruncated: truncated || response.locals.mockMatch?.bodyTruncated,
-        requestTruncated,
-        ...(raw && !requestTruncated
-          ? { rawRequestBase64: raw.toString('base64') }
-          : {}),
+        ...(!response.writableFinished && { bodyTruncated: true }),
+        ...(raw && { rawRequestBase64: raw.toString('base64') }),
       };
       void this.mockServerService.logRequest({
         mockServerID: mockServerId,
@@ -85,13 +77,11 @@ export class MockServerLoggingInterceptor implements NestInterceptor {
           mockServer.subdomain,
         ),
         requestHeaders: headers,
-        requestBody: requestTruncated
-          ? undefined
-          : Buffer.isBuffer(request.body)
-            ? request.body.toString('utf8')
-            : request.body === undefined
-              ? ''
-              : request.body,
+        requestBody: Buffer.isBuffer(request.body)
+          ? request.body.toString('utf8')
+          : request.body === undefined
+            ? ''
+            : request.body,
         requestQuery: request.query as any,
         responseStatus:
           response.destroyed && !response.headersSent ? 0 : response.statusCode,

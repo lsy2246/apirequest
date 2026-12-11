@@ -241,7 +241,6 @@ export class McpResourcesService {
               'enabled',
               'format',
               'hasSecret',
-              'legacy',
             ]),
           ),
           limit,
@@ -340,7 +339,6 @@ export class McpResourcesService {
               'enabled',
               'format',
               'hasSecret',
-              'legacy',
             ]),
           };
         break;
@@ -432,10 +430,6 @@ export class McpResourcesService {
     )
       throw new BadRequestException(
         'This rule set contains traffic-changing rules managed in the capture UI',
-      );
-    if (change.entity === 'notification_channel' && before?.legacy)
-      throw new BadRequestException(
-        'The legacy notification channel is managed in the settings UI',
       );
     if (change.entity === 'service_capacity') {
       const patch = mcpRecord(data.values);

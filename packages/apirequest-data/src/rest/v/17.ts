@@ -8,7 +8,7 @@ export const HoppRESTCurlOptions = z.object({
   output: z.string().min(1).optional(),
 })
 
-export const V17_SCHEMA = V16_SCHEMA.extend({
+export const V17_SCHEMA = V16_SCHEMA.omit({ auth: true }).extend({
   v: z.literal("17"),
   description: z.string().nullable().catch(null),
   curlOptions: HoppRESTCurlOptions.optional().catch(undefined),

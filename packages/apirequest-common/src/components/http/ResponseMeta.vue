@@ -117,6 +117,7 @@ const props = withDefaults(
     isEmbed?: boolean
     isLoading?: boolean
     cancelled?: boolean
+    startedAt?: number
     showInspections?: boolean
     canRetry?: boolean
   }>(),
@@ -150,14 +151,15 @@ const isCancelled = computed(
 )
 const elapsed = ref(0)
 watch(
-  pending,
-  (active, _, onCleanup) => {
+  [pending, () => props.startedAt],
+  ([active, startedAt], _, onCleanup) => {
     if (!active) return
-    elapsed.value = 0
-    const started = Date.now()
-    const timer = setInterval(() => {
-      elapsed.value = Date.now() - started
-    }, 250)
+    const started = startedAt ?? performance.now()
+    const updateElapsed = () => {
+      elapsed.value = performance.now() - started
+    }
+    updateElapsed()
+    const timer = setInterval(updateElapsed, 250)
     onCleanup(() => clearInterval(timer))
   },
   { immediate: true }

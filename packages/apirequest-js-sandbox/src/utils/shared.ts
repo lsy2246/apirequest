@@ -1,7 +1,7 @@
+import type { ScriptRequest } from "~/types"
 import {
   Cookie,
   CookieSchema,
-  HoppRESTRequest,
   parseTemplateStringE,
 } from "@apirequest/data"
 import * as E from "fp-ts/Either"
@@ -830,8 +830,8 @@ export const createExpectation = (
  * @returns An object containing the shared properties of the request
  */
 export const getSharedRequestProps = (
-  request: HoppRESTRequest,
-  getUpdatedRequest?: () => HoppRESTRequest,
+  request: ScriptRequest,
+  getUpdatedRequest?: () => ScriptRequest,
 ) => {
   return {
     get url() {

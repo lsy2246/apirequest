@@ -191,8 +191,8 @@ export async function getEffectiveRESTRequest(
   }
   const effectiveFinalBody = _effectiveFinalBody.right;
 
-  // Authentication
-  if (request.auth.authActive) {
+  // GraphQL requests share the HTTP transport after conversion to a POST.
+  if (isGQLStubRequest(request) && request.auth.authActive) {
     // TODO: Support a better b64 implementation than btoa ?
     if (request.auth.authType === "basic") {
       const username = parseTemplateString(

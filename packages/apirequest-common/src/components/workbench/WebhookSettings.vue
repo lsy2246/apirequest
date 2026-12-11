@@ -1,7 +1,9 @@
 <template>
-  <section class="workbench-panel p-5 sm:p-8" data-testid="webhook-settings">
+  <section data-testid="webhook-settings">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h3 class="heading">{{ t("automation_webhook.settings_title") }}</h3>
+      <p class="min-w-0 flex-1 text-secondaryLight">
+        {{ t("automation_webhook.settings_help") }}
+      </p>
       <HoppButtonSecondary
         v-if="!draft"
         :label="t('automation_webhook.add_channel')"
@@ -10,9 +12,6 @@
         @click="edit()"
       />
     </div>
-    <p class="mt-2 text-secondaryLight">
-      {{ t("automation_webhook.settings_help") }}
-    </p>
     <p v-if="loading" class="mt-4" role="status">{{ t("state.loading") }}</p>
     <template v-else-if="!loadFailed">
       <p v-if="!channels.length && !draft" class="mt-5 text-secondaryLight">

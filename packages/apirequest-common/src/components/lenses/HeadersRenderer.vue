@@ -8,9 +8,10 @@
       </label>
       <div class="flex">
         <HoppButtonSecondary
-          v-if="headers"
+          v-if="headers.length"
           v-tippy="{ theme: 'tooltip' }"
           :title="t('action.copy')"
+          :aria-label="t('action.copy')"
           :icon="copyIcon"
           @click="copyHeaders"
         />
@@ -56,7 +57,8 @@ const copyIcon = refAutoReset<typeof IconCopy | typeof IconCheck>(
 )
 
 const copyHeaders = async () => {
-  if (!(await copyToClipboard(JSON.stringify(props.modelValue)))) return
+  const text = headers.value.map(({ key, value }) => `${key}: ${value}`).join("\n")
+  if (!(await copyToClipboard(text))) return
   copyIcon.value = IconCheck
 }
 

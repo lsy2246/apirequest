@@ -1,4 +1,7 @@
-import { workbenchMcpAPI } from "./workbench-mcp"
+import { ref, watch, type WatchSource } from "vue"
+import { workbenchMcpAPI, workbenchSchedulesAvailable } from "./workbench-mcp"
+
+export const DEFAULT_RESPONSE_PREVIEW_KIB = 256
 
 export type CapacityView = {
   revision: number
@@ -20,4 +23,27 @@ export function writeServiceCapacity(
     { overrides, revision },
     signal
   )
+}
+
+export function useResponsePreviewLimit(response: WatchSource<unknown>) {
+  const previewLimitKiB = ref(DEFAULT_RESPONSE_PREVIEW_KIB)
+  const checkingPreviewLimit = ref(false)
+  watch(response, async (value, _, onCleanup) => {
+    if (value == null || !workbenchSchedulesAvailable()) {
+      checkingPreviewLimit.value = false
+      return
+    }
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    checkingPreviewLimit.value = true
+    try {
+      const { values } = await readServiceCapacity(controller.signal)
+      if (!controller.signal.aborted) previewLimitKiB.value = values.responsePreviewKiB
+    } catch {
+      // Keep the last known limit when the settings endpoint is unavailable.
+    } finally {
+      if (!controller.signal.aborted) checkingPreviewLimit.value = false
+    }
+  }, { immediate: true, flush: "sync" })
+  return { previewLimitKiB, checkingPreviewLimit }
 }

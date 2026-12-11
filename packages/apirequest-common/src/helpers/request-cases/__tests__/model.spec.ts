@@ -51,7 +51,7 @@ describe("request case model", () => {
       target: "status",
       expected: "401",
     })
-    expect(map.request[0].overrides.auth).toBe("inherit")
+    expect(map.request[0].overrides.headers).toEqual([])
     expect(newRequestCase().scripts).toBe("inherit")
   })
   it("overrides inputs and removes inherited/inline fields without mutating the API", () => {
@@ -62,7 +62,6 @@ describe("request case model", () => {
     base.headers = [
       { key: "X-Case", value: "old", active: true, description: "" },
     ]
-    base.auth = { authType: "inherit", authActive: true }
     const entry = newRequestCase()
     entry.variables = { id: "" }
     entry.overrides.method = "POST"
@@ -73,8 +72,8 @@ describe("request case model", () => {
     entry.overrides.headers = [
       { key: "x-case", value: "new", remove: false },
       { key: "x-parent", value: "", remove: true },
+      { key: "Authorization", value: "", remove: true },
     ]
-    entry.overrides.auth = "none"
     entry.overrides.body = { mode: "json", text: '{"ok":true}', fields: [] }
     const inherited = {
       headers: [
@@ -101,7 +100,6 @@ describe("request case model", () => {
       { key: "id", value: "42" },
     ])
     expect(request.headers).toMatchObject([{ key: "x-case", value: "new" }])
-    expect(request.auth.authType).toBe("none")
     expect(request.body).toEqual({
       contentType: "application/json",
       body: '{"ok":true}',
@@ -110,11 +108,10 @@ describe("request case model", () => {
     expect(JSON.stringify(base)).toBe(before)
     expect(JSON.stringify(inherited)).toBe(parentBefore)
   })
-  it("inherits auth/scripts by default and supports custom or disabled scripts", () => {
+  it("inherits scripts by default and supports custom or disabled scripts", () => {
     const base = getDefaultRESTRequest()
     base.preRequestScript = "before"
     base.testScript = "after"
-    base.auth = { authType: "inherit", authActive: true }
     const entry = newRequestCase(),
       inherited = {
         headers: [],
@@ -128,7 +125,6 @@ describe("request case model", () => {
       } as any
     expect(buildCaseRequest(base, entry, inherited)).toMatchObject({
       preRequestScript: "before",
-      auth: { token: "parent" },
     })
     entry.scripts = "disabled"
     expect(buildCaseRequest(base, entry, inherited)).toMatchObject({
@@ -141,15 +137,14 @@ describe("request case model", () => {
       "custom"
     )
   })
-  it("lets header patches remove generated authentication without a separate auth selector", () => {
+  it("lets header patches remove or replace an explicit authorization header", () => {
     const base = getDefaultRESTRequest()
-    base.auth = { authType: "bearer", authActive: true, token: "original" }
+    base.headers = [{ key: "Authorization", value: "Bearer original", active: true, description: "" }]
     const entry = newRequestCase()
     entry.overrides.headers = [
       { key: "Authorization", value: "", remove: true },
     ]
     const result = buildCaseRequest(base, entry)
-    expect(result.auth.authType).toBe("none")
     expect(
       result.headers.some(
         (header) => header.key.toLowerCase() === "authorization"
@@ -161,7 +156,7 @@ describe("request case model", () => {
     expect(buildCaseRequest(base, entry).headers).toContainEqual(
       expect.objectContaining({ key: "Authorization", value: "Bearer case" })
     )
-    expect(base.auth).toMatchObject({ authType: "bearer", token: "original" })
+    expect(base.headers[0].value).toBe("Bearer original")
   })
   it("keeps an explicit Content-Type override for negative request tests", () => {
     const entry = newRequestCase()

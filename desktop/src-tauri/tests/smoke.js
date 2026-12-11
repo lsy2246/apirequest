@@ -392,20 +392,20 @@
     stage = "history response preview"
     await nav("/history")
     const historyRow = await until(() =>
-      [...document.querySelectorAll('[data-testid="restore_history_entry"]')]
+      [...document.querySelectorAll('[data-testid="history_entry"]')]
         .find((node) => node.textContent.trim() === target)
-        ?.closest(".items-start")
     )
-    named(historyRow, ["View result", "查看结果"]).click()
-    const resultDialog = await until(() => document.querySelector("[role='dialog']"))
+    historyRow.click()
+    const resultDialog = await until(() => document.querySelector("dialog[open]"))
     await until(() => {
       const alert = resultDialog.querySelector('[role="alert"]')
       if (alert) throw new Error(`History preview failed: ${alert.textContent.trim()}`)
-      return resultDialog.querySelector("pre")?.textContent === expected
+      return resultDialog.querySelector("pre")?.textContent?.trim() ===
+        JSON.stringify(JSON.parse(expected), null, 2)
     })
     const closeResult = await until(() => named(resultDialog, ["Close", "关闭"]))
     closeResult.click()
-    await until(() => !document.querySelector("[role='dialog']"))
+    await until(() => !document.querySelector("dialog[open]"))
     await nav("/")
     stage = "collection restore and cases"
     if (!window.__workbenchSmoke.restart) {

@@ -132,7 +132,6 @@ const tryExampleResponse = () => {
   const {
     endpoint,
     method,
-    auth,
     body,
     headers,
     name,
@@ -146,7 +145,6 @@ const tryExampleResponse = () => {
       ...getDefaultRESTRequest(),
       endpoint,
       method,
-      auth,
       body,
       headers,
       name,

@@ -255,7 +255,7 @@ describe("case execution", () => {
   })
   it("treats an expected 401 as a response assertion and disables cookie auth", async () => {
     const entry = newRequestCase()
-    entry.overrides.auth = "none"
+    entry.overrides.headers = [{ key: "Cookie", value: "", remove: true }]
     entry.assertions[0].expected = "401"
     const unauthorized = network()
     if (E.isRight(unauthorized)) unauthorized.right.status = 401

@@ -150,6 +150,8 @@
           :key="row.id"
           class="mock-row"
           :data-mock-id="row.id"
+          @pointerenter="checkWorkbenchVersion()"
+          @focusin="checkWorkbenchVersion()"
         >
           <button
             type="button"
@@ -264,6 +266,8 @@
               :title="t('mock_rule.logs')"
               :aria-label="t('mock_rule.logs')"
               :disabled="busy"
+              @pointerenter="prepareMockLogFirstPage(row.server.id)"
+              @focus="prepareMockLogFirstPage(row.server.id)"
               @click="openLogs(row)"
             >
               <IconLogs />
@@ -1098,7 +1102,7 @@ import "./fields.css"
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
 import { takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 import WorkbenchState from "~/components/workbench/State.vue"
-import { computed, onMounted, ref } from "vue"
+import { computed, onMounted, ref, watch } from "vue"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import { useI18n } from "~/composables/i18n"
 import RuleSelect from "~/components/workbench/Select.vue"
@@ -1115,6 +1119,15 @@ import CallbackFields from "./CallbackFields.vue"
 import JsonMapField from "./JsonMapField.vue"
 import DebugRequest from "./DebugRequest.vue"
 import MockTools from "./MockTools.vue"
+import { prepareMockLogFirstPage } from "~/helpers/mockServer/logs"
+import {
+  checkWorkbenchVersion,
+  currentWorkbenchPath,
+  takeWorkbenchUpdateIntent,
+  updateWorkbenchBeforeOpening,
+  useWorkbenchUpdateBlocker,
+  type WorkbenchUpdateIntent,
+} from "~/helpers/workbench-update"
 import {
   defaultForward,
   defaultWebSocket,
@@ -1123,7 +1136,6 @@ import {
   nextMockStep,
   type MockRule,
   type MockRulePreview,
-  type MockRuleLog,
   type MockRuleState,
   type RuleServer,
 } from "~/helpers/mockServer/rules"
@@ -1262,11 +1274,13 @@ const servers = ref<RuleServer[]>(initialServers ?? [])
 const selected = ref<RuleServer>()
 const newServerName = ref<string | null>(null)
 const state = ref<MockRuleState>()
-const logs = ref<MockRuleLog[]>([])
 const busy = ref(false)
 const error = ref("")
 const movedURL = ref("")
 const scopeID = ref<string | null>(null)
+watch(scopeID, (id) => {
+  if (id) prepareMockLogFirstPage(id)
+})
 const scopeServer = computed(() =>
   servers.value.find((s) => s.id === scopeID.value)
 )
@@ -1290,7 +1304,6 @@ type Row = {
   rule?: MockRulePreview
   status: string
 }
-const logRow = ref<Row | null>(null)
 const moving = ref<Row | null>(null)
 const targetID = ref("")
 const moveTargets = computed(() =>
@@ -1531,6 +1544,7 @@ async function loadEntries() {
   if (scopeID.value && !scopeServer.value) scopeID.value = null
 }
 const initialLoading = ref(!initialServers)
+useWorkbenchUpdateBlocker(() => busy.value || editorOpen.value || showCreate.value)
 function refresh() {
   void run(loadEntries)
 }
@@ -1539,10 +1553,6 @@ useWorkbenchLiveQuery(
   async () => {
     try {
       await loadEntries()
-      if (logRow.value)
-        logs.value = await mockRuleAPI<MockRuleLog[]>(
-          `${logRow.value.server.id}/logs`
-        )
       error.value = ""
     } catch (failure) {
       error.value = (failure as Error).message
@@ -1561,7 +1571,39 @@ useWorkbenchLiveQuery(
     ),
   }
 )
-function openRow(row: Row, event: MouseEvent) {
+type MockPanel = Extract<WorkbenchUpdateIntent, { kind: "mock" }>["panel"]
+
+watch(initialLoading, (loading) => {
+  if (loading) return
+  const intent = takeWorkbenchUpdateIntent("mock")
+  if (!intent) return
+  const server = servers.value.find(({ id }) => id === intent.serverID)
+  if (!server) {
+    error.value = t("app.update_target_missing")
+    return
+  }
+  scopeID.value = intent.scopeID ?? null
+  if (intent.panel === "collection") scopeID.value = server.id
+  else if (intent.panel === "edit") void run(() => openEditor(server, intent.ruleID))
+  else showTools(server, intent.panel)
+}, { immediate: true })
+
+let openSequence = 0
+async function updateBeforeOpening(server: RuleServer, panel: MockPanel, ruleID?: string) {
+  const path = currentWorkbenchPath()
+  const sequence = ++openSequence
+  const stillRequested = () => sequence === openSequence && currentWorkbenchPath() === path
+  const update = await updateWorkbenchBeforeOpening(path, {
+    kind: "mock",
+    panel,
+    serverID: server.id,
+    scopeID: scopeID.value ?? undefined,
+    ruleID,
+  }, { stillRequested })
+  return update === "updating" || !stillRequested()
+}
+
+async function openRow(row: Row, event: MouseEvent) {
   const selection = window.getSelection()
   if (
     event.detail > 0 &&
@@ -1573,6 +1615,7 @@ function openRow(row: Row, event: MouseEvent) {
     return
   }
 
+  if (await updateBeforeOpening(row.server, row.kind === "collection" ? "collection" : "edit", row.rule?.id)) return
   if (row.kind === "collection") {
     scopeID.value = row.server.id
     search.value = ""
@@ -1580,7 +1623,12 @@ function openRow(row: Row, event: MouseEvent) {
   } else void run(() => openEditor(row.server, row.rule?.id))
 }
 async function openEditor(server: RuleServer, ruleID?: string) {
-  setState(await mockRuleAPI<MockRuleState>(server.id))
+  const current = await mockRuleAPI<MockRuleState>(server.id)
+  if (ruleID && !current.rules.some(({ id }) => id === ruleID)) {
+    error.value = t("app.update_target_missing")
+    return
+  }
+  setState(current)
   newServerName.value = null
   selected.value = server
   activeID.value = ruleID || state.value?.rules[0]?.id || ""
@@ -1811,12 +1859,16 @@ function resetRow(row: Row) {
     await loadEntries()
   })
 }
-function openTools(server: RuleServer, mode: "logs" | "settings") {
+function showTools(server: RuleServer, mode: "logs" | "settings") {
   toolsMode.value = mode
   toolsServer.value = server
 }
+async function openTools(server: RuleServer, mode: "logs" | "settings") {
+  if (await updateBeforeOpening(server, mode)) return
+  showTools(server, mode)
+}
 function openLogs(row: Row) {
-  openTools(row.server, "logs")
+  void openTools(row.server, "logs")
 }
 function moveRule() {
   const row = moving.value

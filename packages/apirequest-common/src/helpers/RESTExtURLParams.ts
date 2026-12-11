@@ -39,23 +39,6 @@ function parseV0ExtURL(
     resolvedReq.params = JSON.parse(urlParams.params)
   }
 
-  if (urlParams.httpUser && typeof urlParams.httpUser === "string") {
-    resolvedReq.auth = {
-      authType: "basic",
-      authActive: true,
-      username: urlParams.httpUser,
-      password: urlParams.httpPassword ?? "",
-    }
-  }
-
-  if (urlParams.bearerToken && typeof urlParams.bearerToken === "string") {
-    resolvedReq.auth = {
-      authType: "bearer",
-      authActive: true,
-      token: urlParams.bearerToken,
-    }
-  }
-
   if (urlParams.contentType) {
     if (urlParams.contentType === "multipart/form-data") {
       resolvedReq.body = {

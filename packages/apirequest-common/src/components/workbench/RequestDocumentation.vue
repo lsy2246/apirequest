@@ -1,15 +1,5 @@
 <template>
   <section class="flex min-h-0 flex-1 flex-col">
-    <div
-      class="flex items-center justify-between gap-4 border-b border-divider p-4"
-    >
-      <p class="text-secondaryLight">{{ t("workbench.request_docs_hint") }}</p>
-      <HoppButtonSecondary
-        :icon="IconSave"
-        :label="t('request.save')"
-        @click="invokeAction('request-response.save')"
-      />
-    </div>
     <CollectionsDocumentationRequestPreview
       v-model:documentation-description="description"
       :request="request"
@@ -36,9 +26,6 @@ import { computed } from "vue";
 import { useVModel } from "@vueuse/core";
 import type { Environment, HoppRESTRequest } from "@apirequest/data";
 import type { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties";
-import { useI18n } from "~/composables/i18n";
-import { invokeAction } from "~/helpers/actions";
-import IconSave from "~icons/lucide/save";
 import CurlView from "~/components/collections/documentation/sections/CurlView.vue"
 
 const props = defineProps<{
@@ -57,5 +44,4 @@ const description = computed({
     request.value.description = value
   },
 })
-const t = useI18n()
 </script>

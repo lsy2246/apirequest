@@ -226,11 +226,7 @@ const curlCodeContainer = ref<HTMLElement | null>(null)
 const curlViewContainer = ref<HTMLElement | null>(null)
 const codegenType = ref<CodegenName>("shell-curl")
 const codegenMode = ref<CodegenLang>("shell")
-// Digest preview can require a challenge from the target. Keep its existing
-// visibility-triggered behavior even when the editor prepares ordinary samples early.
-const isVisible = ref(!!props.eager && !(
-  props.request?.auth.authActive && props.request.auth.authType === "digest"
-))
+const isVisible = ref(!!props.eager)
 const isLoading = ref(false)
 const tippyActions = ref<HTMLElement | null>(null)
 const searchQuery = ref("")

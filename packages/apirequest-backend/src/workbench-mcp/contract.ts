@@ -316,7 +316,6 @@ export function defaultRequest(type: 'REST' | 'GQL', name: string) {
   const shared = {
     name,
     headers: [],
-    auth: { authType: 'inherit', authActive: true },
     preRequestScript: '',
     testScript: '',
     description: null,
@@ -324,7 +323,7 @@ export function defaultRequest(type: 'REST' | 'GQL', name: string) {
     _ref_id: `req_${randomUUID()}`,
   };
   return type === 'GQL'
-    ? { ...shared, v: 10, url: 'http://127.0.0.1/', query: '', variables: '{}' }
+    ? { ...shared, auth: { authType: 'inherit', authActive: true }, v: 10, url: 'http://127.0.0.1/', query: '', variables: '{}' }
     : {
         ...shared,
         v: '17',

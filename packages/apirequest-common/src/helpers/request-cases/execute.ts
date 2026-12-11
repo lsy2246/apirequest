@@ -104,9 +104,11 @@ export async function executeRequestCase(
         ]
         const inheritedScripts =
           definition.scripts === "inherit" ? (inherited?.scripts ?? []) : []
+        const removesCookie = entry.overrides.headers.some(
+          (header) => header.remove && header.key.toLowerCase() === "cookie"
+        )
         const cookies =
-          platform.platformFeatureFlags.cookiesEnabled &&
-          entry.overrides.auth !== "none"
+          platform.platformFeatureFlags.cookiesEnabled && !removesCookie
             ? cloneDeep(
                 Array.from(
                   getService(CookieJarService).cookieJar.value.values()
@@ -173,13 +175,7 @@ export async function executeRequestCase(
               ...template.meta?.options,
               timeout: Math.max(1, timeoutMs - (Date.now() - started)),
               cache: "no-store",
-              ...(entry.overrides.auth === "none" ||
-              entry.overrides.headers.some(
-                (header) =>
-                  header.remove && header.key.toLowerCase() === "cookie"
-              )
-                ? { cookies: false }
-                : {}),
+              ...(removesCookie ? { cookies: false } : {}),
             },
           },
         })

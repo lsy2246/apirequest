@@ -8,7 +8,7 @@
       v-tippy="{ theme: 'tooltip', delay: [500, 20] }"
       class="flex w-16 cursor-pointer items-center justify-center truncate px-2"
       :class="entryStatus.className"
-      data-testid="restore_history_entry"
+      data-testid="history_entry"
       :title="`${duration}`"
       @click="emit('use-entry')"
     >
@@ -24,7 +24,7 @@
         content: entry.updatedOn ? shortDateTime(entry.updatedOn) : null,
       }"
       class="flex min-w-0 flex-1 cursor-pointer py-2 pr-2 text-left transition group-hover:text-secondaryDark"
-      data-testid="restore_history_entry"
+      data-testid="history_entry"
       @click="emit('use-entry')"
     >
       <span class="truncate">

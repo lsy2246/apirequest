@@ -331,6 +331,43 @@ describe("restoring tabs after a page without an editor", () => {
     expect(service.loadTabsFromPersistedState(saved(), true)).toBe(false)
     expect(service.persistableTabState.value).toMatchObject(saved())
   })
+
+  it("keeps the current editor until the selected tab has been read", async () => {
+    const service = makeService()
+    const target = {
+      tabID: "stored",
+      doc: { type: "deferred" as const, originalType: "request" as const, name: "Stored", isDirty: false },
+    }
+    const stored = { ...saved().orderedDocs[0], tabID: target.tabID }
+    let finish!: (value: typeof stored) => void
+    service.loadTabsFromPersistedState({ ...saved(), orderedDocs: [...saved().orderedDocs, target] })
+    service.setTabLoader(() => new Promise(resolve => { finish = resolve }))
+
+    service.goToNextTab()
+    expect(service.currentTabID.value).toBe("test")
+    finish(stored)
+    await vi.waitFor(() => expect(service.currentTabID.value).toBe("stored"))
+    expect(service.getActiveTab()?.document.type).toBe("request")
+  })
+
+  it("does not activate a tab that finishes loading after a newer selection", async () => {
+    const service = makeService()
+    const target = {
+      tabID: "stored",
+      doc: { type: "deferred" as const, originalType: "request" as const, name: "Stored", isDirty: false },
+    }
+    const stored = { ...saved().orderedDocs[0], tabID: target.tabID }
+    let finish!: (value: typeof stored) => void
+    service.loadTabsFromPersistedState({ ...saved(), orderedDocs: [...saved().orderedDocs, target] })
+    service.setTabLoader(() => new Promise(resolve => { finish = resolve }))
+
+    service.selectTabForNavigation(target.tabID)
+    const loading = service.ensureTabLoaded(target.tabID)
+    service.setActiveTab("test")
+    finish(stored)
+    await loading
+    expect(service.currentTabID.value).toBe("test")
+  })
   it("keeps a request opened by another page and restores the previous drafts beside it", () => {
     const service = makeService()
     const tab = service.createNewTab({ type: "request", request: { ...getDefaultRESTRequest(), endpoint: "https://history.example" }, isDirty: false })

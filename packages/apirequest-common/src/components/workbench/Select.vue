@@ -36,7 +36,7 @@
           </SelectIcon>
         </button>
       </SelectTrigger>
-      <SelectPortal>
+      <SelectPortal :to="portalTarget">
         <SelectContent
           class="workbench-select-content"
           position="popper"
@@ -74,7 +74,7 @@
 </template>
 
 <script setup lang="ts" generic="T extends string">
-import { computed, ref, type Component } from "vue";
+import { computed, ref, shallowRef, type Component } from "vue";
 import { useEventListener } from "@vueuse/core";
 import { SelectContent, SelectIcon, SelectItem, SelectItemIndicator, SelectItemText, SelectPortal, SelectRoot, SelectTrigger, SelectValue, SelectViewport, type AcceptableValue } from "reka-ui";
 import IconChevron from "~icons/lucide/chevron-down";
@@ -95,6 +95,7 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:modelValue": [T] }>()
 const trigger = ref<HTMLButtonElement>()
 const open = ref(false)
+const portalTarget = shallowRef<HTMLElement>()
 const selected = computed(() =>
   props.options.find((option) => option.value === props.modelValue)
 )
@@ -102,6 +103,10 @@ const selected = computed(() =>
 function setOpen(value: boolean) {
   // A disabled fieldset also disables its native trigger.
   if (value && trigger.value?.matches(":disabled")) return
+  // Native modal dialogs keep elements outside the dialog inert.
+  if (value) {
+    portalTarget.value = trigger.value?.closest<HTMLDialogElement>("dialog[open]") ?? undefined
+  }
   open.value = value
 }
 

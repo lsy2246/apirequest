@@ -1,7 +1,7 @@
 import { HoppRESTResponse } from "@helpers/types/HoppRESTResponse"
 import { useClipboard } from "./clipboard"
 import { refAutoReset } from "@vueuse/core"
-import { computed, ComputedRef, ref, Ref, watch } from "vue"
+import { computed, ComputedRef, ref, Ref, toValue, watch, type MaybeRefOrGetter } from "vue"
 
 import { platform } from "~/platform"
 import IconCheck from "~icons/lucide/check"
@@ -50,9 +50,9 @@ export function useCopyResponse(responseBodyText: Ref<any>) {
 export type downloadResponseReturnType = (() => void) | Ref<any>
 
 export function useDownloadResponse(
-  contentType: string,
+  contentType: MaybeRefOrGetter<string>,
   responseBody: Ref<string | ArrayBuffer>,
-  filename: string
+  filename: MaybeRefOrGetter<string>
 ) {
   const downloadIcon = refAutoReset(IconDownload, 1000)
 
@@ -65,8 +65,8 @@ export function useDownloadResponse(
     // TODO: Look at the mime type and determine extension ?
     const result = await platform.kernelIO.saveFileWithDialog({
       data: dataToWrite,
-      contentType: contentType,
-      suggestedFilename: filename,
+      contentType: toValue(contentType),
+      suggestedFilename: toValue(filename),
     })
 
     // Assume success if unknown as we cannot determine

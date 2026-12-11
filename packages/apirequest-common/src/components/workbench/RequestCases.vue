@@ -1,5 +1,5 @@
 <template>
-  <section class="request-cases flex min-w-0 flex-col gap-4 p-4 sm:p-5">
+  <section ref="caseList" class="request-cases flex min-w-0 flex-col gap-4 p-4 sm:p-5">
     <header class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
         <h2 class="font-semibold text-secondaryDark">
@@ -32,12 +32,12 @@
           :aria-label="t('workbench.add_case')"
           :disabled="locked || !!draft || !!running"
           outline
-          @click="startEditing()"
+          @click="startEditing($event)"
         />
       </div>
     </header>
     <p
-      v-if="error"
+      v-if="error && !draft"
       ref="errorElement"
       tabindex="-1"
       role="alert"
@@ -64,330 +64,6 @@
         @click="invokeAction('request-response.save')"
       />
     </p>
-    <form
-      v-else-if="draft"
-      class="min-w-0 rounded-lg border border-divider bg-primary"
-      @submit.prevent="saveCase"
-    >
-      <fieldset
-        :disabled="saving || uploading > 0"
-        class="min-w-0 divide-y divide-divider"
-      >
-        <div class="space-y-3 p-4">
-          <label class="case-label"
-            >{{ t("workbench.case_name")
-            }}<input
-              v-model.trim="draft.name"
-              required
-              class="case-field"
-              :placeholder="t('request_case.name_placeholder')"
-          /></label>
-        </div>
-        <details open class="p-4">
-          <summary class="case-summary">
-            {{ t("request_case.request_override") }}
-          </summary>
-          <div class="mt-4 space-y-4">
-            <p class="text-tiny text-secondaryLight">
-              {{ t("request_case.inherit_hint") }}
-            </p>
-            <div class="flex min-w-0 flex-wrap gap-3">
-              <label class="case-label w-32"
-                >{{ t("request_case.method")
-                }}<CaseSelect
-                  :model-value="draft.overrides.method || '__inherit__'"
-                  :options="methodOptions"
-                  :label="t('request_case.method')"
-                  @update:model-value="
-                    draft.overrides.method =
-                      $event === '__inherit__' ? '' : $event
-                  "
-              /></label>
-              <label class="case-label min-w-0 flex-1"
-                >URL<CaseVariableInput
-                  v-model="draft.overrides.endpoint"
-                  label="URL"
-                  :variables="variableChoices"
-                  :placeholder="request.endpoint"
-              /></label>
-            </div>
-            <div class="space-y-2">
-              <h3 class="font-medium">Query</h3>
-              <CaseFields
-                v-model="draft.overrides.params"
-                label="Query"
-                :variables="variableChoices"
-                allow-remove
-              />
-            </div>
-            <div class="space-y-2">
-              <h3 class="font-medium">{{ t("tab.headers") }}</h3>
-              <p class="text-tiny text-secondaryLight">
-                {{ t("request_case.header_auth_hint") }}
-              </p>
-              <CaseFields
-                v-model="draft.overrides.headers"
-                :label="t('tab.headers')"
-                :variables="variableChoices"
-                allow-remove
-              />
-            </div>
-            <div class="space-y-3">
-              <label class="case-label"
-                >{{ t("tab.body")
-                }}<CaseSelect
-                  :model-value="draft.overrides.body.mode"
-                  :options="bodyOptions"
-                  :label="t('tab.body')"
-                  @update:model-value="setBodyMode"
-              /></label>
-              <label
-                v-if="
-                  ['json', 'text', 'urlencoded'].includes(
-                    draft.overrides.body.mode
-                  )
-                "
-                class="case-label"
-                >{{ t("request_case.body_content")
-                }}<CaseVariableInput
-                  v-model="draft.overrides.body.text"
-                  :label="t('request_case.body_content')"
-                  :variables="variableChoices"
-                  multiline
-                />
-              </label>
-              <CaseFilePicker
-                v-if="draft.overrides.body.mode === 'binary'"
-                v-model="draft.overrides.body.file"
-                @busy="uploading += $event ? 1 : -1"
-              />
-              <div
-                v-if="draft.overrides.body.mode === 'multipart'"
-                class="space-y-3"
-              >
-                <div
-                  v-for="(field, index) in draft.overrides.body.fields"
-                  :key="field.id"
-                  class="space-y-2 rounded border border-divider p-3"
-                >
-                  <div class="flex min-w-0 flex-wrap gap-2">
-                    <input
-                      v-model="field.key"
-                      :aria-label="`${t('request_case.form_key')} ${index + 1}`"
-                      :placeholder="t('request_case.key')"
-                      required
-                      class="case-field min-w-0 flex-1"
-                    />
-                    <CaseSelect
-                      v-model="field.kind"
-                      :options="fieldKindOptions"
-                      :label="`${t('request_case.form_kind')} ${index + 1}`"
-                      class="w-28"
-                    />
-                    <button
-                      type="button"
-                      class="case-icon"
-                      :aria-label="`${t('action.delete')} ${t('request_case.form_key')} ${index + 1}`"
-                      @click="draft.overrides.body.fields.splice(index, 1)"
-                    >
-                      <IconTrash />
-                    </button>
-                  </div>
-                  <CaseFilePicker
-                    v-if="field.kind === 'file'"
-                    v-model="field.file"
-                    @busy="uploading += $event ? 1 : -1"
-                  />
-                  <CaseVariableInput
-                    v-else
-                    v-model="field.value"
-                    :label="`${t('request_case.form_value')} ${index + 1}`"
-                    :variables="variableChoices"
-                    :placeholder="t('request_case.value')"
-                  />
-                </div>
-                <button type="button" class="case-add" @click="addFormField">
-                  <IconPlus />{{ t("request_case.add_field") }}
-                </button>
-              </div>
-            </div>
-          </div>
-        </details>
-        <details open class="p-4">
-          <summary class="case-summary">
-            {{ t("request_case.variables_and_environment")
-            }}<span
-              v-if="variableRows.length"
-              class="ml-2 text-tiny text-secondaryLight"
-              >{{ variableRows.length }}</span
-            >
-          </summary>
-          <div class="mt-3 space-y-3">
-            <label class="case-label"
-              >{{ t("request_case.run_environment") }}
-              <CaseSelect
-                v-model="environmentSelection"
-                :options="environmentOptions"
-                :label="t('request_case.run_environment')"
-              />
-            </label>
-            <p class="text-tiny leading-relaxed text-secondaryLight">
-              {{ t("request_case.variable_hint") }}
-            </p>
-            <label class="case-label">
-              {{ t("request_case.timeout_label") }}
-              <input
-                :value="draft.timeoutMs ?? ''"
-                type="number"
-                min="1"
-                :max="MAX_CASE_TIMEOUT_MS"
-                step="1"
-                class="case-field"
-                :placeholder="t('request_case.timeout_inherit')"
-                @input="
-                  draft.timeoutMs =
-                    ($event.target as HTMLInputElement).value === ''
-                      ? undefined
-                      : Number(($event.target as HTMLInputElement).value)
-                "
-              />
-            </label>
-            <p class="text-tiny leading-relaxed text-secondaryLight">
-              {{ t("request_case.timeout_help") }}
-            </p>
-            <h3 class="font-medium">{{ t("request_case.variables") }}</h3>
-            <CaseFields
-              v-model="variableRows"
-              :label="t('request_case.variables')"
-              :variables="variableChoices"
-              exclude-self
-            />
-          </div>
-        </details>
-        <details class="p-4">
-          <summary class="case-summary">
-            {{ t("request_case.scripts") }} ·
-            {{
-              scriptOptions.find((item) => item.value === draft?.scripts)?.label
-            }}
-          </summary>
-          <div class="mt-3 space-y-3">
-            <CaseSelect
-              :model-value="draft.scripts"
-              :options="scriptOptions"
-              :label="t('request_case.scripts')"
-              @update:model-value="setScriptMode"
-            />
-            <p class="text-tiny text-secondaryLight">
-              {{ t("request_case.script_hint") }}
-            </p>
-            <template v-if="draft.scripts === 'custom'">
-              <label class="case-label"
-                >{{ t("tab.pre_request_script")
-                }}<textarea
-                  v-model="draft.preRequestScript"
-                  rows="4"
-                  class="case-field font-mono"
-                  spellcheck="false"
-                />
-              </label>
-              <label class="case-label"
-                >{{ t("request_case.post_script")
-                }}<textarea
-                  v-model="draft.testScript"
-                  rows="4"
-                  class="case-field font-mono"
-                  spellcheck="false"
-                />
-              </label>
-            </template>
-          </div>
-        </details>
-        <div class="space-y-3 p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="font-semibold text-secondaryDark">
-              {{ t("request_case.assertions") }}
-            </h3>
-            <button type="button" class="case-add" @click="addAssertion">
-              <IconPlus />{{ t("request_case.add_assertion") }}
-            </button>
-          </div>
-          <div
-            v-for="(assertion, index) in draft.assertions"
-            :key="assertion.id"
-            class="assertion-editor space-y-3 rounded border border-divider bg-primaryLight p-3"
-          >
-            <div class="flex items-center justify-between">
-              <strong class="text-tiny text-secondaryLight">{{
-                t("request_case.assertion_number", { number: index + 1 })
-              }}</strong
-              ><button
-                type="button"
-                class="case-icon"
-                :disabled="draft.assertions.length === 1"
-                :aria-label="`${t('action.delete')} ${t('request_case.assertion_number', { number: index + 1 })}`"
-                @click="draft.assertions.splice(index, 1)"
-              >
-                <IconTrash />
-              </button>
-            </div>
-            <div class="grid min-w-0 gap-3 sm:grid-cols-2">
-              <CaseSelect
-                v-model="assertion.target"
-                :options="targetOptions"
-                :label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.target')}`"
-              />
-              <input
-                v-if="['json', 'header'].includes(assertion.target)"
-                v-model="assertion.path"
-                :required="assertion.target === 'header'"
-                :aria-label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.path')}`"
-                :placeholder="
-                  assertion.target === 'json'
-                    ? 'data.items[0].id'
-                    : 'Content-Type'
-                "
-                class="case-field min-w-0"
-              />
-              <CaseSelect
-                v-model="assertion.operator"
-                :options="operatorOptions"
-                :label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.operator')}`"
-              />
-              <input
-                v-if="!['exists', 'not_exists'].includes(assertion.operator)"
-                v-model="assertion.expected"
-                :aria-label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.expected')}`"
-                :placeholder="t('request_case.expected')"
-                class="case-field min-w-0"
-              />
-            </div>
-          </div>
-          <p class="text-tiny text-secondaryLight">
-            {{ t("request_case.assertion_hint") }}
-          </p>
-        </div>
-      </fieldset>
-      <footer
-        class="flex flex-wrap gap-2 border-t border-divider bg-primaryLight p-4"
-      >
-        <HoppButtonPrimary
-          type="submit"
-          :aria-label="t('action.save')"
-          :label="t('action.save')"
-          :loading="saving"
-          :disabled="saving || uploading > 0"
-        />
-        <HoppButtonSecondary
-          type="button"
-          :label="t('action.cancel')"
-          :aria-label="t('action.cancel')"
-          :disabled="saving || uploading > 0"
-          outline
-          @click="cancelEditing"
-        />
-      </footer>
-    </form>
     <WorkbenchLoadingRows
       v-else-if="!cases.length && loading"
       :panel="false"
@@ -458,7 +134,10 @@
             :title="t('action.edit')"
             :aria-label="t('action.edit')"
             :disabled="locked || !!running || !!draft"
-            @click="startEditing(entry)"
+            data-case-edit
+            @pointerenter="checkWorkbenchVersion()"
+            @focus="checkWorkbenchVersion()"
+            @click="startEditing($event, entry)"
           />
           <HoppButtonSecondary
             :icon="IconTrash"
@@ -545,6 +224,372 @@
         </div>
       </details>
     </article>
+    <dialog
+      v-if="draft"
+      ref="editorDialog"
+      :aria-labelledby="editorTitleID"
+      class="case-editor-dialog border-0 bg-primary text-secondary shadow-xl"
+      @cancel.prevent="cancelEditing"
+    >
+      <form
+        class="flex h-full min-h-0 min-w-0 flex-col"
+        @submit.prevent="saveCase"
+      >
+        <header
+          class="flex shrink-0 items-center justify-between gap-3 border-b border-divider px-4 py-3 sm:px-6"
+        >
+          <h2 :id="editorTitleID" class="text-lg font-semibold text-secondaryDark">
+            {{ t(editingExistingCase ? "workbench.edit_case" : "workbench.add_case") }}
+          </h2>
+          <HoppButtonSecondary
+            type="button"
+            :icon="IconX"
+            :title="t('action.close')"
+            :aria-label="t('action.close')"
+            :disabled="saving || uploading > 0"
+            autofocus
+            @click="cancelEditing"
+          />
+        </header>
+        <div class="case-editor-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <p
+            v-if="error"
+            ref="errorElement"
+            tabindex="-1"
+            role="alert"
+            class="mx-4 mt-4 rounded border border-red-300 p-3 text-red-500"
+          >
+            {{ error }}
+            <HoppButtonSecondary
+              v-if="failed"
+              class="ml-3"
+              type="button"
+              :label="t('action.retry')"
+              outline
+              @click="loadCases"
+            />
+          </p>
+          <fieldset
+            :disabled="saving || uploading > 0"
+            class="min-w-0 divide-y divide-divider"
+          >
+            <div class="space-y-3 p-4">
+              <label class="case-label"
+                >{{ t("workbench.case_name")
+                }}<input
+                  v-model.trim="draft.name"
+                  required
+                  class="case-field"
+                  :placeholder="t('request_case.name_placeholder')"
+              /></label>
+            </div>
+            <div class="space-y-3 p-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-semibold text-secondaryDark">
+                  {{ t("request_case.assertions") }}
+                </h3>
+                <button type="button" class="case-add" @click="addAssertion">
+                  <IconPlus />{{ t("request_case.add_assertion") }}
+                </button>
+              </div>
+              <div
+                v-for="(assertion, index) in draft.assertions"
+                :key="assertion.id"
+                class="assertion-editor space-y-3 rounded border border-divider bg-primaryLight p-3"
+              >
+                <div class="flex items-center justify-between">
+                  <strong class="text-tiny text-secondaryLight">{{
+                    t("request_case.assertion_number", { number: index + 1 })
+                  }}</strong
+                  ><button
+                    type="button"
+                    class="case-icon"
+                    :disabled="draft.assertions.length === 1"
+                    :aria-label="`${t('action.delete')} ${t('request_case.assertion_number', { number: index + 1 })}`"
+                    @click="draft.assertions.splice(index, 1)"
+                  >
+                    <IconTrash />
+                  </button>
+                </div>
+                <div class="grid min-w-0 gap-3 sm:grid-cols-2">
+                  <CaseSelect
+                    v-model="assertion.target"
+                    :options="targetOptions"
+                    :label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.target')}`"
+                  />
+                  <input
+                    v-if="['json', 'header'].includes(assertion.target)"
+                    v-model="assertion.path"
+                    :required="assertion.target === 'header'"
+                    :aria-label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.path')}`"
+                    :placeholder="
+                      assertion.target === 'json'
+                        ? 'data.items[0].id'
+                        : 'Content-Type'
+                    "
+                    class="case-field min-w-0"
+                  />
+                  <CaseSelect
+                    v-model="assertion.operator"
+                    :options="operatorOptions"
+                    :label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.operator')}`"
+                  />
+                  <input
+                    v-if="!['exists', 'not_exists'].includes(assertion.operator)"
+                    v-model="assertion.expected"
+                    :aria-label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.expected')}`"
+                    :placeholder="t('request_case.expected')"
+                    class="case-field min-w-0"
+                  />
+                </div>
+              </div>
+              <p class="text-tiny text-secondaryLight">
+                {{ t("request_case.assertion_hint") }}
+              </p>
+            </div>
+            <details class="p-4">
+              <summary class="case-summary">
+                {{ t("request_case.request_override") }}
+              </summary>
+              <div class="mt-4 space-y-4">
+                <p class="text-tiny text-secondaryLight">
+                  {{ t("request_case.inherit_hint") }}
+                </p>
+                <div class="flex min-w-0 flex-wrap gap-3">
+                  <label class="case-label w-32"
+                    >{{ t("request_case.method")
+                    }}<CaseSelect
+                      :model-value="draft.overrides.method || '__inherit__'"
+                      :options="methodOptions"
+                      :label="t('request_case.method')"
+                      @update:model-value="
+                        draft.overrides.method =
+                          $event === '__inherit__' ? '' : $event
+                      "
+                  /></label>
+                  <label class="case-label min-w-0 flex-1"
+                    >URL<CaseVariableInput
+                      v-model="draft.overrides.endpoint"
+                      label="URL"
+                      :variables="variableChoices"
+                      :placeholder="request.endpoint"
+                  /></label>
+                </div>
+                <div class="space-y-2">
+                  <h3 class="font-medium">Query</h3>
+                  <CaseFields
+                    v-model="draft.overrides.params"
+                    label="Query"
+                    :variables="variableChoices"
+                    allow-remove
+                  />
+                </div>
+                <div class="space-y-2">
+                  <h3 class="font-medium">{{ t("tab.headers") }}</h3>
+                  <p class="text-tiny text-secondaryLight">
+                    {{ t("request_case.header_auth_hint") }}
+                  </p>
+                  <CaseFields
+                    v-model="draft.overrides.headers"
+                    :label="t('tab.headers')"
+                    :variables="variableChoices"
+                    allow-remove
+                  />
+                </div>
+                <div class="space-y-3">
+                  <label class="case-label"
+                    >{{ t("tab.body")
+                    }}<CaseSelect
+                      :model-value="draft.overrides.body.mode"
+                      :options="bodyOptions"
+                      :label="t('tab.body')"
+                      @update:model-value="setBodyMode"
+                  /></label>
+                  <label
+                    v-if="
+                      ['json', 'text', 'urlencoded'].includes(
+                        draft.overrides.body.mode
+                      )
+                    "
+                    class="case-label"
+                    >{{ t("request_case.body_content")
+                    }}<CaseVariableInput
+                      v-model="draft.overrides.body.text"
+                      :label="t('request_case.body_content')"
+                      :variables="variableChoices"
+                      multiline
+                    />
+                  </label>
+                  <CaseFilePicker
+                    v-if="draft.overrides.body.mode === 'binary'"
+                    v-model="draft.overrides.body.file"
+                    @busy="uploading += $event ? 1 : -1"
+                  />
+                  <div
+                    v-if="draft.overrides.body.mode === 'multipart'"
+                    class="space-y-3"
+                  >
+                    <div
+                      v-for="(field, index) in draft.overrides.body.fields"
+                      :key="field.id"
+                      class="space-y-2 rounded border border-divider p-3"
+                    >
+                      <div class="flex min-w-0 flex-wrap gap-2">
+                        <input
+                          v-model="field.key"
+                          :aria-label="`${t('request_case.form_key')} ${index + 1}`"
+                          :placeholder="t('request_case.key')"
+                          required
+                          class="case-field min-w-0 flex-1"
+                        />
+                        <CaseSelect
+                          v-model="field.kind"
+                          :options="fieldKindOptions"
+                          :label="`${t('request_case.form_kind')} ${index + 1}`"
+                          class="w-28"
+                        />
+                        <button
+                          type="button"
+                          class="case-icon"
+                          :aria-label="`${t('action.delete')} ${t('request_case.form_key')} ${index + 1}`"
+                          @click="draft.overrides.body.fields.splice(index, 1)"
+                        >
+                          <IconTrash />
+                        </button>
+                      </div>
+                      <CaseFilePicker
+                        v-if="field.kind === 'file'"
+                        v-model="field.file"
+                        @busy="uploading += $event ? 1 : -1"
+                      />
+                      <CaseVariableInput
+                        v-else
+                        v-model="field.value"
+                        :label="`${t('request_case.form_value')} ${index + 1}`"
+                        :variables="variableChoices"
+                        :placeholder="t('request_case.value')"
+                      />
+                    </div>
+                    <button type="button" class="case-add" @click="addFormField">
+                      <IconPlus />{{ t("request_case.add_field") }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <details class="p-4">
+              <summary class="case-summary">
+                {{ t("request_case.variables_and_environment")
+                }}<span
+                  v-if="variableRows.length"
+                  class="ml-2 text-tiny text-secondaryLight"
+                  >{{ variableRows.length }}</span
+                >
+              </summary>
+              <div class="mt-3 space-y-3">
+                <label class="case-label"
+                  >{{ t("request_case.run_environment") }}
+                  <CaseSelect
+                    v-model="environmentSelection"
+                    :options="environmentOptions"
+                    :label="t('request_case.run_environment')"
+                  />
+                </label>
+                <p class="text-tiny leading-relaxed text-secondaryLight">
+                  {{ t("request_case.variable_hint") }}
+                </p>
+                <label class="case-label">
+                  {{ t("request_case.timeout_label") }}
+                  <input
+                    :value="draft.timeoutMs ?? ''"
+                    type="number"
+                    min="1"
+                    :max="MAX_CASE_TIMEOUT_MS"
+                    step="1"
+                    class="case-field"
+                    :placeholder="t('request_case.timeout_inherit')"
+                    @input="
+                      draft.timeoutMs =
+                        ($event.target as HTMLInputElement).value === ''
+                          ? undefined
+                          : Number(($event.target as HTMLInputElement).value)
+                    "
+                  />
+                </label>
+                <p class="text-tiny leading-relaxed text-secondaryLight">
+                  {{ t("request_case.timeout_help") }}
+                </p>
+                <h3 class="font-medium">{{ t("request_case.variables") }}</h3>
+                <CaseFields
+                  v-model="variableRows"
+                  :label="t('request_case.variables')"
+                  :variables="variableChoices"
+                  exclude-self
+                />
+              </div>
+            </details>
+            <details class="p-4">
+              <summary class="case-summary">
+                {{ t("request_case.scripts") }} ·
+                {{
+                  scriptOptions.find((item) => item.value === draft?.scripts)?.label
+                }}
+              </summary>
+              <div class="mt-3 space-y-3">
+                <CaseSelect
+                  :model-value="draft.scripts"
+                  :options="scriptOptions"
+                  :label="t('request_case.scripts')"
+                  @update:model-value="setScriptMode"
+                />
+                <p class="text-tiny text-secondaryLight">
+                  {{ t("request_case.script_hint") }}
+                </p>
+                <template v-if="draft.scripts === 'custom'">
+                  <label class="case-label"
+                    >{{ t("tab.pre_request_script")
+                    }}<textarea
+                      v-model="draft.preRequestScript"
+                      rows="4"
+                      class="case-field font-mono"
+                      spellcheck="false"
+                    />
+                  </label>
+                  <label class="case-label"
+                    >{{ t("request_case.post_script")
+                    }}<textarea
+                      v-model="draft.testScript"
+                      rows="4"
+                      class="case-field font-mono"
+                      spellcheck="false"
+                    />
+                  </label>
+                </template>
+              </div>
+            </details>
+          </fieldset>
+        </div>
+        <footer
+          class="case-editor-footer flex shrink-0 flex-wrap justify-end gap-2 border-t border-divider bg-primary px-4 py-3 sm:px-6"
+        >
+          <HoppButtonSecondary
+            type="button"
+            :label="t('action.cancel')"
+            :aria-label="t('action.cancel')"
+            :disabled="saving || uploading > 0"
+            outline
+            @click="cancelEditing"
+          />
+          <HoppButtonPrimary
+            type="submit"
+            :aria-label="t('action.save')"
+            :label="t('action.save')"
+            :loading="saving"
+            :disabled="locked"
+          />
+        </footer>
+      </form>
+    </dialog>
   </section>
 </template>
 
@@ -557,8 +602,16 @@ import { workbenchSchedulesAvailable } from "~/helpers/workbench-mcp"
 import { submitBackendRun } from "~/helpers/test-runner/backend-run"
 import { transformInheritedCollectionVariablesToAggregateEnv } from "~/helpers/utils/inheritedCollectionVarTransformer"
 import { invokeAction } from "~/helpers/actions"
+import { useKeybindingDisabler } from "~/helpers/keybindings"
 import { useService } from "dioc/vue"
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue"
+import {
+  checkWorkbenchVersion,
+  currentWorkbenchPath,
+  takeWorkbenchUpdateIntent,
+  updateWorkbenchBeforeOpening,
+  useWorkbenchUpdateBlocker,
+} from "~/helpers/workbench-update"
 import { cloneDeep } from "lodash-es"
 import {
   MAX_CASE_TIMEOUT_MS,
@@ -611,6 +664,23 @@ const t = useI18n(),
   interceptor = useService(KernelInterceptorService)
 const { cases: stored, ready, loadRequest, update } = useWorkbenchRequestCases()
 const errorElement = ref<HTMLElement>()
+const caseList = ref<HTMLElement>()
+const editorDialog = ref<HTMLDialogElement>()
+const editorTitleID = useId()
+const { disableKeybindings, enableKeybindings } = useKeybindingDisabler()
+watch(
+  editorDialog,
+  (dialog, _, onCleanup) => {
+    if (!dialog) return
+    dialog.showModal()
+    disableKeybindings()
+    onCleanup(() => {
+      dialog.close()
+      enableKeybindings()
+    })
+  },
+  { flush: "post" }
+)
 const failure = props.initialLoad?.status === "rejected" ? props.initialLoad.reason : undefined
 const loading = ref(!!props.requestId && !props.initialLoad),
   failed = ref(props.initialLoad?.status === "rejected"),
@@ -650,8 +720,10 @@ const cases = computed(() =>
     ? stored.value[props.requestId].map((entry) => CaseSchema.parse(entry))
     : []
 )
-const draft = ref<RequestCase>(),
-  variableRows = ref<CasePatch[]>([])
+const draft = ref<RequestCase>()
+const editingExistingCase = ref(false)
+let editorTrigger: HTMLElement | undefined
+const variableRows = ref<CasePatch[]>([])
 const availableEnvironments = useReadonlyStream(environments$, [])
 const globals = useReadonlyStream(globalEnv$, { v: 2, variables: [] })
 const currentEnvironmentIndex = useReadonlyStream(selectedEnvironmentIndex$, {
@@ -744,6 +816,7 @@ const results = ref<
   >
 >({})
 const running = ref<string>()
+useWorkbenchUpdateBlocker(() => !!draft.value || !!running.value || saving.value || uploading.value > 0)
 let controller: AbortController | undefined,
   generation = 0
 const methodOptions = computed(() => [
@@ -798,16 +871,79 @@ const operatorOptions = computed(() =>
     ] as const
   ).map((value) => ({ value, label: t(`request_case.op_${value}`) }))
 )
-function startEditing(entry?: RequestCase) {
+function showEditor(trigger: HTMLElement | undefined, entry?: RequestCase) {
+  editorTrigger = trigger
+  editingExistingCase.value = !!entry
   error.value = ""
   draft.value = entry ? cloneDeep(entry) : { ...newRequestCase(), name: "" }
   variableRows.value = Object.entries(draft.value.variables).map(
     ([key, value]) => ({ key, value, remove: false })
   )
 }
+
+let openingEditor = false
+let alive = true
+async function startEditing(event: MouseEvent, entry?: RequestCase) {
+  if (openingEditor || locked.value || draft.value || running.value) return
+  const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
+  const requestID = props.requestId
+  if (!entry || !requestID) {
+    showEditor(trigger, entry)
+    return
+  }
+  openingEditor = true
+  const path = currentWorkbenchPath()
+  const stillRequested = () => alive && props.requestId === requestID && currentWorkbenchPath() === path
+  try {
+    const update = await updateWorkbenchBeforeOpening(path, {
+      kind: "case", requestID, caseID: entry.id,
+    }, { stillRequested })
+    if (update === "updating" || !stillRequested()) return
+    const entries = await loadRequest(requestID)
+    if (!stillRequested() || draft.value || running.value) return
+    const current = entries.find(({ id }) => id === entry.id)
+    if (current) showEditor(trigger, current)
+    else error.value = t("app.update_target_missing")
+  } catch (failure) {
+    if (stillRequested()) error.value = (failure as Error).message || t("request_case.load_failed")
+  } finally {
+    openingEditor = false
+  }
+}
+
+watch([locked, () => props.requestId], ([isLocked, requestID]) => {
+  if (isLocked || !requestID) return
+  const intent = takeWorkbenchUpdateIntent("case", (entry) => entry.requestID === requestID)
+  if (!intent) return
+  const entry = cases.value.find(({ id }) => id === intent.caseID)
+  if (!entry) {
+    error.value = t("app.update_target_missing")
+    return
+  }
+  const trigger = caseList.value?.querySelector<HTMLElement>(
+    `[data-case-id="${CSS.escape(entry.id)}"] [data-case-edit]`
+  )
+  showEditor(trigger, entry)
+}, { immediate: true, flush: "post" })
 function cancelEditing() {
+  if (saving.value || uploading.value > 0) return
+  closeEditor()
+}
+function closeEditor(createdCaseID?: string) {
+  const trigger = editorTrigger
+  editorTrigger = undefined
   draft.value = undefined
-  error.value = ""
+  // Leave a load error visible in the list so it can still be retried.
+  if (!failed.value) error.value = ""
+  void nextTick(() => {
+    const target = createdCaseID
+      ? caseList.value?.querySelector<HTMLElement>(
+          `[data-case-id="${CSS.escape(createdCaseID)}"] [data-case-edit]`
+        )
+      : trigger
+    target?.focus({ preventScroll: true })
+    if (createdCaseID) target?.scrollIntoView({ block: "nearest" })
+  })
 }
 function setBodyMode(mode: CaseBody["mode"]) {
   if (!draft.value) return
@@ -880,7 +1016,9 @@ async function saveCase() {
         : [...entries, updated]
     )
     delete results.value[entry.id]
-    if (props.requestId === requestId) draft.value = undefined
+    if (props.requestId === requestId && draft.value === entry) {
+      closeEditor(editingExistingCase.value ? undefined : entry.id)
+    }
   } catch (e) {
     if ((e as Error).message.includes("Cases changed")) {
       failed.value = true
@@ -943,7 +1081,7 @@ async function runCases(entries: RequestCase[]) {
         name: base.name,
         description: null,
         folders: [],
-        auth: (inherited?.auth.inheritedAuth ?? base.auth) as HoppRESTRequest["auth"],
+        auth: { authType: "none", authActive: false },
         headers: (inherited?.headers ?? []).map(({ inheritedHeader }) => inheritedHeader as HoppRESTRequest["headers"][number]),
         variables: transformInheritedCollectionVariablesToAggregateEnv(inherited?.variables ?? []),
         preRequestScript: combineScriptsWithIIFE(inherited?.scripts.map((script) => script.preRequestScript) ?? []),
@@ -1009,6 +1147,7 @@ watch(
     controller?.abort()
     generation++
     running.value = undefined
+    editorTrigger = undefined
     draft.value = undefined
     results.value = {}
     error.value = ""
@@ -1021,12 +1160,43 @@ watch(error, async (value) => {
   errorElement.value?.focus({ preventScroll: true })
 })
 onBeforeUnmount(() => {
+  alive = false
   generation++
   controller?.abort()
 })
 </script>
 
 <style scoped lang="scss">
+.case-editor-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(48rem, 100%);
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0 0 0 auto;
+  padding: 0;
+  overflow: hidden;
+}
+
+.case-editor-dialog::backdrop {
+  background-color: rgb(16 24 40 / 35%);
+}
+
+.case-editor-footer {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 1023px) {
+  .case-editor-dialog {
+    width: min(42rem, calc(100% - 2rem));
+    height: min(40rem, calc(100dvh - 3rem));
+    margin: auto;
+    border: 1px solid var(--divider-color);
+    border-radius: 12px;
+  }
+}
+
 .request-cases {
   > * {
     flex-shrink: 0;

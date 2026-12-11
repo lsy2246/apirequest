@@ -490,7 +490,6 @@ const validRestOperations = [
   "params",
   "bodyParams",
   "headers",
-  "authorization",
   "preRequestScript",
   "tests",
   "requestVariables",

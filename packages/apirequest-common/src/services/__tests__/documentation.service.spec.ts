@@ -50,7 +50,6 @@ describe("DocumentationService", () => {
     method: "GET",
     headers: [],
     params: [],
-    auth: { authType: "inherit", authActive: true },
     preRequestScript: "",
     testScript: "",
     body: { contentType: null, body: null },

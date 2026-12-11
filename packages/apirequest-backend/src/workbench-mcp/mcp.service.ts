@@ -104,7 +104,7 @@ export const MCP_GUIDE = {
     collection:
       'title:string; parentID:string|null (null=root); type:REST|GQL; data:{auth,headers,variables,description,...} preserves original collection properties.',
     request:
-      'title:string, collectionID:string, type:REST|GQL, request:{endpoint,method,headers,params,body,auth,requestVariables,description,preRequestScript,testScript}. GraphQL uses url,query,variables (JSON string) instead of endpoint/method/body. Create supplies defaults; only patch fields to change.',
+      'title:string, collectionID:string, type:REST|GQL, request:{endpoint,method,headers,params,body,requestVariables,description,preRequestScript,testScript}. REST sends credentials via explicit headers or query parameters. GraphQL uses url,query,variables (JSON string) and can configure auth. Create supplies defaults; only patch fields to change.',
     keyValueRows:
       'headers/params/requestVariables:[{key:string,value:string,active:boolean,description?:string}]. Arrays replace the entire list.',
     environment:

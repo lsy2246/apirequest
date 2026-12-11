@@ -171,7 +171,6 @@ export function buildCollectionRequest(
     request._ref_id = existing._ref_id
     request.responses = existing.responses
     request.description = existing.description
-    request.auth = existing.auth
     request.requestVariables = existing.requestVariables
   }
 

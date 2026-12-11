@@ -399,30 +399,6 @@
           />
         </div>
       </section>
-      <div v-show="view === 'configs'">
-        <WorkbenchSelect
-          v-model="planKind"
-          :label="t('workbench_mcp.saved_plans')"
-          :options="
-            planKinds.map((value) => ({
-              value,
-              label: t(`workbench_mcp.entities.${value}`),
-            }))
-          "
-          class="mb-3 w-56 max-w-full"
-        />
-        <!-- Prepare the list behind the tab and retain its live subscription. -->
-        <KeepAlive>
-          <WorkbenchSavedPlans
-            :key="planKind"
-            :kind="planKind"
-            :initial-data="planKind === 'automation' ? initialState?.plans : undefined"
-            :load-initial-data="loadInitialPlans.bind(null, planKind)"
-            class="max-h-[min(55vh,32rem)] overflow-y-auto overscroll-contain"
-            hide-heading
-          />
-        </KeepAlive>
-      </div>
       <HoppSmartConfirmModal
         :show="confirmDirect"
         :title="t('workbench_mcp.direct_notice')"
@@ -547,9 +523,7 @@ import {
 } from "~/composables/workbenchLive"
 import WorkbenchPage from "~/components/workbench/Page.vue"
 import WorkbenchState from "~/components/workbench/State.vue"
-import WorkbenchSelect from "~/components/workbench/Select.vue"
-import WorkbenchLoadingRows from "~/components/workbench/LoadingRows.vue"
-import { computed, defineAsyncComponent, onBeforeUnmount, reactive, ref, watch } from "vue"
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { useRoute } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import { platform } from "~/platform"
@@ -562,12 +536,6 @@ import {
   type McpProposalSummary,
 } from "~/helpers/workbench-mcp"
 import IconChevronRight from "~icons/lucide/chevron-right"
-const WorkbenchSavedPlans = defineAsyncComponent({
-  loader: () => import("~/components/workbench/SavedPlans.vue")
-    .then(({ default: component }) => component),
-  loadingComponent: WorkbenchLoadingRows,
-  delay: 0,
-})
 const { copy: copyToClipboard } = useClipboard()
 const live = provideWorkbenchLive()
 const t = useI18n()
@@ -575,28 +543,13 @@ const views = [
   { id: "connect", label: "workbench_mcp.connection" },
   { id: "pending", label: "workbench_mcp.pending_tab" },
   { id: "changes", label: "workbench_mcp.changes_tab" },
-  { id: "configs", label: "workbench_mcp.saved_plans" },
 ] as const
-const planKinds = ["automation", "load_test", "websocket"] as const
-const planKind = ref<(typeof planKinds)[number]>("automation")
 const route = useRoute()
 const initialState = takeWorkbenchPageData("/ai-access")
 const initialRequest = initialState || platform.localDesktop ? undefined : loadAIAccessPageData(route.query)
 // Each panel reports preparation failures through its existing retry UI.
 void initialRequest?.catch(() => {})
 let preparedState = initialRequest
-type PlanKind = (typeof planKinds)[number]
-let initialPlansRequest = route.query.tab === "configs"
-  ? initialRequest?.then((data) => data?.plans)
-  : undefined
-void initialPlansRequest?.catch(() => {})
-
-function loadInitialPlans(kind: PlanKind) {
-  if (kind !== "automation") return Promise.resolve(undefined)
-  const request = initialPlansRequest
-  initialPlansRequest = undefined
-  return request ?? Promise.resolve(undefined)
-}
 const view = ref(views.find(({ id }) => id === route.query.tab)?.id ?? "connect")
 watch(() => route.query.tab, (tab) => {
   if (route.path !== "/ai-access") return

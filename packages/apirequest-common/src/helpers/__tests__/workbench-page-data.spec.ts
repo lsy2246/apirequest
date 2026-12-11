@@ -34,6 +34,18 @@ it("retries failed preparation and preserves an empty list as valid initial data
   expect(mocks.mock).toHaveBeenCalledTimes(2)
 })
 
+it("prepares the publication list once before mounting document management", async () => {
+  const { prepareWorkbenchPage, takeWorkbenchPageData } = await import("../workbench-page-data")
+  const entries = [{ id: "published", title: "Release notes" }]
+  mocks.api.mockResolvedValueOnce(entries)
+  const pending = prepareWorkbenchPage("/documentation")
+  expect(prepareWorkbenchPage("/documentation")).toBe(pending)
+  await pending
+  expect(takeWorkbenchPageData("/documentation")).toEqual(entries)
+  expect(prepareWorkbenchPage("/documentation")).toBeUndefined()
+  expect(mocks.api).toHaveBeenCalledExactlyOnceWith("publications")
+})
+
 it("allows the report request to start without blocking the plan snapshot", async () => {
   const { loadAutomationOverview, prepareAutomationReports } = await import("../workbench-page-data")
   let finishReports!: (value: unknown) => void
@@ -52,14 +64,14 @@ it("allows the report request to start without blocking the plan snapshot", asyn
   await expect(reports).resolves.toEqual([{ id: "report" }])
 })
 
-it("prepares only the AI connection state for the connection tab", async () => {
+it.each([undefined, "configs"])("prepares only the AI connection state for tab %s", async (tab) => {
   const { prepareWorkbenchPage, takeWorkbenchPageData } = await import("../workbench-page-data")
   const state = {
     enabled: true, approvalRequired: false, pendingCount: 2,
     nextPendingExpiry: null, guide: {},
   }
   mocks.api.mockResolvedValue(state)
-  await prepareWorkbenchPage("/ai-access")
+  await prepareWorkbenchPage("/ai-access", { tab })
   expect(mocks.api).toHaveBeenCalledExactlyOnceWith("state")
   expect(takeWorkbenchPageData("/ai-access")).toMatchObject(state)
   expect(prepareWorkbenchPage("/ai-access")).toBeUndefined()

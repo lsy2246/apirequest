@@ -1,11 +1,18 @@
 /* eslint-disable vue/one-component-per-file -- lightweight UI stubs for workflow tests */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createApp, defineComponent, h, nextTick, type App } from "vue"
+import { createApp, defineComponent, h, nextTick, ref, type App } from "vue"
 import DebugRequest from "../DebugRequest.vue"
 import ForwardFields from "../ForwardFields.vue"
 import MockTools from "../MockTools.vue"
+import {
+  forgetMockLogFirstPage,
+  prepareMockLogFirstPage,
+} from "~/helpers/mockServer/logs"
 const mocks = vi.hoisted(() => ({ api: vi.fn() }))
 vi.mock("~/composables/i18n", () => ({ useI18n: () => (key: string) => key }))
+vi.mock("~/helpers/service-capacity", () => ({
+  useResponsePreviewLimit: () => ({ previewLimitKiB: ref(256), checkingPreviewLimit: ref(false) }),
+}))
 vi.mock("~/helpers/mockServer/rules", () => ({
   mockRuleAPI: mocks.api,
   defaultForward: () => ({
@@ -95,6 +102,7 @@ const server = {
   isActive: true,
 }
 beforeEach(() => {
+  forgetMockLogFirstPage(server.id)
   mocks.api.mockReset()
 })
 afterEach(() => {
@@ -237,7 +245,7 @@ describe("Mock panel workflows", () => {
     )[0] as HTMLButtonElement
     record.click()
     await settle()
-    const payloads = [...target.querySelectorAll(".log-payload")].map(
+    const payloads = [...target.querySelectorAll('.log-payload, [data-testid="stored-response-preview"]')].map(
       (node) => node.textContent
     )
     expect(payloads).toEqual([
@@ -245,7 +253,7 @@ describe("Mock panel workflows", () => {
       '{\n  "page": "1"\n}',
       '{\n  "name": "Demo"\n}',
       "{}",
-      '{\n  "ok": true,\n  "items": [\n    1,\n    2\n  ]\n}',
+      '{\n  "ok": true,\n  "items": [\n    1,\n    2\n  ]\n}\n',
     ])
     expect(target.querySelector(".mock-log-detail")?.textContent).toContain(
       "200"
@@ -257,5 +265,90 @@ describe("Mock panel workflows", () => {
       server.id,
       expect.objectContaining({ rules: expect.anything() })
     )
+  })
+
+  it("uses the in-flight first page and replaces rows when paging", async () => {
+    const entries = Array.from({ length: 52 }, (_, index) => ({
+      id: `log-${index}`,
+      requestMethod: "GET",
+      requestPath: `/record-${index}`,
+      responseStatus: 200,
+      responseTime: 3,
+      executedAt: "2026-11-13T00:00:00Z",
+    }))
+    let finish!: (rows: typeof entries) => void
+    mocks.api.mockImplementationOnce(() =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+
+    prepareMockLogFirstPage(server.id)
+    const target = mount(MockTools, { server, mode: "logs" })
+    await nextTick()
+    expect(target.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(target.textContent).not.toContain("mock_server.no_logs")
+    expect(mocks.api).toHaveBeenCalledExactlyOnceWith(`${server.id}/logs?skip=0`)
+    finish(entries)
+    await settle()
+    expect(target.querySelectorAll("article")).toHaveLength(25)
+    expect(target.textContent).toContain("/record-0")
+
+    mocks.api.mockResolvedValueOnce(entries.slice(25))
+    click(target, "workbench.next_page")
+    await settle()
+    expect(mocks.api).toHaveBeenLastCalledWith(`${server.id}/logs?skip=25`)
+    expect(target.querySelectorAll("article")).toHaveLength(25)
+    expect(target.textContent).not.toContain("/record-0")
+    expect(target.textContent).toContain("/record-25")
+
+    mocks.api.mockResolvedValueOnce(entries.slice(50))
+    click(target, "workbench.next_page")
+    await settle()
+    expect(mocks.api).toHaveBeenLastCalledWith(`${server.id}/logs?skip=50`)
+    expect(target.querySelectorAll("article")).toHaveLength(2)
+    const next = [...target.querySelectorAll("button")].find(
+      (button) => button.textContent === "workbench.next_page"
+    )
+    expect(next?.disabled).toBe(true)
+
+    mocks.api.mockResolvedValueOnce(entries.slice(25))
+    click(target, "workbench.previous_page")
+    await settle()
+    expect(target.textContent).toContain("/record-25")
+    expect(target.textContent).not.toContain("/record-50")
+  })
+
+  it("keeps cached logs interactive during revalidation and honors a page change", async () => {
+    const entries = Array.from({ length: 26 }, (_, index) => ({
+      id: `log-${index}`,
+      requestMethod: "GET",
+      requestPath: `/record-${index}`,
+      responseStatus: 200,
+      responseTime: 3,
+      executedAt: "2026-11-13T00:00:00Z",
+    }))
+    mocks.api.mockResolvedValueOnce(entries)
+    await prepareMockLogFirstPage(server.id).request
+
+    let finish!: (rows: typeof entries) => void
+    mocks.api.mockImplementationOnce(() =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    prepareMockLogFirstPage(server.id, true)
+    const target = mount(MockTools, { server, mode: "logs" })
+    expect(target.querySelectorAll("article")).toHaveLength(25)
+    expect(target.querySelector('[aria-busy="true"]')).toBeNull()
+
+    mocks.api.mockResolvedValueOnce(entries.slice(25))
+    click(target, "workbench.next_page")
+    await settle()
+    expect(mocks.api).toHaveBeenLastCalledWith(`${server.id}/logs?skip=25`)
+    finish(entries)
+    await settle()
+    expect(target.querySelectorAll("article")).toHaveLength(1)
+    expect(target.textContent).toContain("/record-25")
   })
 })

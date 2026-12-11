@@ -29,10 +29,6 @@ export function createExamplePetStoreCollection(
       endpoint: `${MOCK_URL_VAR}/pets`,
       params: [],
       headers: [],
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       preRequestScript: "",
       testScript: "",
       body: {
@@ -94,10 +90,6 @@ export function createExamplePetStoreCollection(
       endpoint: `${MOCK_URL_VAR}/pets/1`,
       params: [],
       headers: [],
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       preRequestScript: "",
       testScript: "",
       body: {
@@ -151,10 +143,6 @@ export function createExamplePetStoreCollection(
           description: "",
         },
       ],
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       preRequestScript: "",
       testScript: "",
       body: {
@@ -228,10 +216,6 @@ export function createExamplePetStoreCollection(
           description: "",
         },
       ],
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       preRequestScript: "",
       testScript: "",
       body: {
@@ -292,10 +276,6 @@ export function createExamplePetStoreCollection(
       endpoint: `${MOCK_URL_VAR}/pets/3`,
       params: [],
       headers: [],
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       preRequestScript: "",
       testScript: "",
       body: {

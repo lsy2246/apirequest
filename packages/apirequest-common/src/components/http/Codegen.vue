@@ -110,7 +110,7 @@
 <script setup lang="ts">
 import { useCodemirror } from "@composables/codemirror";
 import { useI18n } from "@composables/i18n";
-import { Environment, HoppRESTAuth, HoppRESTHeaders, makeRESTRequest } from "@apirequest/data";
+import { Environment, makeRESTRequest } from "@apirequest/data";
 import * as O from "fp-ts/Option";
 import { computed, reactive, ref } from "vue";
 import { useCopyResponse, useDownloadResponse } from "~/composables/lens-actions";
@@ -211,8 +211,9 @@ const getFinalURL = (input: string): string => {
  */
 const buildFinalEnvironment = (): Environment => {
   const aggregateEnvs = getAggregateEnvsWithCurrentValue()
+  const document = currentActiveTabDocument.value
   const inheritedVariables =
-    currentActiveTabDocument.value.inheritedProperties?.variables || []
+    document?.type === "request" ? document.inheritedProperties?.variables ?? [] : []
 
   const resolvedEnvs = getEffectiveVariablesForRequest(
     currentActiveRequest.value?.requestVariables,
@@ -231,42 +232,6 @@ const buildFinalEnvironment = (): Environment => {
 }
 
 /**
- * Resolves authentication and headers with inheritance
- */
-const resolveRequestAuthAndHeaders = () => {
-  const { auth, headers } = currentActiveRequest.value
-  const { inheritedProperties } = currentActiveTabDocument.value
-
-  const resolvedAuth: HoppRESTAuth =
-    auth.authType === "inherit" && auth.authActive
-      ? ((inheritedProperties?.auth?.inheritedAuth as HoppRESTAuth) ?? {
-          authType: "none",
-          authActive: false,
-        })
-      : auth
-
-  const inheritedHeaders =
-    inheritedProperties?.headers
-      ?.flatMap((header) => header.inheritedHeader)
-      ?.filter(Boolean) ?? []
-
-  const resolvedHeaders: HoppRESTHeaders = [...inheritedHeaders, ...headers]
-
-  return { auth: resolvedAuth, headers: resolvedHeaders }
-}
-
-/**
- * Creates the final request object for code generation
- */
-const buildFinalRequest = (auth: HoppRESTAuth, headers: HoppRESTHeaders) => {
-  return {
-    ...currentActiveRequest.value,
-    auth,
-    headers,
-  }
-}
-
-/**
  * Generates the request code based on the current request and selected codegen type
  */
 const requestCode = asyncComputed(async (): Promise<string> => {
@@ -281,10 +246,15 @@ const requestCode = asyncComputed(async (): Promise<string> => {
     // Build environment with all variable sources
     const environment = buildFinalEnvironment()
 
-    // Resolve authentication and headers with inheritance
-    const { auth, headers } = resolveRequestAuthAndHeaders()
-
-    const finalRequest = buildFinalRequest(auth, headers)
+    const finalRequest = {
+      ...currentActiveRequest.value,
+      headers: [
+        ...(currentActiveTabDocument.value.inheritedProperties?.headers
+          ?.flatMap((header) => header.inheritedHeader)
+          ?.filter(Boolean) ?? []),
+        ...currentActiveRequest.value.headers,
+      ],
+    }
 
     const effectiveRequest = await getEffectiveRESTRequest(
       finalRequest,

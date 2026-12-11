@@ -23,6 +23,7 @@ import { HoppCLIError, error } from "../types/errors";
  * corrupt the payload on env values containing quotes or newlines.
  */
 export interface GQLStubRequest extends HoppRESTRequest {
+  auth: HoppRESTAuth;
   gqlRaw: { query: string; variables: string; operationName?: string };
 }
 

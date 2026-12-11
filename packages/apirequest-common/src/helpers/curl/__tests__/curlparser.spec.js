@@ -23,7 +23,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "https://echo.example.com/",
-      auth: { authType: "inherit", authActive: true },
       body: {
         contentType: "application/x-www-form-urlencoded",
         body: rawKeyValueEntriesToString([
@@ -73,12 +72,6 @@ const samples = [
       method: "PUT",
       name: "Untitled",
       endpoint: "http://127.0.0.1:8000/api/admin/crm/brand/4",
-      auth: {
-        authType: "basic",
-        authActive: true,
-        username: "avs",
-        password: "def",
-      },
       body: {
         contentType: "application/hal+json",
         body: `{
@@ -164,6 +157,12 @@ const samples = [
           value: "http://localhost:3012/crm/company/4",
           description: "",
         },
+        {
+          active: true,
+          key: "Authorization",
+          value: "Basic YXZzOmRlZg==",
+          description: "",
+        },
       ],
       params: [],
       preRequestScript: "",
@@ -179,7 +178,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "https://google.com/",
-      auth: { authType: "inherit", authActive: true },
       body: {
         contentType: null,
         body: null,
@@ -199,7 +197,6 @@ const samples = [
       method: "POST",
       name: "Untitled",
       endpoint: "http://localhost:1111/hello/world/?buzz",
-      auth: { authType: "inherit", authActive: true },
       body: {
         contentType: "application/json",
         body: `{\n  "foo": "bar"\n}`,
@@ -226,7 +223,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "https://example.com/",
-      auth: { authType: "inherit", authActive: true },
       body: {
         contentType: null,
         body: null,
@@ -259,7 +255,6 @@ const samples = [
       method: "POST",
       name: "Untitled",
       endpoint: "https://bing.com/",
-      auth: { authType: "inherit", authActive: true },
       body: {
         contentType: "multipart/form-data",
         body: [
@@ -293,12 +288,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "http://localhost/",
-      auth: {
-        authType: "basic",
-        authActive: true,
-        username: "root",
-        password: "toor",
-      },
       body: {
         contentType: null,
         body: null,
@@ -309,6 +298,12 @@ const samples = [
           active: true,
           key: "Accept",
           value: "application/json",
+          description: "",
+        },
+        {
+          active: true,
+          key: "Authorization",
+          value: "Basic cm9vdDp0b29y",
           description: "",
         },
       ],
@@ -326,12 +321,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "http://localhost/",
-      auth: {
-        authType: "basic",
-        authActive: true,
-        username: "user",
-        password: "pass",
-      },
       body: {
         contentType: null,
         body: null,
@@ -359,10 +348,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "http://localhost:9900/",
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       body: {
         contentType: null,
         body: null,
@@ -390,12 +375,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "http://localhost/",
-      auth: {
-        authType: "bearer",
-        authActive: true,
-        token:
-          "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
-      },
       body: {
         contentType: null,
         body: null,
@@ -423,10 +402,6 @@ const samples = [
       method: "HEAD",
       name: "Untitled",
       endpoint: "https://example.com/?io",
-      auth: {
-        authActive: true,
-        authType: "inherit",
-      },
       body: {
         contentType: null,
         body: null,
@@ -463,10 +438,6 @@ const samples = [
       method: "POST",
       name: "Untitled",
       endpoint: "https://someshadywebsite.com/questionable/path/?so",
-      auth: {
-        authActive: true,
-        authType: "inherit",
-      },
       body: {
         contentType: "multipart/form-data",
         body: [
@@ -532,10 +503,6 @@ const samples = [
       method: "POST",
       name: "Untitled",
       endpoint: "http://localhost/",
-      auth: {
-        authActive: true,
-        authType: "inherit",
-      },
       body: {
         contentType: "multipart/form-data",
         body: [
@@ -569,7 +536,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "https://example.com/",
-      auth: { authType: "inherit", authActive: true },
       body: {
         contentType: null,
         body: null,
@@ -633,7 +599,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "https://echo.example.com/",
-      auth: { authType: "inherit", authActive: true },
       body: {
         contentType: "application/x-www-form-urlencoded",
         body: rawKeyValueEntriesToString([
@@ -689,7 +654,6 @@ const samples = [
       name: "Untitled",
       endpoint: "https://echo.example.com/",
       method: "POST",
-      auth: { authType: "inherit", authActive: true },
       headers: [
         {
           active: true,
@@ -736,7 +700,6 @@ const samples = [
       name: "Untitled",
       endpoint: "https://muxueqz.top/skybook.html",
       method: "GET",
-      auth: { authType: "inherit", authActive: true },
       headers: [],
       body: { contentType: null, body: null },
       params: [],
@@ -753,7 +716,6 @@ const samples = [
       name: "Untitled",
       endpoint: "https://echo.example.com/",
       method: "POST",
-      auth: { authType: "inherit", authActive: true },
       headers: [],
       body: {
         contentType: "multipart/form-data",
@@ -780,7 +742,6 @@ const samples = [
       name: "Untitled",
       endpoint: "http://127.0.0.1/",
       method: "CUSTOMMETHOD",
-      auth: { authType: "inherit", authActive: true },
       headers: [],
       body: {
         contentType: null,
@@ -800,7 +761,6 @@ const samples = [
       name: "Untitled",
       endpoint: "https://echo.example.com/",
       method: "GET",
-      auth: { authType: "inherit", authActive: true },
       headers: [
         {
           active: true,
@@ -827,7 +787,6 @@ const samples = [
       name: "Untitled",
       endpoint: "https://echo.example.com/",
       method: "GET",
-      auth: { authType: "inherit", authActive: true },
       headers: [],
       body: {
         contentType: null,
@@ -847,7 +806,6 @@ const samples = [
       name: "Untitled",
       endpoint: "https://example.org/",
       method: "HEAD",
-      auth: { authType: "inherit", authActive: true },
       headers: [],
       body: {
         contentType: null,
@@ -874,18 +832,19 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "https://google.com/",
-      auth: {
-        authType: "basic",
-        authActive: true,
-        username: "userx",
-        password: "",
-      },
       body: {
         contentType: null,
         body: null,
       },
       params: [],
-      headers: [],
+      headers: [
+        {
+          active: true,
+          key: "Authorization",
+          value: "Basic dXNlcng6",
+          description: "",
+        },
+      ],
       preRequestScript: "",
       testScript: "",
       requestVariables: [],
@@ -899,10 +858,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "https://google.com/",
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       body: {
         contentType: null,
         body: null,
@@ -923,10 +878,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "https://google.com/",
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       body: {
         contentType: null,
         body: null,
@@ -953,10 +904,6 @@ const samples = [
       method: "GET",
       name: "Untitled",
       endpoint: "http://192.168.0.24:8080/ping",
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       body: {
         contentType: null,
         body: null,
@@ -976,10 +923,6 @@ const samples = [
       method: "POST",
       name: "Untitled",
       endpoint: "https://example.com/",
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       body: {
         contentType: "application/x-www-form-urlencoded",
         body: rawKeyValueEntriesToString([
@@ -1015,10 +958,6 @@ const samples = [
       name: "Untitled",
       endpoint: "https://api.example.net/id/1164/requests",
       curlOptions: { flags: ["L"] },
-      auth: {
-        authType: "inherit",
-        authActive: true,
-      },
       body: {
         contentType: "application/x-www-form-urlencoded",
         body: `data: {"type":"test","typeId":"101"}
@@ -1056,12 +995,6 @@ data2: {"type":"test2","typeId":"123"}`,
       method: "GET",
       name: "Untitled",
       endpoint: "https://echo.example.com/",
-      auth: {
-        authType: "basic",
-        authActive: true,
-        username: "asdfgh",
-        password: "1234",
-      },
       body: {
         contentType: null,
         body: null,

@@ -61,7 +61,7 @@
             ></span
           ></span
         >
-        <span class="report-summary flex flex-wrap gap-4 text-tiny">
+        <span class="report-summary flex min-w-0 flex-wrap gap-4 text-tiny">
           <span
             v-if="report.notification"
             :class="
@@ -96,7 +96,7 @@
             >{{ reportFailureCount(report) }} {{ t("workbench.failed") }}</span
           >
         </span>
-        <span class="text-tiny text-accent">{{
+        <span class="report-detail whitespace-nowrap text-tiny text-accent">{{
           t("workbench.view_report")
         }}</span>
       </button>
@@ -415,15 +415,25 @@ onBeforeUnmount(() => {
 .report-open {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "identity summary detail";
   align-items: center;
   gap: 12px;
+}
+.report-identity {
+  grid-area: identity;
+}
+.report-summary {
+  grid-area: summary;
+}
+.report-detail {
+  grid-area: detail;
 }
 @media (max-width: 640px) {
   .report-open {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .report-identity {
-    grid-column: 1 / -1;
+    grid-template-areas:
+      "identity detail"
+      "summary detail";
   }
 }
 </style>

@@ -30,6 +30,7 @@
           :title="`${t(
             'action.download_file'
           )} <kbd>${getSpecialKey()}</kbd><kbd>J</kbd>`"
+          :aria-label="t('action.download_file')"
           :icon="downloadIcon"
           @click="downloadResponse"
         />
@@ -501,7 +502,9 @@ const eraseResponse = () => {
 
 const { downloadIcon, downloadResponse } = useDownloadResponse(
   "application/json",
-  jsonBodyText,
+  computed(() =>
+    !props.isEditable && "body" in props.response ? props.response.body : jsonBodyText.value
+  ),
   t("filename.lens", {
     request_name: responseName.value,
   })

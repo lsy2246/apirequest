@@ -1,4 +1,4 @@
-import type { McpTokenSummary } from "@apirequest/data"
+import type { McpTokenSummary, Publication } from "@apirequest/data"
 import type { AutomationSchedule, McpProposalPage, SavedWorkbenchPlan } from "./workbench-mcp"
 import type { RuleServer } from "./mockServer/rules"
 import type { queryWebHistory } from "./workbench-history-results"
@@ -19,7 +19,6 @@ export type AIAccessState = {
 }
 export type AIAccessPageData = AIAccessState & {
   proposals?: { view: "pending" | "changes"; page: McpProposalPage }
-  plans?: AutomationOverview
 }
 type FirstPageData = {
   "/capture": CaptureFirstPageData
@@ -27,6 +26,7 @@ type FirstPageData = {
   "/automation": AutomationOverview
   "/mock": RuleServer[]
   "/history": Awaited<ReturnType<typeof queryWebHistory>>
+  "/documentation": Publication[]
 }
 type Page = keyof FirstPageData
 const prepared: Partial<FirstPageData> = {}
@@ -36,7 +36,7 @@ const pending = new Map<Page, Promise<void>>()
 // Prepare the destination's visible data. Automation can consume the in-flight
 // snapshot after its page has mounted.
 export function prepareWorkbenchPage(path: string, query: { tab?: unknown } = {}): Promise<void> | undefined {
-  if (path !== "/automation" && path !== "/mock" && path !== "/history" && path !== "/ai-access" && path !== "/capture") return
+  if (path !== "/automation" && path !== "/mock" && path !== "/history" && path !== "/ai-access" && path !== "/capture" && path !== "/documentation") return
   if (visited.has(path) || prepared[path]) return
   const existing = pending.get(path)
   if (existing) return existing
@@ -49,28 +49,24 @@ export function prepareWorkbenchPage(path: string, query: { tab?: unknown } = {}
       const plans = await listWorkbenchConfigs<SavedWorkbenchPlan>("automation")
       prepared[path] = { plans, schedules }
     } else if (path === "/ai-access") {
-      const { workbenchMcpAPI, listWorkbenchConfigs } = await import("./workbench-mcp")
+      const { workbenchMcpAPI } = await import("./workbench-mcp")
       const view = query.tab
-      const [state, proposals, plans] = await Promise.all([
+      const [state, proposals] = await Promise.all([
         workbenchMcpAPI<AIAccessState>("state"),
         view === "pending" || view === "changes"
           ? workbenchMcpAPI<McpProposalPage>(`proposals?view=${view}`).then((page) => ({ view, page } as const))
           : undefined,
-        view === "configs"
-          ? Promise.all([
-              listWorkbenchConfigs<SavedWorkbenchPlan>("automation"),
-              workbenchMcpAPI<AutomationSchedule[]>("automation/schedules"),
-              import("~/components/workbench/SavedPlans.vue"),
-            ]).then(([plans, schedules]) => ({ plans, schedules }))
-          : undefined,
       ])
-      prepared[path] = { ...state, proposals, plans }
+      prepared[path] = { ...state, proposals }
     } else if (path === "/capture") {
       const { loadCaptureFirstPage } = await import("./workbench-capture")
       prepared[path] = await loadCaptureFirstPage()
     } else if (path === "/mock") {
       const { mockRuleAPI } = await import("./mockServer/rules")
       prepared[path] = await mockRuleAPI<RuleServer[]>()
+    } else if (path === "/documentation") {
+      const { workbenchMcpAPI } = await import("./workbench-mcp")
+      prepared[path] = await workbenchMcpAPI<Publication[]>("publications")
     } else {
       const [{ queryWebHistory }, { refreshWebHistory }] = await Promise.all([
         import("./workbench-history-results"), import("./refresh-history"),

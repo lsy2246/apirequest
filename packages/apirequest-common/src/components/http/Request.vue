@@ -107,16 +107,14 @@
 <script setup lang="ts">
 import { InitializationService } from "~/services/initialization.service"
 import { useI18n } from "@composables/i18n";
-import { useReadonlyStream, useStreamSubscriber } from "@composables/stream";
+import { useReadonlyStream } from "@composables/stream";
 import { useToast } from "@composables/toast";
 import { useVModel } from "@vueuse/core";
-import * as E from "fp-ts/Either";
-import { computed, defineAsyncComponent, nextTick, ref, onUnmounted, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref } from "vue";
 import { defineActionHandler, invokeAction } from "~/helpers/actions";
 
 import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
-import { runRESTRequest$ } from "~/helpers/RequestRunner";
-import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse";
+import { runRESTRequest } from "~/helpers/RequestRunner";
 import { requestWithLatestRESTResponse } from "~/helpers/tab/saved-response";
 import { editRESTRequest } from "~/newstore/collections";
 import IconSend from "~icons/lucide/send";
@@ -156,7 +154,6 @@ const methods = [
   "CUSTOM",
 ]
 const toast = useToast()
-const { subscribeToStream } = useStreamSubscriber()
 const props = defineProps<{
   modelValue: HoppTab<HoppRequestDocument>
 }>()
@@ -210,17 +207,11 @@ const endpointInput = computed({
     urlDraft.value = { text, formatted: formatURL(request), request }
   },
 })
-const newEndpoint = computed(() => {
-  return tab.value.document.request.endpoint
-})
 const newMethod = computed(() => {
   return tab.value.document.request.method
 })
 const curlText = ref("")
-const loading = ref(false)
-const isTabResponseLoading = computed(
-  () => loading.value || tab.value.document.response?.type === "loading"
-)
+const isTabResponseLoading = computed(() => !!tab.value.document.cancelFunction)
 const showCurlImportModal = ref(false)
 const showCodegenModal = ref(false)
 const showSaveRequestModal = ref(false)
@@ -236,10 +227,10 @@ const userHistories = computed(() => {
 const inspectionService = useService(InspectionService)
 const tabs = useService(WorkspaceTabsService)
 const workspaceService = useService(WorkspaceService)
-let requestSequence = 0
 const initialization = useService(InitializationService)
 const newSendRequest = async () => {
-  if (isTabResponseLoading.value) return
+  const document = tab.value.document
+  if (document.cancelFunction) return
   if (import.meta.env.VITE_WORKBENCH_WEB) {
     try {
       await initialization.waitForRequestContext()
@@ -247,121 +238,31 @@ const newSendRequest = async () => {
       toast.error(t("workbench.local_unavailable"))
       return
     }
-    if (isTabResponseLoading.value) return
+    if (!tabs.getActiveTabs().value.some((tab) => tab.document === document)) return
   }
-  if (newEndpoint.value === "" || /^\s+$/.test(newEndpoint.value)) {
-    toast.error(`${t("empty.endpoint")}`)
+  if (document.cancelFunction) return
+  if (!document.request.endpoint.trim()) {
+    toast.error(t("empty.endpoint"))
     return
   }
-  ensureMethodInEndpoint()
-  const sequence = ++requestSequence
-  tab.value.document.requestCancelled = false
-  tab.value.document.response = {
-    type: "loading",
-    req: tab.value.document.request,
-  }
-  // Clear test results to ensure loading state persists until new results arrive
-  // This prevents UI flicker where old results briefly appear before new ones
-  tab.value.document.testResults = null
-  loading.value = true
+  ensureMethodInEndpoint(document.request)
   platform.analytics?.logEvent({
     type: "HOPP_REQUEST_RUN",
     platform: "rest",
     strategy: interceptorService.current.value!.id,
     workspaceType: workspaceService.currentWorkspace.value.type,
   })
-  const [cancel, streamPromise] = runRESTRequest$(tab)
-  const streamResult = await streamPromise
-  // A cancelled request may finish preparing after another run has started.
-  if (sequence !== requestSequence) {
-    cancel()
-    return
-  }
-  tab.value.document.cancelFunction = cancel
-  if (E.isRight(streamResult)) {
-    subscribeToStream(
-      streamResult.right,
-      (responseState) => {
-        if (loading.value && sequence === requestSequence) {
-          updateRESTResponse(responseState)
-          // Network/extension/interceptor errors don't run test scripts, set empty results to clear loading
-          if (
-            responseState.type === "network_fail" ||
-            responseState.type === "extension_error" ||
-            responseState.type === "interceptor_error"
-          ) {
-            tab.value.document.testResults = {
-              description: "",
-              expectResults: [],
-              tests: [],
-              envDiff: {
-                global: { additions: [], deletions: [], updations: [] },
-                selected: { additions: [], deletions: [], updations: [] },
-              },
-              scriptError: false,
-              consoleEntries: [],
-            }
-          }
-        }
-      },
-      (error: unknown) => {
-        if (sequence !== requestSequence) return
-        console.error("Stream error:", error)
-        updateRESTResponse({
-          type: "network_fail",
-          req: tab.value.document.request,
-          error,
-        })
-        // Set empty testResults to clear loading state
-        if (tab.value.document.testResults === null) {
-          tab.value.document.testResults = {
-            description: "",
-            expectResults: [],
-            tests: [],
-            envDiff: {
-              global: { additions: [], deletions: [], updations: [] },
-              selected: { additions: [], deletions: [], updations: [] },
-            },
-            scriptError: false,
-            consoleEntries: [],
-          }
-        }
-      },
-      () => {}
-    )
-  } else {
-    let error: Error
-    if (typeof streamResult.left === "string") {
-      error = { name: "RequestFailure", message: streamResult.left }
-    } else {
-      error = streamResult.left
-    }
-    updateRESTResponse({
-      type: "script_fail",
-      error,
-    })
-    tab.value.document.testResults = {
-      description: "",
-      expectResults: [],
-      tests: [],
-      envDiff: {
-        global: { additions: [], deletions: [], updations: [] },
-        selected: { additions: [], deletions: [], updations: [] },
-      },
-      scriptError: true,
-      consoleEntries: [],
-    }
-  }
+  await runRESTRequest(document)
 }
-const ensureMethodInEndpoint = () => {
-  const endpoint = newEndpoint.value.trim()
-  tab.value.document.request.endpoint = endpoint
+const ensureMethodInEndpoint = (request: HoppRESTRequest) => {
+  const endpoint = request.endpoint.trim()
+  request.endpoint = endpoint
   if (!/^http[s]?:\/\//.test(endpoint) && !endpoint.startsWith("<<")) {
     const domain = endpoint.split(/[/:#?]+/)[0]
     if (domain === "localhost" || /([0-9]+\.)*[0-9]/.test(domain)) {
-      tab.value.document.request.endpoint = "http://" + endpoint
+      request.endpoint = "http://" + endpoint
     } else {
-      tab.value.document.request.endpoint = "https://" + endpoint
+      request.endpoint = "https://" + endpoint
     }
   }
 }
@@ -382,45 +283,7 @@ const onPasteUrl = (e: { pastedValue: string; prevValue: string }) => {
 function isCURL(curl: string) {
   return /^\s*(?:\$\s+)?curl\s/i.test(curl)
 }
-const currentTabID = tabs.currentTabID.value
-// Clear loading state when test results are set
-watch(
-  () => tab.value.document.testResults,
-  (newTestResults, oldTestResults) => {
-    if (oldTestResults === null && newTestResults !== null && loading.value) {
-      loading.value = false
-    }
-  }
-)
-onUnmounted(() => {
-  //check if current tab id exist in the current tab id lists
-  const isCurrentTabRemoved = !tabs
-    .getActiveTabs()
-    .value.some((tab) => tab.id === currentTabID)
-  if (isCurrentTabRemoved) cancelRequest()
-})
-const cancelRequest = () => {
-  requestSequence++
-  loading.value = false
-  tab.value.document.cancelFunction?.()
-  updateRESTResponse(null)
-  tab.value.document.requestCancelled = true
-  // Set empty testResults - watcher will clear loading
-  // Only set if null to avoid overwriting existing test results
-  if (tab.value.document.testResults === null) {
-    tab.value.document.testResults = {
-      description: "",
-      expectResults: [],
-      tests: [],
-      envDiff: {
-        global: { additions: [], deletions: [], updations: [] },
-        selected: { additions: [], deletions: [], updations: [] },
-      },
-      scriptError: false,
-      consoleEntries: [],
-    }
-  }
-}
+const cancelRequest = () => tab.value.document.cancelFunction?.()
 const updateMethod = (method: string) => {
   tab.value.document.request.method = method
 }
@@ -429,12 +292,10 @@ const onSelectMethod = (e: Event | any) => {
   updateMethod(e.target.value)
 }
 const clearContent = () => {
+  cancelRequest()
   tab.value.document.request = getDefaultRESTRequest()
   tab.value.document.response = null
   tab.value.document.requestCancelled = false
-}
-const updateRESTResponse = (response: HoppRESTResponse | null) => {
-  tab.value.document.response = response
 }
 const shareRequest = () => {
   invokeAction("share.request", {
@@ -514,8 +375,8 @@ const saveCurrentRequest = async () => {
 }
 const request = ref<HoppRESTRequest | null>(null)
 defineActionHandler("request.send-cancel", () => {
-  if (!loading.value) newSendRequest()
-  else cancelRequest()
+  if (isTabResponseLoading.value) cancelRequest()
+  else void newSendRequest()
 })
 defineActionHandler("request.reset", clearContent)
 defineActionHandler("request.share-request", shareRequest)

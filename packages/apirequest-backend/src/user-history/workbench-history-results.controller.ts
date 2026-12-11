@@ -5,6 +5,7 @@ import {
   Get,
   Header,
   Param,
+  PayloadTooLargeException,
   Post,
   Put,
   Query,
@@ -22,6 +23,7 @@ import { InfraConfigService } from '../infra-config/infra-config.service';
 import { PubSubService } from '../pubsub/pubsub.service';
 import { InfraConfigEnum } from '../types/InfraConfig';
 import { ServiceStatus } from '../infra-config/helper';
+import { CapacityService, KIB } from 'src/capacity/capacity.service';
 
 type AuthRequest = Request & { user: { uid: string } };
 
@@ -32,6 +34,7 @@ export class WorkbenchHistoryResultsController {
     private readonly results: WorkbenchHistoryResultsService,
     private readonly infraConfig: InfraConfigService,
     private readonly pubsub: PubSubService,
+    private readonly capacity: CapacityService,
   ) {}
 
   private owner(request: AuthRequest) {
@@ -106,8 +109,11 @@ export class WorkbenchHistoryResultsController {
 
   @Get(':historyId')
   @Header('Cache-Control', 'no-store')
-  detail(@Req() request: AuthRequest, @Param('historyId') historyId: string) {
-    return this.results.detail(this.owner(request), historyId);
+  async detail(@Req() request: AuthRequest, @Param('historyId') historyId: string) {
+    const result = await this.results.detail(this.owner(request), historyId);
+    return result.state === 'saved'
+      ? { ...result, previewLimitKiB: this.capacity.current.responsePreviewKiB }
+      : result;
   }
 
   @Put(':historyId')
@@ -157,6 +163,13 @@ export class WorkbenchHistoryResultsController {
       historyId,
       fileId,
     );
+    const limitKiB = this.capacity.current.responsePreviewKiB;
+    if (download !== '1' && !fileId && file.size > BigInt(limitKiB * KIB))
+      throw new PayloadTooLargeException({
+        code: 'HISTORY_PREVIEW_TOO_LARGE',
+        limitKiB,
+        message: 'This history response exceeds the preview limit. Download the full body.',
+      });
     const media = /^(image|video)\//.test(file.contentType);
     if (download === '1') response.attachment(file.name);
     response.set({

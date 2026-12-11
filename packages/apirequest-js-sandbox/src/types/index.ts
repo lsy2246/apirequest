@@ -1,4 +1,4 @@
-import { Cookie, HoppRESTRequest } from "@apirequest/data"
+import { Cookie, HoppRESTAuth, HoppRESTRequest } from "@apirequest/data"
 import { ConsoleEntry, defineSandboxFn } from "faraday-cage/modules"
 
 import type { EnvAPIOptions } from "~/utils/shared"
@@ -189,16 +189,19 @@ export interface Expectation {
   readonly not: Expectation
 }
 
+// GraphQL scripts use an HTTP-shaped request with GraphQL authorization.
+export type ScriptRequest = HoppRESTRequest & { auth?: HoppRESTAuth }
+
 export type RunPreRequestScriptOptions = {
   envs: TestResult["envs"]
-  request: HoppRESTRequest
+  request: ScriptRequest
   cookies: Cookie[] | null
   hoppFetchHook?: HoppFetchHook
 }
 
 export type RunPostRequestScriptOptions = {
   envs: TestResult["envs"]
-  request: HoppRESTRequest
+  request: ScriptRequest
   response: TestResponse
   cookies: Cookie[] | null
   hoppFetchHook?: HoppFetchHook
@@ -210,7 +213,7 @@ export type RequestProps = {
   readonly params: HoppRESTRequest["params"]
   readonly headers: HoppRESTRequest["headers"]
   readonly body: HoppRESTRequest["body"]
-  readonly auth: HoppRESTRequest["auth"]
+  readonly auth?: HoppRESTAuth
   readonly requestVariables: HoppRESTRequest["requestVariables"]
 }
 
@@ -303,7 +306,7 @@ export interface RequestSetterMethodsResult {
     setRequestAuth: SandboxFunction
     setRequestVariable: SandboxFunction
   }
-  getUpdatedRequest: () => HoppRESTRequest
+  getUpdatedRequest: () => ScriptRequest
 }
 
 /**

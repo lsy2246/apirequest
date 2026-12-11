@@ -39,21 +39,6 @@ export function convertRESTToGQL(
 ): HoppGQLRequestDocument {
   const restReq = doc.request
 
-  // Map shared auth types (GQL supports a subset of REST auth types)
-  const gqlCompatibleAuthTypes = [
-    "none",
-    "inherit",
-    "basic",
-    "bearer",
-    "oauth-2",
-    "api-key",
-    "aws-signature",
-  ]
-
-  const auth = gqlCompatibleAuthTypes.includes(restReq.auth.authType)
-    ? (restReq.auth as HoppGQLRequest["auth"])
-    : { authType: "inherit" as const, authActive: true }
-
   const defaultGQL = getDefaultGQLRequest()
 
   const gqlRequest: HoppGQLRequest = gqlDraft
@@ -76,7 +61,7 @@ export function convertRESTToGQL(
         })),
         query: defaultGQL.query,
         variables: defaultGQL.variables,
-        auth,
+        auth: defaultGQL.auth,
         description: restReq.description ?? null,
         responses: {},
         // Scripts are protocol-agnostic — carry them instead of dropping code
@@ -139,9 +124,6 @@ export function convertGQLToREST(
           contentType: null,
           body: null,
         },
-        // Safe cast: every GQL auth variant is a REST one. The reverse needs
-        // the guard above because REST has auth types GQL lacks
-        auth: gqlReq.auth as HoppRESTRequest["auth"],
         requestVariables: [],
         responses: {},
         description: gqlReq.description ?? "",

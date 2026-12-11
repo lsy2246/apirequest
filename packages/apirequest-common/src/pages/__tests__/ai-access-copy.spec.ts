@@ -5,9 +5,7 @@ import type { AIAccessState, AIAccessPageData } from "~/helpers/workbench-page-d
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
-  planProps: undefined as any,
   prepare: vi.fn(),
-  planMounts: 0,
   write: vi.fn(),
   native: vi.fn(),
   success: vi.fn(),
@@ -33,19 +31,6 @@ vi.mock("~/composables/workbenchLive", () => ({
     return { invalidate: vi.fn() }
   },
 }))
-vi.mock("~/components/workbench/SavedPlans.vue", () => ({
-  default: {
-    props: ["initialData", "loadInitialData"],
-    setup: (props: unknown) => {
-      mocks.planProps = props
-      mocks.planMounts++
-      return () => h("div", { "data-testid": "saved-plans" }, "Saved plans")
-    },
-  },
-}))
-vi.mock("~/components/workbench/Select.vue", () => ({
-  default: { render: () => null },
-}))
 
 let app: App | undefined
 let target: HTMLElement
@@ -56,8 +41,6 @@ beforeEach(() => {
   mocks.platform.localDesktop = false
   mocks.initialState = undefined
   mocks.prepare.mockResolvedValue(undefined)
-  mocks.planMounts = 0
-  mocks.planProps = undefined
   mocks.route = reactive({ path: "/ai-access", query: {} })
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
@@ -116,7 +99,6 @@ async function mount(enable = true, refresh = true) {
   }))
   app.component("HoppSmartSpinner", { render: () => null })
   app.mount(target)
-  await vi.dynamicImportSettled()
   if (refresh) await mocks.refresh!()
   await nextTick()
   if (enable) {
@@ -230,6 +212,15 @@ it("keeps other copy buttons available and preserves expanded permissions while 
     [JSON.stringify(secondConfig, null, 2)],
   ])
   expect(permissions.open).toBe(true)
+})
+
+it("opens MCP connection when the old saved configurations link is used", async () => {
+  mocks.route.query = { tab: "configs" }
+  await mount(false)
+  const tabs = Array.from(target.querySelectorAll("nav button"), (tab) => tab.textContent?.trim())
+  expect(tabs).toEqual(["workbench_mcp.connection", "workbench_mcp.pending_tab", "workbench_mcp.changes_tab"])
+  expect(button("workbench_mcp.connection").getAttribute("aria-pressed")).toBe("true")
+  expect(mocks.api.mock.calls.map(([path]) => path)).toEqual(["state"])
 })
 
 describe("AI connection state rendering", () => {
@@ -389,7 +380,7 @@ describe("AI Access proposal loading", () => {
 describe("AI tab switching", () => {
   it("keeps navigation between the title and every tab's content", async () => {
     await mount(false)
-    for (const label of ["workbench_mcp.connection", "workbench_mcp.pending_tab", "workbench_mcp.changes_tab", "workbench_mcp.saved_plans"]) {
+    for (const label of ["workbench_mcp.connection", "workbench_mcp.pending_tab", "workbench_mcp.changes_tab"]) {
       button(label).click()
       await nextTick()
       const header = target.querySelector("header")!
@@ -472,27 +463,6 @@ describe("AI tab switching", () => {
     expect(target.textContent).not.toContain("Connection unavailable")
   })
 
-  it("reuses the saved plans component after switching away and back", async () => {
-    await mount(false)
-    const prepared = target.querySelector('[data-testid="saved-plans"]')
-    expect(prepared).not.toBeNull()
-    expect(prepared?.parentElement?.style.display).toBe("none")
-    button("workbench_mcp.saved_plans").click()
-    await vi.dynamicImportSettled()
-    await nextTick()
-    const plans = target.querySelector('[data-testid="saved-plans"]')
-    expect(plans).not.toBeNull()
-    button("workbench_mcp.connection").click()
-    await nextTick()
-    expect(target.querySelector('[data-testid="saved-plans"]')).toBe(plans)
-    expect(plans?.parentElement?.style.display).toBe("none")
-    button("workbench_mcp.saved_plans").click()
-    await nextTick()
-    expect(target.querySelector('[data-testid="saved-plans"]')).toBe(plans)
-    expect(plans).toBe(prepared)
-    expect(plans?.parentElement?.style.display).toBe("")
-    expect(mocks.planMounts).toBe(1)
-  })
 })
 
 it("discards a pending-list response that predates an approval", async () => {
@@ -553,19 +523,6 @@ it("reads fresh data when a server update arrives during a tab-triggered request
   expect(mocks.api.mock.calls.filter(([path]) => path === "proposals?view=changes")).toHaveLength(2)
 })
 
-it("passes a prepared overview to saved plans when opening the configs link", async () => {
-  const overview = { plans: [{ id: "prepared-plan", name: "Prepared" }], schedules: [] }
-  mocks.route.query = { tab: "configs" }
-  mocks.initialState = {
-    enabled: false, approvalRequired: true, pendingCount: 0,
-    nextPendingExpiry: null, guide: {}, plans: overview,
-  }
-  await mount(false, false)
-  expect(button("workbench_mcp.saved_plans").getAttribute("aria-pressed")).toBe("true")
-  expect(mocks.planProps.initialData).toEqual(overview)
-  expect(mocks.api).not.toHaveBeenCalled()
-})
-
 it("paginates changes without appending and refreshes the selected page", async () => {
   const row = (id: string) => ({ id, status: "applied", change: { reason: `Change ${id}` } })
   await mount(false)
@@ -620,17 +577,4 @@ it("keeps the current page visible while the next page is pending or fails", asy
   await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.page_number 2"))
   expect(button("workbench.next_page").disabled).toBe(true)
   expect(button("workbench.previous_page").disabled).toBe(false)
-})
-
-it("hands the in-flight configs overview to the panel once while the page shell is visible", async () => {
-  let finish!: (page: AIAccessPageData) => void
-  mocks.prepare.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-  mocks.route.query = { tab: "configs" }
-  await mount(false, false)
-  const loading = mocks.planProps.loadInitialData()
-  const overview = { plans: [{ id: "prepared-plan", name: "Prepared" }], schedules: [] }
-  finish({ enabled: false, approvalRequired: true, pendingCount: 0, nextPendingExpiry: null, guide: {}, plans: overview })
-  await expect(loading).resolves.toEqual(overview)
-  await expect(mocks.planProps.loadInitialData()).resolves.toBeUndefined()
-  expect(mocks.prepare).toHaveBeenCalledTimes(1)
 })

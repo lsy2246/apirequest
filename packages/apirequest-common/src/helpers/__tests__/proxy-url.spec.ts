@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { proxyURLWithCredentials } from "../functional/domain-settings"
+import { proxyURLWithCredentials } from "../functional/request-settings"
 
 describe("proxy URL credentials", () => {
   it("keeps URL-only settings and incomplete drafts unchanged", () => {

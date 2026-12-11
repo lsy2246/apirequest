@@ -108,6 +108,11 @@ export abstract class TabService<Doc, AllowEmpty extends boolean = false>
     if (tabID && this.currentTabID.value === tabID) this.updateMRUOrder(tabID)
   }
 
+  protected selectTabForNavigation(tabID: string, updateMRU = true): void {
+    if (updateMRU) this.setActiveTab(tabID)
+    else this.currentTabID.value = tabID
+  }
+
   private updateMRUOrder(tabID: string): void {
     const index = this.mruOrder.indexOf(tabID)
     if (index > -1) {
@@ -249,7 +254,7 @@ export abstract class TabService<Doc, AllowEmpty extends boolean = false>
     const currentIndex = this.tabOrdering.value.indexOf(this.currentTabID.value)
     const nextIndex = (currentIndex + 1) % this.tabOrdering.value.length
     const nextTabID = this.tabOrdering.value[nextIndex]
-    this.setActiveTab(nextTabID)
+    this.selectTabForNavigation(nextTabID)
   }
 
   public goToPreviousTab(): void {
@@ -258,27 +263,27 @@ export abstract class TabService<Doc, AllowEmpty extends boolean = false>
     const prevIndex =
       currentIndex === 0 ? this.tabOrdering.value.length - 1 : currentIndex - 1
     const prevTabID = this.tabOrdering.value[prevIndex]
-    this.setActiveTab(prevTabID)
+    this.selectTabForNavigation(prevTabID)
   }
 
   // NOTE: Currently inert, plumbing is done, some platform issues around shortcuts, WIP for future.
   public goToTabByIndex(index: number): void {
     if (index >= 1 && index <= this.tabOrdering.value.length) {
       const tabID = this.tabOrdering.value[index - 1]
-      this.setActiveTab(tabID)
+      this.selectTabForNavigation(tabID)
     }
   }
 
   public goToFirstTab(): void {
     if (!this.tabOrdering.value.length) return
     const firstTabID = this.tabOrdering.value[0]
-    this.setActiveTab(firstTabID)
+    this.selectTabForNavigation(firstTabID)
   }
 
   public goToLastTab(): void {
     if (!this.tabOrdering.value.length) return
     const lastTabID = this.tabOrdering.value[this.tabOrdering.value.length - 1]
-    this.setActiveTab(lastTabID)
+    this.selectTabForNavigation(lastTabID)
   }
 
   public reopenClosedTab(): boolean {
@@ -324,8 +329,7 @@ export abstract class TabService<Doc, AllowEmpty extends boolean = false>
 
     const targetTabID = this.mruOrder[this.mruNavigationIndex]
     if (targetTabID) {
-      // Use currentTabID directly to avoid resetting navigation state
-      this.currentTabID.value = targetTabID
+      this.selectTabForNavigation(targetTabID, false)
     }
   }
 
@@ -356,8 +360,7 @@ export abstract class TabService<Doc, AllowEmpty extends boolean = false>
 
     const targetTabID = this.mruOrder[this.mruNavigationIndex]
     if (targetTabID) {
-      // Use currentTabID directly to avoid resetting navigation state
-      this.currentTabID.value = targetTabID
+      this.selectTabForNavigation(targetTabID, false)
     }
   }
 

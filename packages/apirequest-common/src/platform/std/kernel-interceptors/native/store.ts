@@ -3,29 +3,26 @@ import type { RelayRequest } from "@apirequest/kernel"
 import { Store } from "~/kernel/store"
 import * as E from "fp-ts/Either"
 import {
-  InputDomainSetting,
-  convertDomainSetting,
-} from "~/helpers/functional/domain-settings"
+  convertRequestSettings,
+  type InputRequestSettings,
+} from "~/helpers/functional/request-settings"
 
 const STORE_NAMESPACE = "interceptors.native.v1"
-
-const STORE_KEYS = {
-  SETTINGS: "settings",
-} as const
+const SETTINGS_KEY = "settings"
+const DEFAULT_SLOT = "*"
 
 interface StoredData {
   version: string
-  domains: Record<string, InputDomainSetting>
+  domains: Record<string, InputRequestSettings>
   lastUpdated: string
 }
 
-const defaultDomainConfig: InputDomainSetting = {
+const defaultSettings: InputRequestSettings = {
   version: "v1",
   security: {
     verifyHost: true,
     verifyPeer: true,
   },
-  proxy: undefined,
   options: {
     followRedirects: true,
   },
@@ -33,13 +30,8 @@ const defaultDomainConfig: InputDomainSetting = {
 
 export class KernelInterceptorNativeStore extends Service {
   public static readonly ID = "KERNEL_NATIVE_INTERCEPTOR_STORE"
-  private static readonly GLOBAL_DOMAIN = "*"
-  private static readonly DEFAULT_GLOBAL_SETTINGS: InputDomainSetting = {
-    ...defaultDomainConfig,
-    version: "v1",
-  }
 
-  private domainSettings = new Map<string, InputDomainSetting>()
+  private settings = defaultSettings
   private initialization?: Promise<void>
   private initializationFailed = false
 
@@ -57,168 +49,52 @@ export class KernelInterceptorNativeStore extends Service {
   private async initialize(): Promise<void> {
     try {
       const initResult = await Store.init()
-      if (E.isLeft(initResult)) {
-        this.initializationFailed = true
-        console.error(
-          "[NativeStore] Failed to initialize store:",
-          initResult.left
-        )
-        return
+      if (E.isLeft(initResult)) throw initResult.left
+
+      const result = await Store.get<StoredData>(STORE_NAMESPACE, SETTINGS_KEY)
+      if (E.isLeft(result)) throw result.left
+
+      // Keep the saved default slot and remove the discarded host entries.
+      const stored = result.right?.domains
+      this.settings = stored?.[DEFAULT_SLOT] ?? defaultSettings
+      if (stored && Object.keys(stored).some((key) => key !== DEFAULT_SLOT)) {
+        await this.saveSettings(this.settings)
       }
 
-      await this.loadStore()
-      await this.setupWatchers()
+      const watcher = await Store.watch(STORE_NAMESPACE, SETTINGS_KEY)
+      watcher.on("change", ({ value }: { value?: unknown }) => {
+        const stored = value as StoredData | undefined
+        this.settings = stored?.domains?.[DEFAULT_SLOT] ?? defaultSettings
+      })
     } catch (error) {
       this.initializationFailed = true
       console.error("[NativeStore] Failed to load request settings", error)
     }
   }
 
-  private async loadStore(): Promise<void> {
-    const loadResult = await Store.get<StoredData>(
-      STORE_NAMESPACE,
-      STORE_KEYS.SETTINGS
-    )
-
-    if (E.isLeft(loadResult))
-      throw new Error("Request settings could not be loaded")
-
-    if (E.isRight(loadResult) && loadResult.right) {
-      const storedData = loadResult.right
-      this.domainSettings = new Map(Object.entries(storedData.domains))
-    }
-
-    if (!this.domainSettings.has(KernelInterceptorNativeStore.GLOBAL_DOMAIN)) {
-      this.domainSettings.set(
-        KernelInterceptorNativeStore.GLOBAL_DOMAIN,
-        KernelInterceptorNativeStore.DEFAULT_GLOBAL_SETTINGS
-      )
-      await this.persistStore()
-    }
-  }
-
-  private async setupWatchers() {
-    const watcher = await Store.watch(STORE_NAMESPACE, STORE_KEYS.SETTINGS)
-    watcher.on("change", async ({ value }) => {
-      if (value) {
-        const store = value as StoredData
-        this.domainSettings = new Map(Object.entries(store.domains))
-      }
-    })
-  }
-
-  private async persistStore(): Promise<void> {
-    const store: StoredData = {
-      version: "v1",
-      domains: Object.fromEntries(this.domainSettings),
-      lastUpdated: new Date().toISOString(),
-    }
-
-    const saveResult = await Store.set(
-      STORE_NAMESPACE,
-      STORE_KEYS.SETTINGS,
-      store
-    )
-    if (E.isLeft(saveResult)) {
-      console.error("[AgentStore] Failed to save store:", saveResult.left)
-    }
-  }
-
-  private mergeSecurity(
-    ...settings: (Required<InputDomainSetting>["security"] | undefined)[]
-  ): Required<InputDomainSetting>["security"] | undefined {
-    return settings.reduce(
-      (acc, setting) => (setting ? { ...acc, ...setting } : acc),
-      undefined as Required<RelayRequest>["security"] | undefined
-    )
-  }
-
-  private mergeProxy(
-    ...settings: (Required<InputDomainSetting>["proxy"] | undefined)[]
-  ): Required<InputDomainSetting>["proxy"] | undefined {
-    return settings.reduce(
-      (acc, setting) => (setting ? { ...acc, ...setting } : acc),
-      undefined as Required<InputDomainSetting>["proxy"] | undefined
-    )
-  }
-
-  private mergeOptions(
-    ...settings: (Required<InputDomainSetting>["options"] | undefined)[]
-  ): Required<InputDomainSetting>["options"] | undefined {
-    return settings.reduce(
-      (acc, setting) => (setting ? { ...acc, ...setting } : acc),
-      undefined as Required<InputDomainSetting>["options"] | undefined
-    )
-  }
-
-  private getMergedSettings(domain: string): InputDomainSetting {
-    const domainSettings = this.domainSettings.get(domain)
-    const globalSettings =
-      domain !== KernelInterceptorNativeStore.GLOBAL_DOMAIN
-        ? this.domainSettings.get(KernelInterceptorNativeStore.GLOBAL_DOMAIN)
-        : undefined
-
-    const result = {
-      security: this.mergeSecurity(
-        globalSettings?.security,
-        domainSettings?.security
-      ),
-      proxy: this.mergeProxy(globalSettings?.proxy, domainSettings?.proxy),
-      options: this.mergeOptions(
-        globalSettings?.options,
-        domainSettings?.options
-      ),
-    }
-
-    return { version: "v1", ...result }
-  }
-
   public completeRequest(
     request: Omit<RelayRequest, "proxy" | "security" | "meta">
   ): RelayRequest {
-    const host = new URL(request.url).host
-    const settings = this.getMergedSettings(host)
-    const effective = convertDomainSetting(settings)
-
-    if (E.isLeft(effective)) {
-      throw effective.left
-    }
-
+    const effective = convertRequestSettings(this.settings)
+    if (E.isLeft(effective)) throw effective.left
     return { ...request, ...effective.right }
   }
 
-  public getDomainSettings(domain: string): InputDomainSetting {
-    return (
-      this.domainSettings.get(domain) ?? {
-        ...defaultDomainConfig,
-        version: "v1",
-      }
-    )
+  public getSettings(): InputRequestSettings {
+    return this.settings
   }
 
-  public async saveDomainSettings(
-    domain: string,
-    settings: Partial<InputDomainSetting>
-  ): Promise<void> {
-    const updatedSettings: InputDomainSetting = {
-      ...settings,
+  public async saveSettings(settings: InputRequestSettings): Promise<void> {
+    this.settings = settings
+    const stored: StoredData = {
       version: "v1",
+      domains: { [DEFAULT_SLOT]: settings },
+      lastUpdated: new Date().toISOString(),
     }
 
-    this.domainSettings.set(domain, updatedSettings)
-    await this.persistStore()
-  }
-
-  public async clearDomainSettings(domain: string): Promise<void> {
-    this.domainSettings.delete(domain)
-    await this.persistStore()
-  }
-
-  public getDomains(): string[] {
-    return Array.from(this.domainSettings.keys())
-  }
-
-  public getAllDomainSettings(): Map<string, InputDomainSetting> {
-    return new Map(this.domainSettings)
+    const result = await Store.set(STORE_NAMESPACE, SETTINGS_KEY, stored)
+    if (E.isLeft(result)) {
+      console.error("[NativeStore] Failed to save request settings", result.left)
+    }
   }
 }

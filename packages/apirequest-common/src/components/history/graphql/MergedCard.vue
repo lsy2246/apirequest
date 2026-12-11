@@ -5,7 +5,7 @@
         type="button"
         v-tippy="{ theme: 'tooltip', delay: [500, 20] }"
         class="flex w-16 cursor-pointer items-center justify-center px-2 text-accent"
-        data-testid="restore_history_entry"
+        data-testid="history_entry"
         :title="t('navigation.graphql')"
         @click="useEntry"
       >
@@ -19,7 +19,7 @@
           content: entry.updatedOn ? shortDateTime(entry.updatedOn) : null,
         }"
         class="flex min-w-0 flex-1 cursor-pointer py-2 pr-2 text-left transition group-hover:text-secondaryDark"
-        data-testid="restore_history_entry"
+        data-testid="history_entry"
         @click="useEntry"
       >
         <span class="truncate">
@@ -61,7 +61,7 @@
         v-for="(line, index) in query"
         :key="`line-${index}`"
         class="cursor-pointer truncate whitespace-pre font-mono text-secondaryLight"
-        data-testid="restore_history_entry"
+        data-testid="history_entry"
         @click="useEntry"
         >{{ line }}</span
       >

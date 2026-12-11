@@ -89,7 +89,7 @@
       </draggable>
 
       <draggable
-        v-model="computedHeaders"
+        :model-value="computedHeaders"
         item-key="id"
         animation="250"
         handle=".draggable-handle"
@@ -105,55 +105,41 @@
             <span>
               <HoppButtonSecondary
                 v-tippy="{ theme: 'tooltip' }"
-                :icon="header.source === 'body' ? IconEdit : IconLock"
-                :disabled="header.source === 'auth'"
-                :title="changeTabTooltip(header.source)"
-                @click="changeTab(header.source)"
+                :title="t('request.go_to_body_tab')"
+                :icon="IconEdit"
+                @click="emit('change-tab', 'bodyParams')"
               />
             </span>
 
             <SmartEnvInput
-              :model-value="header.header.key"
-              :title="changeTabTooltip(header.source)"
+              :model-value="header.key"
+              :title="t('request.go_to_body_tab')"
               readonly
-              @click="changeTab(header.source)"
+              @click="emit('change-tab', 'bodyParams')"
             />
 
             <SmartEnvInput
-              :model-value="mask(header)"
-              :title="changeTabTooltip(header.source)"
+              :model-value="header.value"
+              :title="t('request.go_to_body_tab')"
               readonly
-              @click="changeTab(header.source)"
+              @click="emit('change-tab', 'bodyParams')"
             />
 
             <button
               class="min-w-0 truncate px-3 text-left text-tiny text-secondaryLight hover:text-accent"
-              :disabled="header.source === 'auth'"
-              :title="changeTabTooltip(header.source)"
-              @click="changeTab(header.source)"
+              :title="t('request.go_to_body_tab')"
+              @click="emit('change-tab', 'bodyParams')"
             >
-              {{
-                t(header.source === "auth" ? "tab.authorization" : "tab.body")
-              }}
+              {{ t("tab.body") }}
             </button>
 
+            <span />
             <span>
               <HoppButtonSecondary
-                v-if="header.source === 'auth'"
                 v-tippy="{ theme: 'tooltip' }"
-                :title="t(masking ? 'state.show' : 'state.hide')"
-                :icon="masking ? IconEye : IconEyeOff"
-                @click="toggleMask()"
-              />
-              <div v-else class="aspect-square w-8"></div>
-            </span>
-            <span>
-              <HoppButtonSecondary
-                v-if="header.source === 'body'"
-                v-tippy="{ theme: 'tooltip' }"
+                :title="t('request.go_to_body_tab')"
                 :icon="IconArrowUpRight"
-                :title="changeTabTooltip(header.source)"
-                @click="changeTab(header.source)"
+                @click="emit('change-tab', 'bodyParams')"
               />
             </span>
           </div>
@@ -161,7 +147,7 @@
       </draggable>
 
       <draggable
-        v-model="inheritedProperty"
+        :model-value="inheritedProperty"
         item-key="id"
         animation="250"
         handle=".draggable-handle"
@@ -189,9 +175,7 @@
             />
 
             <SmartEnvInput
-              :model-value="
-                header.source === 'auth' ? mask(header) : header.header.value
-              "
+              :model-value="header.header.value"
               :placeholder="`${t('count.value', { count: index + 1 })}`"
               readonly
             />
@@ -199,26 +183,17 @@
             <input
               :value="header.header.description"
               :placeholder="t('count.description')"
+              :title="t('documentation.inherited_from', { name: header.inheritedFrom })"
               type="text"
               readonly
-              class="flex flex-1 px-4 bg-transparent text-secondaryLight"
+              class="flex min-w-0 flex-1 px-4 bg-transparent text-secondaryLight"
             />
-
-            <HoppButtonSecondary
-              v-if="header.source === 'auth'"
-              v-tippy="{ theme: 'tooltip' }"
-              :title="t(masking ? 'state.show' : 'state.hide')"
-              :icon="masking && header.source === 'auth' ? IconEye : IconEyeOff"
-              @click="toggleMask()"
-            />
-            <span v-else class="aspect-square w-[2.05rem]"></span>
+            <span />
             <span>
               <HoppButtonSecondary
                 v-tippy="{ theme: 'tooltip' }"
                 :icon="IconInfo"
-                :title="`This header is inherited from Parent Collection ${
-                  header.inheritedFrom ?? ''
-                }`"
+                :title="t('documentation.inherited_from', { name: header.inheritedFrom })"
               />
             </span>
           </div>
@@ -247,17 +222,16 @@
 <script setup lang="ts">
 import { useCodemirror } from "@composables/codemirror";
 import { useI18n } from "@composables/i18n";
-import { useReadonlyStream } from "@composables/stream";
 import { useColorMode } from "@composables/theming";
 import { useUndoToast } from "~/composables/undo-toast";
-import { HoppRESTAuth, HoppRESTHeader, HoppRESTRequest, parseRawKeyValueEntriesE, rawKeyValueEntriesToString, RawKeyValueEntry } from "@apirequest/data";
+import { HoppRESTHeader, HoppRESTRequest, parseRawKeyValueEntriesE, rawKeyValueEntriesToString, RawKeyValueEntry } from "@apirequest/data";
 import * as A from "fp-ts/Array";
 import * as E from "fp-ts/Either";
 import { flow, pipe } from "fp-ts/function";
 import * as O from "fp-ts/Option";
 import * as RA from "fp-ts/ReadonlyArray";
 import { cloneDeep, isEqual } from "lodash-es";
-import { computed, reactive, Ref, ref, toRef, watch } from "vue";
+import { computed, reactive, ref, toRef, watch } from "vue";
 import draggable from "vuedraggable-es";
 
 import { useVModel } from "@vueuse/core";
@@ -267,24 +241,20 @@ import linter from "~/helpers/editor/linting/rawKeyValue";
 import { throwError } from "~/helpers/functional/error";
 import { objRemoveKey } from "~/helpers/functional/object";
 import { commonHeaders } from "~/helpers/headers";
-import { ComputedHeader, getComputedAuthHeaders, getComputedHeaders } from "~/helpers/utils/EffectiveURL";
+import { getComputedBodyHeaders } from "~/helpers/utils/EffectiveURL";
 import { isDragDropAllowed, DragDropEvent } from "~/helpers/dragDropValidation";
-import { filterNonEmptyEnvironmentVariables, normalizeAggregateEnvs } from "~/helpers/utils/environments";
-import { AggregateEnvironment, aggregateEnvsWithCurrentValue$, getAggregateEnvsWithCurrentValue, getCurrentEnvironment } from "~/newstore/environments";
+import { AggregateEnvironment } from "~/newstore/environments";
 import { toggleNestedSetting } from "~/newstore/settings";
 import { InspectionService, InspectorResult } from "~/services/inspection";
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
 import IconArrowUpRight from "~icons/lucide/arrow-up-right";
 import IconEdit from "~icons/lucide/edit";
-import IconEye from "~icons/lucide/eye";
-import IconEyeOff from "~icons/lucide/eye-off";
 import IconInfo from "~icons/lucide/info";
 import IconLock from "~icons/lucide/lock";
 import IconPlus from "~icons/lucide/plus";
 import IconTrash2 from "~icons/lucide/trash-2";
 import IconWrapText from "~icons/lucide/wrap-text";
 import { RESTOptionTabs } from "./RequestOptions.vue";
-import { CurrentValueService } from "~/services/current-environment-value.service";
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties";
 
 const t = useI18n()
@@ -302,15 +272,12 @@ const WRAP_LINES = useNestedSetting("WRAP_LINES", "httpHeaders")
 
 const showUndoToast = useUndoToast()
 
-const currentEnvironmentValueService = useService(CurrentValueService)
-
 // v-model integration with props and emit
 const props = defineProps<{
   modelValue:
     | HoppRESTRequest
     | {
         headers: HoppRESTHeader[]
-        auth: HoppRESTAuth
       }
   isCollectionProperty?: boolean
   inheritedProperties?: HoppInheritedProperty
@@ -520,155 +487,27 @@ const clearContent = () => {
   bulkHeaders.value = ""
 }
 
-const aggregateEnvs = useReadonlyStream(
-  aggregateEnvsWithCurrentValue$,
-  getAggregateEnvsWithCurrentValue()
+const computedHeaders = computed(() =>
+  getComputedBodyHeaders(props.modelValue).map((header, index) => ({
+    id: `header-${index}`,
+    ...header,
+  }))
 )
 
-const computedHeaders: Ref<
-  {
-    source: "auth" | "body"
-    header: HoppRESTHeader
-    id: string
-  }[]
-> = ref([])
-
-const inheritedProperty = ref<
-  {
-    inheritedFrom: string
-    source: "auth" | "headers"
-    id: string
-    header: HoppRESTHeader
-  }[]
->([])
-
-const resolvedEnvs = computed(() => {
-  // Normalize to the v2 env shape so any legacy `{ key, value }` rows still
-  // resolve correctly in the computed headers/auth below.
-  if (props.envs) return normalizeAggregateEnvs(props.envs)
-  const currentSelectedEnvironment = getCurrentEnvironment()
-  return aggregateEnvs.value.map((env) => {
-    return {
-      ...env,
-      currentValue:
-        env.currentValue !== ""
-          ? env.currentValue
-          : (currentEnvironmentValueService.getEnvironmentByKey(
-              env?.sourceEnv !== "Global"
-                ? currentSelectedEnvironment.id
-                : "Global",
-              env?.key ?? ""
-            )?.currentValue ?? ""),
-    }
-  })
+const inheritedProperty = computed(() => {
+  const explicitHeaders = new Set(
+    request.value.headers
+      .filter((header) => header.active)
+      .map((header) => header.key)
+  )
+  return (props.inheritedProperties?.headers ?? [])
+    .filter(({ inheritedHeader }) => !explicitHeaders.has(inheritedHeader.key))
+    .map(({ parentName, inheritedHeader }, index) => ({
+      inheritedFrom: parentName,
+      id: `header-${index}`,
+      header: inheritedHeader,
+    }))
 })
-
-watch(
-  [() => props.modelValue, resolvedEnvs],
-  async (_newVals, _oldVals, onCleanup) => {
-    let isStale = false
-    onCleanup(() => {
-      isStale = true
-    })
-
-    const headers = await getComputedHeaders(
-      props.modelValue,
-      filterNonEmptyEnvironmentVariables(resolvedEnvs.value)
-    )
-    if (isStale) return
-
-    computedHeaders.value = headers.map((header, index) => ({
-      id: `header-${index}`,
-      ...header,
-    }))
-  },
-  { immediate: true, deep: true }
-)
-
-watch(
-  [() => props.inheritedProperties, request, resolvedEnvs],
-  async (_newVals, _oldVals, onCleanup) => {
-    let isStale = false
-    onCleanup(() => {
-      isStale = true
-    })
-
-    if (!props.inheritedProperties) {
-      // Clear any previously-computed inherited rows so they don't linger when
-      // the request switches to one without inherited collection settings.
-      inheritedProperty.value = []
-      return
-    }
-
-    const inheritedHeaders = props.inheritedProperties.headers.filter(
-      (header) =>
-        !request.value.headers.some(
-          (requestHeader) =>
-            requestHeader.key === header.inheritedHeader?.key &&
-            requestHeader.active
-        )
-    )
-    const headersList = inheritedHeaders.map((header, index) => ({
-      inheritedFrom: header.parentName,
-      source: "headers" as const,
-      id: `header-${index}`,
-      header: header.inheritedHeader,
-    }))
-
-    if (
-      props.inheritedProperties.auth &&
-      request.value.auth.authType === "inherit" &&
-      request.value.auth.authActive &&
-      !request.value.headers.some(
-        (requestHeader) =>
-          requestHeader.key === "Authorization" && requestHeader.active
-      )
-    ) {
-      const [computedAuthHeader] = await getComputedAuthHeaders(
-        filterNonEmptyEnvironmentVariables(resolvedEnvs.value),
-        request.value,
-        props.inheritedProperties.auth.inheritedAuth,
-        false
-      )
-      if (isStale) return
-
-      if (computedAuthHeader) {
-        headersList.push({
-          inheritedFrom: props.inheritedProperties.auth.parentName,
-          source: "auth" as const,
-          id: `header-auth`,
-          header: computedAuthHeader,
-        })
-      }
-    }
-
-    inheritedProperty.value = headersList
-  },
-  { immediate: true, deep: true }
-)
-
-const masking = ref(true)
-
-const toggleMask = () => {
-  masking.value = !masking.value
-}
-
-const mask = (header: ComputedHeader) => {
-  if (header.source === "auth" && masking.value)
-    return header.header.value.replace(/\S/gi, "*")
-  return header.header.value
-}
-
-const changeTabTooltip = (tab: ComputedHeader["source"]) => {
-  switch (tab) {
-    case "body":
-      return t("request.go_to_body_tab")
-  }
-}
-
-const changeTab = (tab: ComputedHeader["source"]) => {
-  if (tab === "body") emit("change-tab", "bodyParams")
-}
 
 const inspectionService = useService(InspectionService)
 

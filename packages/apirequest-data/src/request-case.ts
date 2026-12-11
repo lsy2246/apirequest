@@ -2,12 +2,10 @@ import { v4 as uuidV4 } from "uuid"
 import { z } from "zod"
 import { cloneDeep, isEqual, toPath } from "lodash"
 import type { HoppRESTRequest } from "./rest"
-import type { HoppGQLAuth } from "./graphql"
 import { MAX_CASE_TIMEOUT_MS } from "./case-execution"
 
 // Structural subset shared by the browser and background runners.
 export type CaseInheritedProperty = {
-  auth?: { inheritedAuth: HoppRESTRequest["auth"] | HoppGQLAuth }
   headers: { inheritedHeader: HoppRESTRequest["headers"][number] }[]
 }
 
@@ -66,10 +64,6 @@ const OverridesSchema = z.object({
   endpoint: z.string(),
   params: z.array(PatchSchema),
   headers: z.array(PatchSchema),
-  auth: z.enum(["inherit", "none", "bearer", "basic"]),
-  token: z.string(),
-  username: z.string(),
-  password: z.string(),
   body: CaseBodySchema,
 })
 export const emptyOverrides = () => ({
@@ -77,10 +71,6 @@ export const emptyOverrides = () => ({
   endpoint: "",
   params: [],
   headers: [],
-  auth: "inherit" as const,
-  token: "",
-  username: "",
-  password: "",
   body: { mode: "inherit" as const, text: "", fields: [] },
 })
 export const CaseSchema = z
@@ -266,40 +256,7 @@ export function buildCaseRequest(
       []),
     ...request.headers,
   ]
-  if (overrides.auth !== "inherit") {
-    request.headers = request.headers.filter(
-      (header) =>
-        header.key.toLowerCase() !== "authorization" &&
-        (overrides.auth !== "none" || header.key.toLowerCase() !== "cookie")
-    )
-    request.auth =
-      overrides.auth === "bearer"
-        ? { authType: "bearer", authActive: true, token: overrides.token }
-        : overrides.auth === "basic"
-          ? {
-              authType: "basic",
-              authActive: true,
-              username: overrides.username,
-              password: overrides.password,
-            }
-          : { authType: "none", authActive: false }
-  } else if (request.auth.authType === "inherit" && request.auth.authActive) {
-    request.auth = cloneDeep(
-      inherited?.auth?.inheritedAuth ?? { authType: "none", authActive: false }
-    ) as HoppRESTRequest["auth"]
-  }
   request.headers = patchEntries(request.headers, overrides.headers, true)
-  // 认证字段由用例的请求头控制，移除后不能被原接口的鉴权配置重新生成。
-  const authHeaderName =
-    request.auth.authType === "api-key" && request.auth.addTo === "HEADERS"
-      ? request.auth.key.toLowerCase()
-      : "authorization"
-  if (
-    overrides.headers.some(
-      (header) => header.key.toLowerCase() === authHeaderName
-    )
-  )
-    request.auth = { authType: "none", authActive: false }
   request.body = caseBody(overrides.body) ?? request.body
   if (overrides.body.mode !== "inherit") {
     const explicitContentType = overrides.headers.some(
