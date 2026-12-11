@@ -6,7 +6,6 @@ import RequestDocumentation from "../RequestDocumentation.vue"
 import RequestPreview from "~/components/collections/documentation/RequestPreview.vue"
 import MarkdownEditor from "~/components/collections/documentation/MarkdownEditor.vue"
 import { mergeCurlRequest } from "~/helpers/curl/merge-request"
-import { invokeAction } from "~/helpers/actions"
 
 const services = vi.hoisted(() => ({
   setRequestDocumentation: vi.fn(),
@@ -32,7 +31,6 @@ vi.mock("~/composables/toast", () => ({
   useToast: () => ({ success: vi.fn() }),
 }))
 vi.mock("~/platform", () => ({ platform: {} }))
-vi.mock("~/helpers/actions", () => ({ invokeAction: vi.fn() }))
 vi.mock("~/newstore/collections", () => ({
   cascadeParentCollectionForProperties: vi.fn(),
 }))
@@ -140,7 +138,8 @@ describe("request documentation in the editor", () => {
     target.querySelector<HTMLButtonElement>(".debug")!.click()
     expect(debug).toHaveBeenCalledOnce()
     expect(services.createNewTab).not.toHaveBeenCalled()
-    target.querySelector<HTMLButtonElement>("button")!.click()
-    expect(invokeAction).toHaveBeenCalledWith("request-response.save")
+    expect(Array.from(target.querySelectorAll("button")).some(
+      (button) => button.textContent?.trim() === "request.save"
+    )).toBe(false)
   })
 })

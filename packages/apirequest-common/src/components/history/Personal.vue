@@ -310,6 +310,9 @@ const hasFilters = computed(
 const showMore = ref(false)
 const confirmRemove = ref(false)
 const selectedResult = ref<{ id: string; method: string; endpoint: string }>()
+const loadWebHistoryAPI = import.meta.env.VITE_WORKBENCH_NATIVE
+  ? undefined
+  : () => import("~/lib/sync/history/api")
 const showResultActions = computed(
   () =>
     window.__APIREQUEST_NATIVE__ ||
@@ -516,7 +519,7 @@ const getAppropriateURL = (entry: HistoryEntry) =>
 async function clearHistory() {
   if (clearing.value) return
   confirmRemove.value = false
-  if (!webHistory.value) {
+  if (!loadWebHistoryAPI || !webHistory.value) {
     clearRESTHistory()
     clearGraphqlHistory()
     toast.success(t("state.history_deleted"))
@@ -524,7 +527,7 @@ async function clearHistory() {
   }
   clearing.value = true
   try {
-    const { deleteAllUserHistory } = await import("~/lib/sync/history/api")
+    const { deleteAllUserHistory } = await loadWebHistoryAPI()
     const results = await Promise.all([deleteAllUserHistory(ReqType.Rest), deleteAllUserHistory(ReqType.Gql)])
     if (results.some(E.isLeft)) throw new Error("History could not be cleared")
     toast.success(t("state.history_deleted"))
@@ -667,10 +670,10 @@ const useHistory = (entry: HistoryEntry) => {
 }
 
 async function mutateWebEntry(entry: HistoryEntry, action: "removeRequestFromHistory" | "toggleHistoryStarStatus") {
-  if (!entry.id || busyEntries.value.has(entry.id) || clearing.value) return
+  if (!loadWebHistoryAPI || !entry.id || busyEntries.value.has(entry.id) || clearing.value) return
   busyEntries.value.add(entry.id)
   try {
-    const api = await import("~/lib/sync/history/api")
+    const api = await loadWebHistoryAPI()
     const result = await api[action](entry.id)
     if (E.isLeft(result)) throw new Error("History change failed")
     if (action === "removeRequestFromHistory") {
