@@ -263,7 +263,7 @@ import * as E from "fp-ts/Either"
 import { ReqType } from "~/helpers/backend/enums"
 import { pipe } from "fp-ts/function"
 import { escapeRegExp, filter, groupBy, isEqual } from "lodash-es"
-import { computed, onUnmounted, ref, Ref, watch } from "vue"
+import { computed, onActivated, onDeactivated, onUnmounted, ref, Ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {
   clearGraphqlHistory,
@@ -482,6 +482,13 @@ watch(paginatedHistory, (enabled, previous) => {
 watch(nativeHistoryRevision, () => {
   if (platform.localDesktop) void loadPage()
 })
+if (platform.localDesktop) {
+  let visited = false
+  onDeactivated(() => { visited = true })
+  onActivated(() => {
+    if (visited) void loadPage()
+  })
+}
 // Subscriptions also cover requests executed in another browser tab.
 watchDebounced(recentHistory, () => {
   if (webHistory.value && !clearing.value && busyEntries.value.size === 0) void loadPage()

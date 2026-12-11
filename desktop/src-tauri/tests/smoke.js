@@ -29,11 +29,12 @@
       (node) => node.textContent.trim() === label
     )
   const nav = async (path) => {
-    await until(() => document.querySelector(`a[href='${path}']`))
+    const destination = new URL(path, location.href)
+    await until(() => document.querySelector(`a[href='${destination.pathname}']`))
     const router =
       document.querySelector("#app").__vue_app__.config.globalProperties.$router
     await router.push(path)
-    await until(() => location.pathname === path)
+    await until(() => location.pathname + location.search === path)
   }
   const collectionName = (label) =>
     [...document.querySelectorAll(".collection-tree span.truncate")].find(
@@ -133,8 +134,9 @@
     )
       throw new Error("Removed capture settings remain")
 
-    stage = "packaged traffic capture"
+    stage = "opening the capture workbench"
     await nav("/capture")
+    await until(() => document.querySelector(".capture-workbench"))
     const capture = (action, body) =>
       invoke("workbench_capture", {
         action: ["certificate", "archive_export", "archive_download"].includes(
@@ -162,8 +164,10 @@
         service: "",
       })
       await capture("record", { recording: true })
+      stage = "starting packaged traffic capture"
       await until(async () => (await capture("")).state === "running")
       const state = await capture("")
+      stage = "forwarding a request through packaged traffic capture"
       const relay = window.__KERNEL__.relay.execute({
         id: Date.now(),
         url: target,
@@ -174,6 +178,7 @@
       const response = await relay.response
       if (response._tag !== "Right" || response.right.status !== 422)
         throw new Error("Packaged capture changed the response")
+      stage = "reading the captured response from disk"
       await until(async () => {
         const state = await capture("")
         const page = await capture("archive_page", { session: state.archiveID })
@@ -189,15 +194,21 @@
         }
         return false
       })
-      await until(() =>
-        document.querySelector("main")?.innerText.includes(target)
-      )
+      stage = "showing the captured request in the capture table"
+      try {
+        await until(() =>
+          document.querySelector(".capture-rows")?.innerText.includes(target)
+        )
+      } catch (error) {
+        const view = document.querySelector("main")?.innerText.trim().slice(0, 600)
+        throw new Error(`${error.message}; capture view: ${view}`)
+      }
       if (!(await capture("certificate")).pem.includes("BEGIN CERTIFICATE"))
         throw new Error("Packaged capture CA is missing")
       if (document.querySelector("main input[type=file]"))
         throw new Error("Removed HAR import input remains")
     } finally {
-      // 抓包页的实时刷新会按需启动控制进程；先卸载页面，再验收进程重启。
+      // 离开抓包页以暂停实时刷新，再验收进程重启。
       await nav("/")
       await until(() => document.querySelector(".collection-tree"))
       await invoke("workbench_capture", { action: "stop", body: {} })
@@ -426,6 +437,10 @@
 
       stage = "settings backup"
       await nav("/settings")
+      const dataManagement = await until(() =>
+        exactText(document.querySelector("main"), "details > summary", "数据管理")
+      )
+      if (!dataManagement.parentElement.open) dataManagement.click()
       const workspaceBackup = await until(() =>
         document.querySelector(
           '[data-testid="data-sync"] input[name="data-transfer-kind"][value="workspace"]'
@@ -479,12 +494,26 @@
       )
 
       stage = "external MCP proposals"
-      const access = await invoke("workbench_mcp_access", { create: { name: "Smoke test", permissions: ["request", "collection", "documentation", "websocket"].map(resource => ({ resource, access: "write" })) } })
+      const resources = [
+        "request",
+        "collection",
+        "environment",
+        "documentation",
+        "automation",
+        "load_test",
+        "websocket",
+      ]
+      const access = await invoke("workbench_mcp_access", {
+        create: {
+          name: "Smoke test",
+          permissions: resources.map((resource) => ({ resource, access: "write" })),
+        },
+      })
       await invoke("append_log", {
         filename: "mcp-test.log",
         content: JSON.stringify(access.mcpServers.apirequest),
       })
-      await nav("/ai-access")
+      await nav("/ai-access?tab=pending")
       const approve = await until(() =>
         named(document, ["Approve all (3)", "一键批准（3）"])
       )
@@ -519,29 +548,6 @@
             (entry) => entry.status === "applied"
           ).length === 8
       )
-      // 已保存配置改为按类型切换，分别验收后返回待审批处理删除。
-      const savedPlans = await until(() =>
-        named(document, ["Saved configurations", "已保存配置"])
-      )
-      savedPlans.click()
-      await until(() => document.body.textContent.includes("MCP automation"))
-      const planKind = await until(() =>
-        document.querySelector(
-          "main [role='combobox'][aria-label='已保存配置'], main [role='combobox'][aria-label='Saved configurations']"
-        )
-      )
-      planKind.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })
-      )
-      const loadTestKind = await until(() =>
-        exactText(document, '[role="option"]', "压测") ||
-        exactText(document, '[role="option"]', "Load tests")
-      )
-      loadTestKind.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      )
-      await until(() => document.body.textContent.includes("MCP load"))
-      document.querySelector("main nav button").click()
       stage = "approving deletion"
       const approveDelete = await until(() =>
         named(document, ["Approve all (1)", "一键批准（1）"])
@@ -574,6 +580,10 @@
         )
       }
       const refId = savedCollection.requests[0]._ref_id
+
+      stage = "showing the approved plan in automation"
+      await nav("/automation")
+      await until(() => exactText(document, "main h3", "MCP automation"))
 
       stage = "returning to request workspace"
       await nav("/")

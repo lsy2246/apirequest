@@ -55,16 +55,7 @@ impl CaptureService {
         }
     }
 
-    fn start(&self, body: Value) -> Reply {
-        let _management = self.management.try_lock().map_err(|_| "busy")?;
-        if body != json!({}) {
-            return Err("invalid_target".into());
-        }
-        let mut engine = self.engine.lock().unwrap();
-        self.reap(&mut engine);
-        if engine.is_some() {
-            return Err("busy".into());
-        }
+    fn spawn_engine(&self, engine: &mut Option<Engine>) -> Result<(), String> {
         fs::create_dir_all(&self.root).map_err(|_| "engine_unavailable")?;
         #[cfg(unix)]
         {
@@ -137,7 +128,7 @@ impl CaptureService {
             drop(session);
             crate::realtime::notify("capture");
         });
-        Ok(json!({ "state": "starting" }))
+        Ok(())
     }
 
     fn manage(&self, action: &str, body: Value) -> Reply {
@@ -344,10 +335,12 @@ impl CaptureService {
                 engine.is_none()
             };
             if needs_start {
-                match self.start(json!({})) {
-                    Ok(_) => (),
-                    Err(error) if error == "busy" => (),
-                    Err(error) => return Err(error),
+                // 并发查询等待同一个控制进程创建后再读取会话状态。
+                let _management = self.management.lock().unwrap();
+                let mut engine = self.engine.lock().unwrap();
+                self.reap(&mut engine);
+                if engine.is_none() {
+                    self.spawn_engine(&mut engine)?;
                 }
             }
             let deadline = Instant::now() + Duration::from_secs(25);
@@ -437,7 +430,19 @@ impl CaptureService {
                     &active,
                 )
             }
-            ("start", Some(body)) => self.start(body),
+            ("start", Some(body)) => {
+                let _management = self.management.try_lock().map_err(|_| "busy")?;
+                if body != json!({}) {
+                    return Err("invalid_target".into());
+                }
+                let mut engine = self.engine.lock().unwrap();
+                self.reap(&mut engine);
+                if engine.is_some() {
+                    return Err("busy".into());
+                }
+                self.spawn_engine(&mut engine)?;
+                Ok(json!({ "state": "starting" }))
+            }
             ("stop", Some(_)) => {
                 if let Some(engine) = self.engine.lock().unwrap().as_mut() {
                     engine.input.take();
@@ -618,10 +623,25 @@ mod tests {
                     .handle("capture_api", Some(json!({"action":action,"input":input})))
                     .unwrap()
             };
-            let initial = call("status", json!({}));
+            let barrier = std::sync::Barrier::new(4);
+            let initial = std::thread::scope(|scope| {
+                let readers: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            barrier.wait();
+                            call("status", json!({}))
+                        })
+                    })
+                    .collect();
+                readers
+                    .into_iter()
+                    .map(|reader| reader.join().unwrap())
+                    .collect::<Vec<_>>()
+            });
+            assert!(initial.iter().all(|state| state["state"] == "stopped"));
             call(
                 "capture_settings",
-                json!({"revision":initial["revision"],"mode":"system","systemProxy":false,"service":""}),
+                json!({"revision":initial[0]["revision"],"mode":"system","systemProxy":false,"service":""}),
             );
             call("record", json!({"recording":true}));
             let deadline = Instant::now() + Duration::from_secs(25);
