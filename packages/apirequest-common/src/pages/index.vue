@@ -142,7 +142,7 @@
             <div class="request-tab-actions flex h-full shrink-0">
               <AppRequestLayoutToggle />
               <AppCollectionSidebarToggle />
-              <EnvironmentsSelector class="w-[4.5rem] flex-none md:w-56" />
+              <EnvironmentsSelector class="flex-none" />
             </div>
           </template>
         </HoppSmartWindows>

@@ -4,6 +4,15 @@
       v-if="!loading && !error && publishedDoc"
       :title="publishedDoc.title"
       :environment-name="publishedDoc.environmentName"
+    >
+      <button v-if="publishedDoc.shareHistory" class="ml-auto text-accent" @click="showHistory = true">历史记录</button>
+    </DocumentationHeader>
+    <PublicationHistoryDialog
+      v-if="publishedDoc?.shareHistory && showHistory"
+      :title="publishedDoc.title"
+      :public-u-r-l="publishedDocumentURL(slug, version)"
+      :initial-revision="Number(route.query.history)"
+      @close="showHistory = false"
     />
 
     <DocumentationSkeleton v-if="loading" />
@@ -58,6 +67,7 @@ import { ref, shallowRef, onBeforeUnmount, computed, watch } from "vue"
 import { useRoute } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import {
+  publishedDocumentURL,
   getPublishedDocOutline,
   getPublishedDocSection,
   collectionFolderToHoppCollection,
@@ -78,8 +88,10 @@ import {
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
 import { hasActualScript } from "@apirequest/js-sandbox/scripting"
 
+import PublicationHistoryDialog from "~/components/documentation/PublicationHistoryDialog.vue"
 import { usePageHead } from "~/composables/head"
 
+const showHistory = ref(false)
 const retryable = ref(false)
 const route = useRoute()
 const t = useI18n()
@@ -303,6 +315,7 @@ watch(
   [slug, version, sectionId],
   ([newSlug, newVersion], previous) => {
     if (!previous.length || newSlug !== previous[0] || newVersion !== previous[1]) {
+      showHistory.value = Number.isSafeInteger(Number(route.query.history)) && Number(route.query.history) > 0
       loadDocument()
     } else {
       void loadSection()

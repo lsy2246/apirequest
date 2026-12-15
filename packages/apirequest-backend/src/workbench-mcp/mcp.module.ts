@@ -1,3 +1,4 @@
+import { PublicationNotifications } from './publication-notifications';
 import { SiteSettingsModule } from 'src/site-settings/site-settings.module';
 import { Module } from '@nestjs/common';
 import { UserCollectionModule } from 'src/user-collection/user-collection.module';
@@ -38,6 +39,7 @@ import { McpResourcesService } from './mcp-resources.service';
     WorkbenchMcpService,
     WorkbenchAutomationService,
     AutomationWebhookService,
+    PublicationNotifications,
     WorkbenchRequestCasesService,
     McpResourcesService,
   ],

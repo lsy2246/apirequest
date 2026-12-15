@@ -11,6 +11,7 @@
         <IconLayers class="svg-icons shrink-0" aria-hidden="true" />
         <span class="break-words">{{ environmentName }}</span>
       </span>
+      <slot />
     </div>
   </header>
 </template>

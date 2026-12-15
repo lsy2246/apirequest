@@ -18,7 +18,6 @@ vi.mock("../native-workbench-config", () => ({
   newConfigID: vi.fn(),
   publishedDocumentation: vi.fn(),
   readLocal: vi.fn(),
-  redact: vi.fn(),
   writeLocal: vi.fn(),
 }))
 

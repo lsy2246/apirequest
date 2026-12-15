@@ -446,7 +446,23 @@ model InfraToken {
   updatedOn  DateTime  @default(now()) @db.Timestamptz(3)
 }
 
+model PublicationRevision {
+  publicationID String
+  publication   PublishedDocs @relation(fields: [publicationID], references: [id], onDelete: Cascade)
+  revision      Int
+  createdOn     DateTime      @default(now()) @db.Timestamptz(3)
+  trigger       String
+  content       Json
+  summary       Json
+  deliveries    Json
+  pending       Boolean       @default(false)
+
+  @@id([publicationID, revision])
+  @@index([pending, createdOn])
+}
+
 model PublishedDocs {
+  revisions            PublicationRevision[]
   id                   String        @id @default(cuid())
   slug                 String
   title                String

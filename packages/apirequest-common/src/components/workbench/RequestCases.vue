@@ -57,12 +57,6 @@
       class="rounded border border-divider p-4 text-secondaryLight"
     >
       {{ t("workbench.case_save_request") }}
-      <HoppButtonSecondary
-        class="ml-3"
-        :label="t('request.save')"
-        outline
-        @click="invokeAction('request-response.save')"
-      />
     </p>
     <WorkbenchLoadingRows
       v-else-if="!cases.length && loading"
@@ -601,7 +595,6 @@ import { combineScriptsWithIIFE } from "@apirequest/js-sandbox/scripting"
 import { workbenchSchedulesAvailable } from "~/helpers/workbench-mcp"
 import { submitBackendRun } from "~/helpers/test-runner/backend-run"
 import { transformInheritedCollectionVariablesToAggregateEnv } from "~/helpers/utils/inheritedCollectionVarTransformer"
-import { invokeAction } from "~/helpers/actions"
 import { useKeybindingDisabler } from "~/helpers/keybindings"
 import { useService } from "dioc/vue"
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue"

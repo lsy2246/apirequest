@@ -23,5 +23,8 @@ export * as workbenchSyncModel from "./workbench-sync-model"
 export * from "./request-snapshot"
 
 export * from "./workbench-mcp-resources"
+export * from "./capture-body"
 export * from "./documentation-publication"
+export * from "./publication-history"
 export * from "./documentation-variables"
+export * from "./request-design"

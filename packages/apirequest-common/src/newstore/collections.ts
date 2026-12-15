@@ -785,20 +785,31 @@ const restCollectionDispatchers = defineDispatchers({
       )
       return {}
     }
+    if (!req) return {}
+    const affected = getService(WorkspaceTabsService).getTabsRefTo(({ document }) =>
+      document.type !== "test-runner" && document.saveContext?.folderPath === path &&
+      (document.saveContext.requestIndex ?? -1) >= requestIndex
+    )
     destLocation.requests.push(req)
     targetLocation.requests.splice(requestIndex, 1)
-    const tabService = getService(WorkspaceTabsService)
-    const possibleTab = tabService.getTabRefWithSaveContext({
-      originLocation: "user-collection",
-      folderPath: path,
-      requestIndex,
-    })
-    if (possibleTab && possibleTab.value.document.type !== "test-runner") {
-      possibleTab.value.document.saveContext = {
-        originLocation: "user-collection",
+    // Resolve all open copies, examples and shifted siblings in one pass.
+    for (const tab of affected) {
+      const doc = tab.value.document
+      if (doc.type === "test-runner" || doc.type === "websocket") continue
+      const context = doc.saveContext
+      if (!context || context.requestIndex === undefined) continue
+      if (context.requestIndex > requestIndex) {
+        doc.saveContext = { ...context, requestIndex: context.requestIndex - 1 }
+        continue
+      }
+      doc.saveContext = {
+        ...context,
         folderPath: destinationPath,
         requestIndex: destLocation.requests.length - 1,
       }
+      doc.inheritedProperties = cascadeParentCollectionForProperties(
+        destinationPath, "query" in req ? "graphql" : "rest"
+      )
     }
     return {
       state: newState,

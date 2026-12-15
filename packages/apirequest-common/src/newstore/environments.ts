@@ -576,10 +576,9 @@ export function getAggregateEnvs() {
     }),
   ]
 }
-export function getAggregateEnvsWithCurrentValue() {
+export function getAggregateEnvsWithCurrentValue(currentEnv = getCurrentEnvironment()) {
   const secretEnvironmentService = getService(SecretEnvironmentService)
   const currentEnvironmentValueService = getService(CurrentValueService)
-  const currentEnv = getCurrentEnvironment()
   return [
     ...HOPP_SUPPORTED_PREDEFINED_VARIABLES.map(({ key, getValue }) => {
       return <AggregateEnvironment>{
@@ -617,6 +616,7 @@ export function getAggregateEnvsWithCurrentValue() {
         initialValue,
         secret: x.secret,
         sourceEnv: currentEnv.name,
+        sourceEnvID: currentEnv.id,
       }
     }),
     ...getGlobalVariables().map((x, index) => {

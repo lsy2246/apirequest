@@ -269,7 +269,7 @@ export const getPublishedDocBySlugREST = (
 ): TE.TaskEither<GetPublishedDocError, PublishedDocs> =>
   readPublishedDocument(publishedDocumentURL(slug, version))
 
-function publishedDocumentURL(slug: string, version?: string) {
+export function publishedDocumentURL(slug: string, version?: string) {
   const backend = (import.meta.env.VITE_BACKEND_API_URL || "").replace(/\/$/, "")
   const base = `${backend}/published-docs/${encodeURIComponent(slug)}`
   return version ? `${base}/${encodeURIComponent(version)}` : base

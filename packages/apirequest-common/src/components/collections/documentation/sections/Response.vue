@@ -1,15 +1,12 @@
 <template>
-  <div v-if="hasResponseExamples" class="max-w-2xl space-y-2">
+  <div v-if="responseExamples.length" class="max-w-2xl space-y-2">
     <h2
       class="text-sm font-semibold text-secondaryDark flex items-end px-4 p-2 border-b border-divider"
     >
       {{ t("documentation.response.title") }}
     </h2>
 
-    <div
-      v-if="responseExamples && responseExamples.length > 0"
-      class="border border-divider"
-    >
+    <div class="border border-divider">
       <HoppSmartTabs
         v-model="selectedResponseTab"
         styles="sticky overflow-x-auto flex-shrink-0 z-10 bg-primary "
@@ -18,25 +15,14 @@
           v-for="(example, index) in responseExamples"
           :id="`response-${index}`"
           :key="index"
-          :label="String(example.statusCode)"
+          :label="
+            example.name
+              ? example.statusCode + ' · ' + example.name
+              : String(example.statusCode)
+          "
           class="flex h-full w-full flex-1 flex-col"
         >
           <div class="rounded-md overflow-hidden my-4">
-            <div class="px-4 py-2 border-b border-divider">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-3">
-                  <span class="text-sm text-secondary">
-                    {{ example.name || "Untitled" }}
-                  </span>
-                </div>
-                <HoppSmartItem
-                  :icon="IconCopy"
-                  :title="t('documentation.response.copy')"
-                  @click="copyResponseExample(example)"
-                />
-              </div>
-            </div>
-
             <HoppSmartTabs
               v-model="selectedContentTabs[index]"
               styles="sticky overflow-x-auto flex-shrink-0 z-10 bg-primary"
@@ -48,16 +34,9 @@
                 class="flex h-full w-full flex-1 flex-col"
               >
                 <div class="p-4">
-                  <div v-if="isJsonResponse(example)">
-                    <pre
-                      class="bg-primaryLight p-3 rounded my-2 overflow-auto max-h-64 text-sm font-mono text-secondaryLight"
-                      >{{ formatJSON(example.body) }}</pre>
-                  </div>
-                  <div v-else>
-                    <pre
-                      class="bg-primaryLight p-3 rounded my-2 overflow-auto max-h-64 text-sm font-mono text-secondaryLight"
-                      >{{ example.body }}</pre>
-                  </div>
+                  <pre
+                    class="bg-primaryLight p-3 rounded my-2 overflow-auto max-h-64 text-sm font-mono text-secondaryLight"
+                    >{{ formatJSON(example.body) }}</pre>
                 </div>
               </HoppSmartTab>
 
@@ -108,12 +87,17 @@
                   class="flex items-center gap-2 px-4"
                 >
                   <span
-                    class="px-1 py-.5 text-tiny rounded"
+                    class="max-w-64 whitespace-normal break-words px-1 py-.5 text-tiny rounded"
                     :class="getStatusCodeClass(example.statusCode)"
                   >
-                    {{ example.statusCode }} -
-                    {{ getStatusCodeReasonPhrase(example.statusCode) }}
+                    {{ example.statusLabel }}
                   </span>
+                  <HoppSmartItem
+                    v-if="example.body"
+                    :icon="IconCopy"
+                    :title="t('documentation.response.copy')"
+                    @click="copyText(example.body)"
+                  />
                 </div>
               </template>
             </HoppSmartTabs>
@@ -121,42 +105,49 @@
         </HoppSmartTab>
       </HoppSmartTabs>
     </div>
-
-    <div v-else class="text-center py-8 text-secondaryLight">
-      <icon-lucide-file-text class="mx-auto mb-2" size="24" />
-      <p class="text-sm">{{ t("documentation.response.no_examples") }}</p>
-    </div>
   </div>
 </template>
 
 <script lang="ts" setup>
+import type { HoppRESTRequest, HoppGQLRequest } from "@apirequest/data"
+import { LATEST_RESPONSE_NAME } from "~/helpers/tab/saved-response"
 import { useClipboard } from "~/composables/clipboard"
 import { computed, ref, watch } from "vue"
 import IconCopy from "~icons/lucide/copy"
-import { getStatusCodeReasonPhrase } from "~/helpers/utils/statusCodes"
 import { useI18n } from "~/composables/i18n"
 
 const { copy: copyText } = useClipboard()
 const t = useI18n()
 
-interface ResponseExample {
-  name?: string
-  statusCode?: number
-  headers?: Array<{ key: string; value: string }>
-  body?: string
-  contentType?: string
-}
-
 const props = defineProps<{
-  responseExamples?: ResponseExample[] | null
+  responses?: HoppRESTRequest["responses"] | HoppGQLRequest["responses"]
 }>()
+
+const responseExamples = computed(() =>
+  Object.entries(props.responses ?? {}).flatMap(([name, response]) => {
+    if (!response || typeof response !== "object") return []
+    const latest = name === LATEST_RESPONSE_NAME
+    const statusCode = response.code ?? 200
+    return [
+      {
+        name: latest ? t("response.latest") : (response.name ?? name).trim(),
+        statusCode,
+        statusLabel: [statusCode, response.status?.trim()]
+          .filter(Boolean)
+          .join(" - "),
+        headers: response.headers ?? [],
+        body: response.body ?? "",
+      },
+    ]
+  })
+)
 
 const selectedResponseTab = ref<string>("response-0")
 const selectedContentTabs = ref<Record<number, string>>({})
 
 // Initialize tabs when responseExamples change
 watch(
-  () => props.responseExamples,
+  responseExamples,
   (newExamples) => {
     if (newExamples && newExamples.length > 0) {
       // Set default response tab to the first example
@@ -173,10 +164,6 @@ watch(
   },
   { immediate: true }
 )
-
-const hasResponseExamples = computed(() => {
-  return props.responseExamples && props.responseExamples.length > 0
-})
 
 /**
  * Returns the appropriate CSS class for styling the status code badge
@@ -197,25 +184,6 @@ function getStatusCodeClass(statusCode: number): string {
 }
 
 /**
- * Check if the response is JSON based on content type or body structure
- * @param example Response example
- * @returns Boolean indicating if response is JSON
- */
-function isJsonResponse(example: ResponseExample): boolean {
-  if (example.contentType?.includes("application/json")) {
-    return true
-  }
-
-  // Try to parse as JSON to determine if it's valid JSON
-  try {
-    JSON.parse(example.body || "")
-    return true
-  } catch (_e) {
-    return false
-  }
-}
-
-/**
  * Format JSON string for display
  * @param jsonString String to format
  * @returns Formatted JSON string
@@ -227,13 +195,5 @@ function formatJSON(jsonString: string): string {
   } catch (_e) {
     return jsonString || ""
   }
-}
-
-/**
- * Copy response example to clipboard
- * @param example Response example to copy
- */
-async function copyResponseExample(example: ResponseExample): Promise<void> {
-  await copyText(example.body || "")
 }
 </script>

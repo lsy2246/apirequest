@@ -32,6 +32,8 @@ export const HoppRESTRequest = z.object({
   body: HoppRESTReqBody,
   requestVariables: HoppRESTRequestVariables,
   responses: HoppRESTRequestResponses,
+  designEnvironmentID: z.string().optional(),
+  designVariables: z.record(z.string()).optional(),
   description: z.string().nullable(),
   curlOptions: HoppRESTCurlOptions.optional(),
   queryEncoding: z.boolean().optional(),
@@ -60,6 +62,8 @@ const HoppRESTRequestEq = Eq.struct<HoppRESTRequest>({
     lodashIsEqualEq
   ),
   responses: lodashIsEqualEq,
+  designEnvironmentID: undefinedEq(S.Eq),
+  designVariables: lodashIsEqualEq,
   curlOptions: lodashIsEqualEq,
   queryEncoding: lodashIsEqualEq,
   _ref_id: undefinedEq(S.Eq),

@@ -1,7 +1,10 @@
+import { appendLocalRevision, historyHTML, localRevisions, writeRevision, removeRevision } from "./native-publication-history"
 import { v4 as uuidV4 } from "uuid"
 import {
   AutomationConfigSchema,
   applyPublicationVariableOverrides,
+  designEnvironmentIDs,
+  designSnapshot,
   Environment,
   generateUniqueRefId,
   getDefaultGQLRequest,
@@ -11,6 +14,8 @@ import {
   makeCollection,
   parseTemplateString,
   publicationCatalog,
+  readPublicationOptions,
+  type RevisionInfo,
   publicationDisplayRoot,
   publicationID,
   publicationRequests,
@@ -207,7 +212,29 @@ function activeTree() {
   return restCollectionStore.value.state
 }
 
-export async function configurations(entity: Domain): Promise<Entity[]> {
+// Merge per-device values only for authorized reads. Do not write them back
+// into the shared configuration or the local mutation baseline.
+function localVariables(id: string, variables: EnvironmentVariable[]) {
+  const secrets = getService(SecretEnvironmentService)
+  const current = getService(CurrentValueService)
+  return variables.map((variable, index) => {
+    if (variable.secret) {
+      const saved = secrets.getSecretEnvironmentVariable(id, index)
+      return saved?.key === variable.key
+        ? { ...variable, currentValue: saved.value, initialValue: saved.initialValue ?? variable.initialValue }
+        : variable
+    }
+    const saved = current.getEnvironmentVariable(id, index)
+    return saved?.key === variable.key
+      ? { ...variable, currentValue: saved.currentValue }
+      : variable
+  })
+}
+
+export async function configurations(
+  entity: Domain,
+  read?: { includeRequests: boolean }
+): Promise<Entity[]> {
   if (entity === "collection" || entity === "request") {
     const result: Entity[] = []
     scanTree(activeTree(), (folder, parent) => {
@@ -221,8 +248,14 @@ export async function configurations(entity: Domain): Promise<Entity[]> {
             ...properties,
             id,
             parentID: parent && uid(parent),
-            folders: folders.length,
-            requests: requests.length,
+            ...(read && { variables: localVariables(folder._ref_id ?? id, folder.variables ?? []) }),
+            folders: read ? folders.map(({ folders, requests, ...child }) => ({
+              ...child,
+              variables: localVariables(child._ref_id ?? child.id ?? "", child.variables ?? []),
+              folders: folders.length,
+              requests: requests.length,
+            })) : folders.length,
+            requests: read?.includeRequests ? requests : requests.length,
           },
         })
       } else {
@@ -244,10 +277,19 @@ export async function configurations(entity: Domain): Promise<Entity[]> {
     return result
   }
   if (entity === "environment") {
-    return environmentsStore.value.environments.map((environment) => ({
+    const { environments, globals } = environmentsStore.value
+    const entries: Entity[] = environments.map(environment => ({
       id: environment.id,
-      data: environment,
+      data: read ? {
+        ...environment,
+        variables: localVariables(environment.id, environment.variables),
+      } : environment,
     }))
+    if (read) entries.push({
+      id: "Global",
+      data: { id: "Global", name: "Global", isGlobal: true, variables: localVariables("Global", globals.variables) },
+    })
+    return entries
   }
   return ((await readLocal<Config[]>(key(entity))) ?? []).map((data) => ({
     id: data.id,
@@ -258,6 +300,12 @@ export async function configurations(entity: Domain): Promise<Entity[]> {
 export const nativeGuide = {
   workflow:
     "Query by stable ID and propose an explicit patch within the token's permissions. All authorized writes follow the owner approval policy.",
+  fieldGuide: {
+    request: "Full saved REST or GraphQL request, including headers, params, requestVariables, body, scripts, responses with originalRequest, designEnvironmentID, designVariables, curlOptions, queryEncoding and GraphQL auth.",
+    collection: "Directory properties, variables, headers, scripts and immediate children. Request content requires request access.",
+    environment: "Variables include initialValue, currentValue and secret. Global is read-only.",
+    documentation: "Saved document, publicationHTML, publication, options and revision contents when published.",
+  },
   fields: Object.fromEntries(
     domains.options.map((entity) => [entity, Object.keys(shape[entity].shape)])
   ),
@@ -290,23 +338,6 @@ export const nativeGuide = {
     },
     websocket: { name: "Local WS", url: "ws://127.0.0.1:8080" },
   },
-}
-
-const privateKeys =
-  /^(auth|authorization|localAccessKey|accessKey|body|responses|preRequestScript|testScript|initialValue|currentValue|value|password|token|secretKey)$/i
-export function redact(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redact)
-  if (!value || typeof value !== "object") return value
-  return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [
-      key,
-      (key === "endpoint" || key === "url") && typeof child === "string"
-        ? child.replace(/^(\w+:\/\/)[^/]*@/, "$1").split(/[?#]/, 1)[0]
-        : privateKeys.test(key) && child !== null && child !== ""
-          ? "[REDACTED]"
-          : redact(child),
-    ])
-  )
 }
 
 export function newConfigID(entity: Domain) {
@@ -375,7 +406,7 @@ function requestValue(
   return result.data
 }
 
-export async function prepareChange(change: Change, before?: Config) {
+export async function prepareChange(change: Change, before?: Config): Promise<Config | undefined> {
   if (change.operation !== "create" && !before)
     throw new Error("Configuration does not exist")
   if (change.operation === "delete") return undefined
@@ -518,13 +549,17 @@ function documentationSnapshot(
   return sections.filter(Boolean).join("\n\n")
 }
 
-export async function publishedDocumentation(id: string) {
+export async function publishedDocumentation(id: string, history = "") {
   const document = (await configurations("documentation")).find(
     (item) => item.id === id
   )
   if (!document) throw new Error("Documentation not found")
-  if (typeof document.data.publicationHTML === "string")
-    return { html: document.data.publicationHTML }
+  if (history) return historyHTML(document.data, history)
+  if (typeof document.data.publicationHTML === "string") {
+    const html = document.data.publicationHTML
+    return { html: readPublicationOptions(document.data.options).shareHistory
+      ? html.replace("<nav>", `<a href="/docs/${encodeURIComponent(id)}/history">历史记录</a><nav>`) : html }
+  }
   if (typeof document.data.snapshot === "string") return document.data.snapshot
   throw new Error("Documentation not found")
 }
@@ -547,7 +582,7 @@ function escapeHTML(value: string) {
 
 type PublishedFolder = Pick<HoppCollection, "id" | "name" | "folders" | "requests">
 
-function renderPublication(tree: PublishedFolder, title: string, variables: EnvironmentVariable[], settings: PublicationVariableSetting[]) {
+function renderPublication(tree: PublishedFolder, title: string, variables: EnvironmentVariable[], settings: PublicationVariableSetting[], useDesign: boolean) {
   const displayRoot = publicationDisplayRoot(tree)
   const anchor = (request: HoppRESTRequest | HoppGQLRequest) =>
     `doc-item-${publicationID(request)}`
@@ -564,15 +599,37 @@ function renderPublication(tree: PublishedFolder, title: string, variables: Envi
   function content(folder: PublishedFolder): string {
     const requests = folder.requests.map((request) => {
       const overrides = publicationVariableOverrides(settings, publicationID(request))
-      const example = documentedEndpoint(request, applyPublicationVariableOverrides(variables, overrides))
+      const rest = useDesign && "endpoint" in request ? request : undefined
+      const values = rest?.requestVariables.map(({ key, value }) => ({ key, currentValue: value, initialValue: "", secret: false })) ?? []
+      const resolve = (text: string) => parseTemplateString(text, values, false, true, true)
+      const example = rest && rest.endpoint.startsWith("<<")
+        ? rest.method + " " + resolve(rest.endpoint.split(/[?#]/, 1)[0])
+        : documentedEndpoint(request, rest ? values : applyPublicationVariableOverrides(variables, overrides))
+      const field = (label: string, text: string) => text
+        ? `<div data-field="${label}"><strong>${label}</strong><pre>${escapeHTML(text)}</pre></div>` : ""
+      const rows = (items: HoppRESTRequest["params"]) => items.filter(v => v.active && v.key)
+        .map(v => v.key + ": " + resolve(v.value) + (v.description ? "  " + v.description : "")).join("\n")
+      const details = rest ? [
+        field("参数", rows(rest.params)),
+        field("请求头", rows(rest.headers)),
+        field("请求体", rest.body.body ? resolve(typeof rest.body.body === "string" ? rest.body.body : JSON.stringify(rest.body.body, null, 2)) : ""),
+        field("预期响应", Object.entries(rest.responses).map(([name, response]) =>
+          [
+            [response.code ?? 200, response.status?.trim(), (response.name ?? name).trim()].filter(Boolean).join(" · "),
+            ...response.headers.map(h => h.key + ": " + h.value),
+            response.body,
+          ].join("\n")
+        ).join("\n\n")),
+      ].join("") : ""
       return `<article id="${escapeHTML(anchor(request))}">
         <h3>${escapeHTML(request.name)}</h3>
         <code>${escapeHTML(example)}</code>
+        ${details}
         <p>${escapeHTML(request.description ?? "")}</p>
       </article>`
     })
     const folders = folder.folders.map((child) =>
-      `<section><h2>${escapeHTML(child.name)}</h2>${content(child)}</section>`
+      `<section data-folder-id="${escapeHTML(publicationID(child))}"><h2>${escapeHTML(child.name)}</h2>${content(child)}</section>`
     )
     return requests.join("") + folders.join("")
   }
@@ -586,7 +643,9 @@ function renderPublication(tree: PublishedFolder, title: string, variables: Envi
         body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; font: 100%/1.6 system-ui, sans-serif; }
         section section { padding-inline-start: 1rem; border-inline-start: 1px solid #bbb; }
         article { padding: .5rem 0 1rem; }
-        article p { white-space: pre-wrap; }
+        article p, pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+        article div { margin-top: 1rem; }
+        pre { padding: .75rem; background: #f5f6f8; border-radius: .35rem; }
         a, code, p { overflow-wrap: anywhere; }
         article:target { outline: 2px solid #888; outline-offset: .25rem; }
       </style>
@@ -615,6 +674,7 @@ export function localPublicationDetails(data: Config, url: string, includeVariab
     title: String(data.title),
     url,
     requestCount: data.publication ? requests.length : undefined,
+    ...(data.publication ? { options: readPublicationOptions(data.options), revision: Array.isArray(data.revisions) ? data.revisions.length : 1 } : {}),
     requests,
     environmentID,
     environmentName: typeof data.environmentName === "string" ? data.environmentName : null,
@@ -623,44 +683,74 @@ export function localPublicationDetails(data: Config, url: string, includeVariab
   }
 }
 
-export async function saveLocalPublication(id: string, input: PublicationInput, updating: boolean) {
-  const tree = selectPublicationRequests(publicationRoot(activeTree(), input.title), input.requestIDs)
+export async function saveLocalPublication(id: string, input: PublicationInput, updating: boolean, trigger: RevisionInfo["trigger"] = updating ? "settings" : "publish") {
+  const source = selectPublicationRequests(publicationRoot(activeTree(), input.title), input.requestIDs)
   const entries = (await readLocal<Config[]>(key("documentation"))) ?? []
   const existing = entries.find((entry) => entry.id === id)
   if (updating && !existing)
     throw new Error("Publication not found")
-  const environmentID = input.environmentID === undefined
-    ? existing?.environmentID
-    : input.environmentID
-  const environment = environmentID
+  const previousSettings = readPublicationVariableSettings(existing?.variableSettings)
+  const refreshing = trigger === "refresh"
+  const environmentID = refreshing ? existing?.environmentID || undefined : input.environmentID
+  const settings = refreshing ? previousSettings : input.variableSettings ?? []
+  const useDesign = designEnvironmentIDs(source).length > 0 || (environmentID === undefined && !settings.length)
+  const tree = useDesign ? designSnapshot(source, new Map(environmentsStore.value.environments.map(env => [env.id, env.variables]))) : source
+  const environment = !useDesign && environmentID
     ? environmentsStore.value.environments.find(({ id }) => id === environmentID)
     : undefined
-  if (environmentID && !environment) throw new Error("Selected environment is not available in the workspace")
-  const snapshot = publicationVariableSnapshot(tree, environment?.variables, environmentsStore.value.globals)
-  const settings = input.variableSettings ?? readPublicationVariableSettings(existing?.variableSettings)
-  const variableSettings = scopedPublicationVariableSettings(settings, snapshot.variables)
+  if (!useDesign && environmentID && !environment) throw new Error("Selected environment is not available in the workspace")
+  const snapshot = publicationVariableSnapshot(tree, environment?.variables, useDesign ? undefined : environmentsStore.value.globals)
+  const variableSettings = scopedPublicationVariableSettings(useDesign ? [] : settings, snapshot.variables)
   const saved = {
     id,
     title: input.title,
     collectionID: publicationID(tree.folders[0]),
     publication: publicationRequests(publicationCatalog(tree)),
-    publicationHTML: renderPublication(tree, input.title, snapshot.environmentVariables, variableSettings),
+    options: readPublicationOptions(input.options ?? existing?.options),
+    publicationHTML: renderPublication(tree, input.title, snapshot.environmentVariables, variableSettings, useDesign),
     variableSettings,
     environmentID: environment?.id ?? null,
     environmentName: environment?.name ?? null,
   }
-  await writeLocal(key("documentation"), [...entries.filter((entry) => entry.id !== id), saved])
-  return saved
+  const written: string[] = []
+  try {
+    const { revisions, changed } = await appendLocalRevision(existing, saved, trigger, async (key, content) => {
+      await writeRevision(key, content)
+      written.push(key)
+    })
+    const document = { ...saved, revisions }
+    await writeLocal(key("documentation"), [...entries.filter((entry) => entry.id !== id), document])
+    return { ...document, changed }
+  } catch (error) {
+    await Promise.allSettled(written.map(removeRevision))
+    throw error
+  }
 }
 
 export async function refreshLocalPublicationSnapshot(document: Config) {
   const requests = document.publication as PublicationDetails["requests"] | undefined
   if (!requests?.length) throw new Error("This publication does not have a selected snapshot")
-  await saveLocalPublication(document.id, {
+  const saved = await saveLocalPublication(document.id, {
     title: String(document.title),
     requestIDs: requests.map(({ id }) => id),
-  }, true)
-  return true
+  }, true, "refresh")
+  return { revision: saved.revisions.length, changed: saved.changed }
+}
+
+export async function updateLocalDocument(id: string, change: (document: Config) => void) {
+  const entries = (await readLocal<Config[]>(key("documentation"))) ?? []
+  const doc = entries.find(item => item.id === id)
+  if (!doc?.publicationHTML) throw new Error("文档不存在")
+  const updated = structuredClone(doc)
+  change(updated)
+  await writeLocal(key("documentation"), entries.map(entry => entry.id === id ? updated : entry))
+}
+
+export async function removeLocalRevisions(document: Config) {
+  for (const revision of localRevisions(document)) {
+    if (revision.key.startsWith("publication-revision."))
+      await removeRevision(revision.key)
+  }
 }
 
 export async function applyConfig(

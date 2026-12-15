@@ -61,13 +61,14 @@
           :placeholder="`${t('request.url_placeholder')}`"
           :auto-complete-source="userHistories"
           :auto-complete-env="true"
+          :envs="envs"
           :inspection-results="tabResults"
           @paste="onPasteUrl($event)"
-          @enter="newSendRequest"
+          @enter="!design && newSendRequest()"
         />
       </div>
     </div>
-    <div class="mt-2 flex sm:mt-0">
+    <div v-if="!design" class="mt-2 flex sm:mt-0">
       <HoppButtonPrimary
         id="send"
         v-tippy="{ theme: 'tooltip', delay: [500, 20], allowHTML: true }"
@@ -117,6 +118,7 @@ import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils"
 import { runRESTRequest } from "~/helpers/RequestRunner";
 import { requestWithLatestRESTResponse } from "~/helpers/tab/saved-response";
 import { editRESTRequest } from "~/newstore/collections";
+import type { AggregateEnvironment } from "~/newstore/environments"
 import IconSend from "~icons/lucide/send";
 import IconSquare from "~icons/lucide/square";
 import { getDefaultRESTRequest } from "~/helpers/rest/default";
@@ -154,10 +156,12 @@ const methods = [
 ]
 const toast = useToast()
 const props = defineProps<{
+  envs?: AggregateEnvironment[]
   modelValue: HoppTab<HoppRequestDocument>
 }>()
 const emit = defineEmits(["update:modelValue"])
 const tab = useVModel(props, "modelValue", emit)
+const design = computed(() => tab.value.document.requestModePreference === "design")
 const formatURL = (request: HoppRESTRequest) => formatRequestQuery(request)
 // 保留正在输入的分隔符和编码，直到参数表或请求对象发生变更。
 const urlDraft = ref<{
@@ -369,6 +373,7 @@ const saveCurrentRequest = async () => {
 }
 const request = ref<HoppRESTRequest | null>(null)
 defineActionHandler("request.send-cancel", () => {
+  if (design.value) return
   if (isTabResponseLoading.value) cancelRequest()
   else void newSendRequest()
 })

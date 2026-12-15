@@ -3,9 +3,8 @@ import {
   mcpCaptureRecord,
   mcpDesktopResources,
   mcpFields,
-  mcpMetadata,
   mcpRecord,
-  mcpReportSummary,
+  mcpReport,
   parseMcpResourceChange,
   prepareMcpCases,
   type McpResource,
@@ -24,45 +23,6 @@ import { captureWorkbenchAPI } from "./workbench-capture"
 type Row = Record<string, unknown>
 type Config = Row & { id: string }
 type Page = { items: Row[]; nextOffset: number | null }
-const mockFields = ["id", "name", "isActive", "kind", "revision", "rules"]
-const captureSettings = [
-  "revision",
-  "mode",
-  "systemProxy",
-  "service",
-  "recording",
-  "state",
-]
-const sessionFields = [
-  "id",
-  "name",
-  "date",
-  "count",
-  "bytes",
-  "dropped",
-  "active",
-]
-const logFields = [
-  "id",
-  "requestMethod",
-  "responseStatus",
-  "responseTime",
-  "executedAt",
-]
-const historySettings = [
-  "enabled",
-  "autoCleanup",
-  "retentionDays",
-  "excludedRequestIds",
-]
-const workspaceSettings = [
-  "SIDEBAR_ON_LEFT",
-  "COLUMN_LAYOUT",
-  "EXPAND_NAVIGATION",
-  "TELEMETRY_ENABLED",
-  "RECORD_HISTORY",
-]
-
 function assertAvailable(kind: McpResource) {
   if (!mcpDesktopResources.includes(kind))
     throw new Error("Resource not available on this platform")
@@ -86,15 +46,21 @@ async function reports() {
   return local.reports.value
 }
 
-async function readCases(id: string) {
-  const request = (await configurations("request")).find(
-    (item) => item.id === id && "endpoint" in item.data
-  )
+async function readMock(server: Config) {
+  const details = await mockRuleAPI<Row>(pathID(server.id) + "?full")
+  return { ...server, ...details, id: server.id }
+}
+
+async function readCases(id: string, saved?: Config) {
+  const request =
+    saved ??
+    (await configurations("request")).find(
+      (item) => item.id === id && "endpoint" in item.data
+    )?.data
   if (!request) throw new Error("REST request not found")
-  const key =
-    typeof request.data._ref_id === "string" ? request.data._ref_id : id
+  const key = typeof request._ref_id === "string" ? request._ref_id : id
   const cases = await useWorkbenchRequestCases().loadRequest(key)
-  return { id, requestID: key, cases }
+  return { id, name: request.name, requestID: key, cases }
 }
 
 export async function getNativeMcpResource(
@@ -106,46 +72,30 @@ export async function getNativeMcpResource(
   switch (kind) {
     case "mock": {
       const server = (await mockServers()).find((entry) => entry.id === id)
-      if (server)
-        return {
-          ...mcpFields(
-            { ...server, ...(await mockRuleAPI<Row>(pathID(id))) },
-            mockFields
-          ),
-          id,
-        }
+      if (server) return readMock(server)
       break
     }
     case "mock_log":
       return {
-        ...mcpMetadata(
-          await mockRuleAPI(`${pathID(scope)}/logs/${pathID(id)}`),
-          logFields
-        ),
+        ...(await mockRuleAPI<Row>(`${pathID(scope)}/logs/${pathID(id)}`)),
         id,
       }
     case "request_cases":
       return readCases(id)
     case "capture_session": {
       const session = (await sessions()).find((entry) => entry.id === id)
-      if (session) return { ...mcpMetadata(session, sessionFields), id }
+      if (session) return session
       break
     }
     case "capture_record": {
       const session = await captureSession(scope)
       if (session)
-        return {
-          ...mcpCaptureRecord(
-            await capture("archive_entry", { session, id }),
-            session
-          ),
-          id,
-        }
+        return { ...(await mcpCaptureRecord(session, id, capture)), id }
       break
     }
     case "history": {
       const { items } = await nativeHistory<Page>({
-        type: "mcp_summary",
+        type: "mcp_entries",
         id,
         limit: 1,
         offset: 0,
@@ -160,32 +110,20 @@ export async function getNativeMcpResource(
           entry.id === id &&
           entry.kind === (kind === "load_report" ? "load" : "automation")
       )
-      if (report) return { ...mcpReportSummary(report, true), id }
+      if (report) return { ...mcpReport(report), id }
       break
     }
     default: {
       if (id !== "workspace") break
       switch (kind) {
         case "capture_settings":
-          return { ...mcpFields(await capture("status"), captureSettings), id }
+          return { ...(await capture<Row>("status")), id }
         case "capture_rules":
-          return {
-            ...mcpFields(await capture("session_status"), [
-              "revision",
-              "rules",
-            ]),
-            id,
-          }
+          return { ...(await capture<Row>("session_status")), id }
         case "history_settings":
-          return {
-            ...mcpFields(
-              await nativeHistory({ type: "policy" }),
-              historySettings
-            ),
-            id,
-          }
+          return { ...(await nativeHistory<Row>({ type: "policy" })), id }
         case "workspace_settings":
-          return { ...mcpFields(settingsStore.value, workspaceSettings), id }
+          return { ...settingsStore.value, id }
         case "data_catalog": {
           const [collections, requests, environments, automation, mock] =
             await Promise.all([
@@ -199,7 +137,7 @@ export async function getNativeMcpResource(
             id,
             collections: collections.length,
             requests: requests.length,
-            environments: environments.length,
+            environments: environments.length + 1,
             automation: automation.length,
             mock: mock.length,
           }
@@ -220,30 +158,44 @@ export async function listNativeMcpResources(
   let rows: Row[]
   switch (kind) {
     case "history":
-      return nativeHistory({ type: "mcp_summary", limit, offset })
-    case "mock":
-      rows = (await mockServers()).map((row) =>
-        mcpFields(row, ["id", "name", "kind", "isActive"])
-      )
-      break
-    case "mock_log": {
-      const results = await mockRuleAPI<Row[]>(
-        `${pathID(scope)}/logs?skip=${offset}`
-      )
+      return nativeHistory({ type: "mcp_entries", limit, offset })
+    case "mock": {
+      const servers = await mockServers()
       return {
-        items: results.slice(0, limit).map((row) => mcpMetadata(row, logFields)),
-        nextOffset: results.length >= limit ? offset + limit : null,
+        items: await Promise.all(
+          servers.slice(offset, offset + limit).map(readMock)
+        ),
+        nextOffset: offset + limit < servers.length ? offset + limit : null,
       }
     }
-    case "request_cases":
-      rows = scope
-        ? [await readCases(scope)]
-        : (await configurations("request"))
-            .filter(({ data }) => "endpoint" in data)
-            .map(({ id, data }) => ({ id, name: data.name }))
-      break
+    case "mock_log": {
+      const results = await mockRuleAPI<Row[]>(
+        `${pathID(scope)}/logs?skip=${offset}&take=${limit + 1}`
+      )
+      return {
+        items: results.slice(0, limit),
+        nextOffset: results.length > limit ? offset + limit : null,
+      }
+    }
+    case "request_cases": {
+      if (scope) {
+        rows = [await readCases(scope)]
+        break
+      }
+      const requests = (await configurations("request")).filter(
+        ({ data }) => "endpoint" in data
+      )
+      return {
+        items: await Promise.all(
+          requests
+            .slice(offset, offset + limit)
+            .map(({ id, data }) => readCases(id, data))
+        ),
+        nextOffset: offset + limit < requests.length ? offset + limit : null,
+      }
+    }
     case "capture_session":
-      rows = (await sessions()).map((row) => mcpMetadata(row, sessionFields))
+      rows = await sessions()
       break
     case "capture_record": {
       const session = await captureSession(scope)
@@ -258,7 +210,11 @@ export async function listNativeMcpResources(
         }
       )
       return {
-        items: result.entries.map((row) => mcpCaptureRecord(row, session)),
+        items: await Promise.all(
+          result.entries.map((row) =>
+            getNativeMcpResource(kind, String(row.id), session)
+          )
+        ),
         nextOffset: limit + offset < result.total ? limit + offset : null,
       }
     }
@@ -268,13 +224,14 @@ export async function listNativeMcpResources(
         .filter(
           (row) => row.kind === (kind === "load_report" ? "load" : "automation")
         )
-        .map((row) => mcpReportSummary(row))
+        .map(mcpReport)
       break
     default:
       rows = [await getNativeMcpResource(kind, "workspace")]
   }
+  const items = rows.slice(offset, offset + limit)
   return {
-    items: rows.slice(offset, offset + limit),
+    items,
     nextOffset: offset + limit < rows.length ? offset + limit : null,
   }
 }

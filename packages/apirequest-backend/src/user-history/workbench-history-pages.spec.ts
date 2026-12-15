@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
@@ -50,4 +53,35 @@ describe('history summary pages', () => {
     expect(prisma.userHistory.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'a', userUid: 'owner' } }));
     await expect(service.historyEntry('other', 'a')).rejects.toThrow(NotFoundException);
   });
+});
+
+it('includes saved history files losslessly and keeps cleaned entries readable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mcp-history-'));
+  try {
+    await mkdir(join(root, 'result'));
+    await writeFile(join(root, 'result', 'body'), Buffer.from([0, 255]));
+    await writeFile(join(root, 'result', 'attachment'), 'test');
+    const findMany = jest.fn().mockResolvedValue([
+      { id: 'a', request: { method: 'POST', body: 'test' }, responseMetadata: { statusCode: 200 },
+        workbenchResult: { id: 'result', size: 2n, attachments: [{ id: 'attachment', size: 4n }] } },
+      { id: 'b', workbenchResult: { id: 'deleted', cleanedAt: new Date(), size: 0n, attachments: [] } },
+      { id: 'c', workbenchResult: null },
+    ]);
+    const service = new WorkbenchHistoryResultsService(
+      { userHistory: { findMany } } as any,
+      new ConfigService({ DATABASE_URL: 'postgresql://localhost/test', WORKBENCH_HISTORY_RESULTS_DIR: root }),
+    );
+    const result = await service.mcpEntries('owner', 2, 2);
+    expect(findMany.mock.calls[0][0]).toMatchObject({ where: { userUid: 'owner' }, skip: 2, take: 3 });
+    expect(JSON.parse(JSON.stringify(result))).toMatchObject({
+      items: [
+        { id: 'a', method: 'POST', statusCode: 200, request: { body: 'test' },
+          workbenchResult: { size: '2', bodyBase64: 'AP8=', attachments: [{ size: '4', base64: 'dGVzdA==' }] } },
+        { id: 'b', workbenchResult: { size: '0' } },
+      ],
+      nextOffset: 4,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

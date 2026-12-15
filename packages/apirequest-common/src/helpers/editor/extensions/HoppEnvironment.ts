@@ -74,6 +74,7 @@ const cursorTooltipField = (aggregateEnvs: AggregateEnvironment[]) =>
       // If the environment is not a request variable or collection variable, get the current value from the current environment service
       // For collection variables and request variables, use the value directly from tooltipEnv
       let envCurrentValue =
+        tooltipEnv?.sourceEnvID === undefined &&
         tooltipEnv?.sourceEnv !== "RequestVariable" &&
         tooltipEnv?.sourceEnv !== "CollectionVariable"
           ? currentEnvironmentValueService.getEnvironmentByKey(
@@ -89,7 +90,7 @@ const cursorTooltipField = (aggregateEnvs: AggregateEnvironment[]) =>
           ? "Global"
           : tooltipEnv?.sourceEnv === "CollectionVariable"
             ? tooltipEnv.sourceEnvID!
-            : currentSelectedEnvironment.id
+            : tooltipEnv?.sourceEnvID ?? currentSelectedEnvironment.id
       const hasSecretValueStored = secretEnvironmentService.hasSecretValue(
         tooltipSourceEnvID,
         tooltipEnv?.key ?? ""

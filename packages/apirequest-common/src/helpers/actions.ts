@@ -68,6 +68,7 @@ export type HoppAction =
   | "tab.mru-switch-reverse" // Switch to previous MRU tab (Ctrl/Cmd+Alt+[)
   | "tab.switch-protocol" // Switch the active tab between REST and GraphQL
   | "request.focus-url" // Focus the URL bar
+  | "collection.reveal-folder"
   | "collection.new" // Create root collection
   | "flyouts.chat.open" // Shows the keybinds flyout
   | "flyouts.keybinds.toggle" // Shows the keybinds flyout
@@ -165,6 +166,7 @@ type HoppActionArgsMap = {
   "workspace.switch": {
     teamId: string
   }
+  "collection.reveal-folder": { path: string }
   "rest.request.open": {
     doc: HoppRequestDocument
   }

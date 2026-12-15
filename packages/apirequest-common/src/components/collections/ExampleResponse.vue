@@ -25,7 +25,7 @@
           {{
             responseName === LATEST_RESPONSE_NAME
               ? t("response.latest")
-              : responseName
+              : response.name ?? responseName
           }}
         </span>
         <span

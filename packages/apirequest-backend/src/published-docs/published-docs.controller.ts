@@ -73,6 +73,18 @@ export class PublishedDocsController {
     return result.right;
   }
 
+  @Get(':slug/:version/history')
+  @Header('Cache-Control', 'no-store')
+  history(@Param('slug') slug: string, @Param('version') version: string) {
+    return this.publishedDocsService.history({ slug, version });
+  }
+
+  @Get(':slug/:version/history/:revision')
+  @Header('Cache-Control', 'no-store')
+  revision(@Param('slug') slug: string, @Param('version') version: string, @Param('revision') revision: string) {
+    return this.publishedDocsService.history({ slug, version }, Number(revision));
+  }
+
   @Get(':slug/:version/outline')
   @Header('Cache-Control', 'no-cache')
   async outline(@Param('slug') slug: string, @Param('version') version: string) {

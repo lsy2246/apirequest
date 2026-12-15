@@ -1,4 +1,5 @@
 import {
+  LATEST_RESPONSE_NAME,
   makeHoppGQLResponseOriginalRequest,
   makeHoppRESTResponseOriginalRequest,
   type HoppGQLRequest,
@@ -13,7 +14,7 @@ import type { GQLResponseEvent } from "~/services/gql-tab-connection.service"
 import type { HoppGQLRequestDocument, HoppRequestDocument } from "./document"
 
 // 用固定键更新自动保存的响应，切换语言或修改请求名称都不会另建一份。
-export const LATEST_RESPONSE_NAME = "__workbench_latest_response__"
+export { LATEST_RESPONSE_NAME }
 
 export function makeRESTResponseExample(
   name: string,

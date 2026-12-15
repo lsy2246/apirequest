@@ -165,7 +165,7 @@ export class WorkbenchLoadTests implements OnModuleDestroy {
       take: limit + 1,
     });
     return {
-      items: rows.slice(0, limit).map((row) => this.summary(row)),
+      items: rows.slice(0, limit).map(({ id, value }) => ({ ...this.read(id, value), backendStored: true })),
       nextOffset: rows.length > limit ? offset + limit : null,
     };
   }

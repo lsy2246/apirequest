@@ -35,7 +35,7 @@
         {{ locateError }}
       </p>
       <div
-        v-if="!saveRequest || filteredCollections.length > 1"
+        v-if="!saveRequest || allCollections.length > 1"
         class="flex items-center justify-end px-2"
       >
         <template v-if="!saveRequest">
@@ -59,7 +59,7 @@
               :title="t('layout.collapse_collection')"
               :aria-label="t('layout.collapse_collection')"
               :icon="IconListTree"
-              :disabled="!filteredCollections.length"
+              :disabled="!allCollections.length"
               class="!px-2 !py-1"
             />
             <template #content="{ hide }">
@@ -79,7 +79,7 @@
           </tippy>
         </template>
         <HoppButtonSecondary
-          v-if="filteredCollections.length > 1"
+          v-if="allCollections.length > 1"
           :disabled="navigationPreview"
           v-tippy="{ theme: 'tooltip' }"
           :title="t('action.sort')"
@@ -95,16 +95,40 @@
         <span>集合读取失败：{{ remoteCollectionIndexError }}</span>
         <button type="button" class="shrink-0 underline" @click="void refreshRemoteCollectionIndex().catch(console.error)">重试</button>
       </div>
-      <div v-if="usesLazyRemoteCollections() && filterText.trim()" class="flex flex-col">
+      <div v-if="filterText.trim()" class="flex flex-col">
+        <button
+          v-for="entry in folderMatches"
+          :key="entry.path"
+          type="button"
+          :disabled="navigationPreview"
+          :title="entry.label"
+          class="flex items-start gap-2 px-3 py-2 text-left hover:bg-primaryLight hover:text-accent"
+          @click="openFolderMatch(entry)"
+        >
+          <IconFolder class="svg-icons mt-0.5 shrink-0" />
+          <span class="min-w-0 break-words">{{ entry.label }}</span>
+        </button>
+        <button
+          v-for="match in localMatches"
+          :key="match.folderPath + ':' + match.requestIndex"
+          type="button"
+          class="truncate px-3 py-2 text-left hover:bg-primaryLight hover:text-accent"
+          :title="match.label"
+          @click="selectRequest(match)"
+        >
+          {{ match.label }}
+        </button>
         <button v-for="match in searchMatches" :key="match.id" type="button"
           class="truncate px-4 py-2 text-left text-secondaryLight hover:text-secondary"
           :disabled="openingMatch === match.id"
           @click="void openSearchMatch(match).catch(console.error)">
           {{ openingMatch === match.id ? '加载中…' : `${match.method ?? ''} ${match.title}`.trim() }}
         </button>
+        <span v-if="searching || navigationPreview" class="px-3 py-2 text-secondaryLight">{{ t("state.loading") }}</span>
+        <span v-else-if="!searchError && !folderMatches.length && !localMatches.length && !searchMatches.length" class="px-3 py-2 text-secondaryLight">{{ t("state.nothing_found") }}</span>
         <span v-if="searchError" class="px-4 py-2 text-tiny text-red-400">{{ searchError }}</span>
       </div>
-      <HoppSmartTree v-if="folderExpansionReady" :adapter="myAdapter"
+      <HoppSmartTree v-else-if="folderExpansionReady" :adapter="myAdapter"
         :class="{ 'lazy-single-root-tree': lazySingleRoot }">
         <template
           #content="{ node, toggleChildren, isOpen, highlightChildren }"
@@ -518,14 +542,6 @@
             {{ t('state.loading') }}
           </p>
           <HoppSmartPlaceholder
-            v-else-if="filterText.length !== 0 && node === null"
-            :text="`${t('state.nothing_found')} ‟${filterText}”`"
-          >
-            <template #icon>
-              <icon-lucide-search class="svg-icons opacity-75" />
-            </template>
-          </HoppSmartPlaceholder>
-          <HoppSmartPlaceholder
             v-else-if="node === null"
             :src="`/images/states/${colorMode.value}/pack.svg`"
             :alt="`${t('empty.collections')}`"
@@ -577,6 +593,9 @@
 import CollectionsNewMenu from "./NewMenu.vue"
 import { matchesCollectionRequest } from "~/helpers/local-workspace/collections"
 import type { HoppTabSaveContext } from "~/helpers/tab/document"
+import { defineActionHandler } from "~/helpers/actions"
+import { listFolderPaths, searchFolders, type FolderEntry } from "~/helpers/collection/paths"
+import IconFolder from "~icons/lucide/folder"
 import IconArrowUpDown from "~icons/lucide/arrow-up-down"
 import IconChevronsDown from "~icons/lucide/chevrons-down"
 import IconChevronsUp from "~icons/lucide/chevrons-up"
@@ -646,11 +665,6 @@ type CollectionType =
   | { type: "my-collections"; selectedTeam: undefined }
 
 const props = defineProps({
-  filteredCollections: {
-    type: Array as PropType<HoppCollection[]>,
-    default: () => [],
-    required: true,
-  },
   allCollections: {
     type: Array as PropType<HoppCollection[]>,
     required: true,
@@ -867,7 +881,6 @@ const emit = defineEmits<{
 
 }>()
 
-const refFilterCollection = toRef(props, "filteredCollections")
 
 const currentSortValuesService = useService(CurrentSortValuesService)
 
@@ -1012,7 +1025,7 @@ async function runTreeExpansion(command: ExpansionCommand) {
         remember(folder.folders, path)
       })
     }
-    remember(props.filteredCollections)
+    remember(props.allCollections)
     folderExpansion.value = saved
   }
   expansionCommand.value = command
@@ -1090,15 +1103,13 @@ const currentRequestPath = computed(() => {
   if (!context || !active.value || props.filterText) return
   const identity = currentRequestIdentity.value
   if (identity.id || identity._ref_id)
-    return findRequestPath(props.filteredCollections, identity)
+    return findRequestPath(props.allCollections, identity)
   return `${context.folderPath}/${context.requestIndex}`
 })
 
-function requestAncestorPaths(requestPath: string) {
-  const parts = requestPath.split("/")
-  return parts
-    .slice(0, -1)
-    .map((_, index) => parts.slice(0, index + 1).join("/"))
+function folderPaths(path: string) {
+  const parts = path.split("/")
+  return parts.map((_, index) => parts.slice(0, index + 1).join("/"))
 }
 
 function requestRow(requestPath: string) {
@@ -1124,7 +1135,7 @@ async function revealRequest(requestPath: string, automatic: boolean) {
   if (automatic && isRequestVisible(requestRow(requestPath))) return
   await runTreeExpansion({
     open: true,
-    paths: new Set(requestAncestorPaths(requestPath)),
+    paths: new Set(folderPaths(requestPath.slice(0, requestPath.lastIndexOf("/")))),
   })
   if (requestPath !== currentRequestPath.value || !sidebarVisible.value) return
   const row = requestRow(requestPath)
@@ -1132,11 +1143,12 @@ async function revealRequest(requestPath: string, automatic: boolean) {
   row?.scrollIntoView({ block: "nearest", inline: "nearest" })
 }
 
+let revealingFolder = false
 const locatingRequest = ref(false)
 const locateError = ref("")
 
 function canRestoreFolder(folderPath: string) {
-  let folders = props.filteredCollections
+  let folders = props.allCollections
   for (const index of folderPath.split("/")) {
     const folder = folders[Number(index)]
     if (!folder || savedFolderExpansion(folder) === false) return false
@@ -1148,7 +1160,7 @@ function canRestoreFolder(folderPath: string) {
 async function locateCurrentRequest(automatic = false) {
   const context = locatableRequest.value
   if (!context || locatingRequest.value || props.saveRequest) return
-  if (automatic && (!sidebarVisible.value || props.filterText)) return
+  if (automatic && (!sidebarVisible.value || props.filterText || revealingFolder)) return
   const visiblePath = currentRequestPath.value
   if (automatic && visiblePath && isRequestVisible(requestRow(visiblePath))) return
   const tabID = tabs.currentActiveTab.value?.id
@@ -1157,7 +1169,7 @@ async function locateCurrentRequest(automatic = false) {
   locatingRequest.value = true
   locateError.value = ""
   try {
-    // Search results use different positional paths; restore the full tree first.
+    // Restore the full tree before locating its row.
     if (props.filterText) {
       emit("update:filter-text", "")
       await nextTick()
@@ -1190,7 +1202,7 @@ async function locateCurrentRequest(automatic = false) {
     // Ancestors must have their first page before SmartTree renders children.
     // Do not advance pagination in ancestors which already have a visible page.
     if (usesLazyRemoteCollections()) {
-      let folders = props.filteredCollections
+      let folders = props.allCollections
       const ids: string[] = []
       for (const part of folderPath.split("/")) {
         const folder = folders[Number(part)]
@@ -1363,15 +1375,13 @@ type MyCollectionNode = Collection | Folder | Requests | {
 }
 
 function isUnloadedFolder(path: string): boolean {
-  const folder = navigateToFolderWithIndexPath(props.filteredCollections, path.split("/").map(Number))
+  const folder = navigateToFolderWithIndexPath(props.allCollections, path.split("/").map(Number))
   return (folder as HoppCollection & { __workbenchUnloaded?: boolean } | undefined)?.__workbenchUnloaded === true
 }
 
 class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
   constructor(
     public data: Ref<HoppCollection[]>,
-    public allCollections: Ref<HoppCollection[]>,
-    public filterText: Ref<string>,
     public preview: Ref<boolean>
   ) {}
 
@@ -1398,18 +1408,10 @@ class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
                 },
               ]
         )
-        const filter = this.filterText.value.toLowerCase()
-        // 根请求直接用原树的索引，即使搜索过滤了前面的集合或请求也能修改正确的记录。
-        const requests = this.allCollections.value.flatMap(
+        const requests = this.data.value.flatMap(
           (collection, index) => {
             if (lazy || !isRootRequestCollection(collection)) return []
             return collection.requests.flatMap((request, requestIndex) => {
-              const url = isGQLRequest(request) ? request.url : request.endpoint
-              if (
-                !request.name.toLowerCase().includes(filter) &&
-                !url.toLowerCase().includes(filter)
-              )
-                return []
               return [
                 {
                   id: `root-${index}/${requestIndex}`,
@@ -1491,6 +1493,52 @@ class MyCollectionsAdapter implements SmartTreeAdapter<MyCollectionNode> {
   }
 }
 
+const folderEntries = computed(() => listFolderPaths(props.allCollections))
+const folderMatches = computed(() => searchFolders(folderEntries.value, props.filterText)
+  .filter(({ folder }) => !isRootRequestCollection(folder)))
+const localMatches = computed(() => {
+  if (usesLazyRemoteCollections() || props.navigationPreview) return []
+  const query = props.filterText.trim().toLowerCase()
+  return folderEntries.value.flatMap(({ folder, path }) =>
+    folder.requests.flatMap((request, index) => {
+      const url = isGQLRequest(request) ? request.url : request.endpoint
+      if (!request.name.toLowerCase().includes(query) && !url.toLowerCase().includes(query)) return []
+      const method = isGQLRequest(request) ? "GQL" : request.method
+      return [{ request, folderPath: path, requestIndex: String(index), label: method + " " + request.name }]
+    })
+  )
+})
+
+defineActionHandler("collection.reveal-folder", ({ path }) => {
+  if (props.saveRequest) return
+  sidebarVisible.value = true
+  void openFolderMatch({ path })
+})
+
+async function openFolderMatch({ path }: Pick<FolderEntry, "path">) {
+  revealingFolder = true
+  try {
+    emit("update:filter-text", "")
+    await nextTick()
+    if (props.saveRequest) {
+      emit("select", path.includes("/")
+        ? { pickedType: "my-folder", folderPath: path }
+        : { pickedType: "my-collection", collectionIndex: Number(path) })
+    }
+    await runTreeExpansion({ open: true, paths: new Set(folderPaths(path)) })
+    const row = collectionTree.value?.querySelector<HTMLElement>(
+      '[data-collection-folder-path="' + path + '"]'
+    )
+    if (row) {
+      row.style.scrollMarginTop = (collectionToolbar.value?.offsetHeight ?? 0) + "px"
+      row.scrollIntoView({ block: "start" })
+    }
+  } finally {
+    revealingFolder = false
+  }
+}
+
+const searching = ref(false)
 const searchMatches = ref<RemoteCollectionIndex["requests"]>([])
 const openingMatch = ref<string | null>(null)
 const searchError = ref("")
@@ -1499,7 +1547,8 @@ watch([() => props.filterText, () => props.navigationPreview], async ([text, pre
   const generation = ++searchGeneration
   searchMatches.value = []
   searchError.value = ""
-  if (preview || !text.trim() || !usesLazyRemoteCollections()) return
+  searching.value = !preview && !!text.trim() && usesLazyRemoteCollections()
+  if (!searching.value) return
   await new Promise((resolve) => setTimeout(resolve, 180))
   if (generation !== searchGeneration) return
   try {
@@ -1508,6 +1557,8 @@ watch([() => props.filterText, () => props.navigationPreview], async ([text, pre
   } catch (error) {
     if (generation === searchGeneration) searchError.value = "搜索失败，请重新输入关键词"
     console.error("接口搜索失败", error)
+  } finally {
+    if (generation === searchGeneration) searching.value = false
   }
 })
 
@@ -1534,12 +1585,10 @@ async function openSearchMatch(row: RemoteCollectionIndex["requests"][number]) {
 }
 
 const lazySingleRoot = computed(() =>
-  (props.navigationPreview || usesLazyRemoteCollections()) && props.filteredCollections.length === 1)
+  (props.navigationPreview || usesLazyRemoteCollections()) && props.allCollections.length === 1)
 
 const myAdapter: SmartTreeAdapter<MyCollectionNode> = new MyCollectionsAdapter(
-  refFilterCollection,
   toRef(props, "allCollections"),
-  toRef(props, "filterText"),
   toRef(props, "navigationPreview")
 )
 </script>

@@ -13,21 +13,15 @@
       :aria-busy="switchingMode"
       class="flex min-h-0 flex-1 flex-col"
     >
-      <HttpRequest v-model="tab" />
+      <HttpRequest v-model="tab" :envs="resolvedEnvs" />
       <WorkbenchRequestDesign
         v-if="mode === 'design'"
         v-model="tab.document.request"
         :inherited="tab.document.inheritedProperties"
         :envs="resolvedEnvs"
-        class="overflow-auto"
-      />
-      <WorkbenchRequestDocumentation
-        v-else-if="mode === 'documentation' && isDocumentationVisible"
-        :key="tab.id"
-        v-model="tab.document.request"
-        :inherited="tab.document.inheritedProperties"
-        :environment-variables="envs"
-        @debug="selectMode('debug')"
+        :rows="designRows"
+        :variable-environment="variableEnvironment"
+        class="request-detail-panes min-h-0 flex-1 overflow-auto"
       />
       <WorkbenchRequestCases
         v-else-if="mode === 'cases'"
@@ -59,9 +53,11 @@
           <HttpRequestOptions
             v-model="tab.document.request"
             v-model:option-tab="tab.document.optionTabPreference!"
+            :variable-environment="variableEnvironment"
             v-model:inherited-properties="tab.document.inheritedProperties"
             sync-query
             :envs="resolvedEnvs"
+            :scoped-envs="resolvedEnvs"
           />
         </template>
         <template #secondary>
@@ -89,14 +85,12 @@ function lazyPanel(loader: () => Promise<{ default: Component }>) {
 }
 
 const design = lazyPanel(() => import("~/components/workbench/RequestDesign.vue"))
-const documentation = lazyPanel(() => import("~/components/workbench/RequestDocumentation.vue"))
 const cases = lazyPanel(() => import("~/components/workbench/RequestCases.vue"))
 const loadTest = lazyPanel(() => import("~/components/workbench/LoadTestPanel.vue"))
 const reports = lazyPanel(() => import("~/components/workbench/Reports.vue"))
 const settings = lazyPanel(() => import("~/components/workbench/RequestSettings.vue"))
 const panelLoaders = {
   design: design.load,
-  documentation: documentation.load,
   cases: cases.load,
   load: () => Promise.all([loadTest.load(), reports.load()]),
   settings: settings.load,
@@ -108,16 +102,16 @@ import { watch, computed, ref, shallowRef, onMounted, onBeforeUnmount } from "vu
 import type { RequestMode } from "~/components/workbench/RequestModes.vue"
 import { useVModel } from "@vueuse/core"
 import { cloneDeep } from "lodash-es"
-import { isEqualHoppRESTRequest } from "@apirequest/data"
+import { designVariables, isEqualHoppRESTRequest } from "@apirequest/data"
 import { HoppTab } from "~/services/tab"
 import { HoppRequestDocument } from "~/helpers/tab/document"
 import { useReadonlyStream } from "@composables/stream"
 import {
-  aggregateEnvsWithCurrentValue$,
+  aggregateEnvsWithCurrentValue$, environments$,
   getAggregateEnvsWithCurrentValue,
 } from "~/newstore/environments"
 import { getEffectiveVariablesForRequest } from "~/helpers/utils/environments"
-import { useDocumentationVisibility } from "~/composables/documentationVisibility"
+import { debugEnvironmentID, requestEnvironment } from "~/helpers/request-environment"
 import { platform } from "~/platform"
 import { prepareRequestOption } from "~/helpers/request-option-components"
 import { useI18n } from "~/composables/i18n"
@@ -127,7 +121,6 @@ import { useWorkbenchReports, type WorkbenchLoadReportPage } from "~/composables
 import { workbenchMcpAPI, workbenchSchedulesAvailable } from "~/helpers/workbench-mcp"
 
 const WorkbenchRequestDesign = design.component
-const WorkbenchRequestDocumentation = documentation.component
 const WorkbenchRequestCases = cases.component
 const WorkbenchLoadTestPanel = loadTest.component
 const WorkbenchReports = reports.component
@@ -150,7 +143,6 @@ const caseRequestId = computed(() => {
   if (!saveContext || saveContext.exampleID) return undefined
   return nativeCases ? request._ref_id ?? request.id : request.id
 })
-const { isDocumentationVisible } = useDocumentationVisibility()
 const t = useI18n()
 const toast = useToast()
 const switchingMode = ref(false)
@@ -201,7 +193,7 @@ function prepareReports() {
 async function prepareMode(target: RequestMode) {
   if (target === "debug") {
     await prepareRequestOption(tab.value.document.optionTabPreference)
-  } else if (target !== "documentation" || isDocumentationVisible.value) {
+  } else {
     await panelLoaders[target]()
   }
 }
@@ -226,7 +218,6 @@ async function selectMode(target: RequestMode) {
       prepareMode(target), caseRead?.result, reportRead?.result,
     ])
     if (sequence !== switchSequence) return
-    if (target === "documentation" && !isDocumentationVisible.value) return
     initialCases.value = id && caseResult ? { id, result: caseResult } : undefined
     initialLoadReports.value = reportResult
     if (caseRead) preparedCases = undefined
@@ -243,7 +234,7 @@ let cancelPreload: (() => void) | undefined
 let disposed = false
 onMounted(() => {
   const preload = async () => {
-    for (const target of ["design", "debug", "cases", "documentation", "settings", "load"] as const) {
+    for (const target of ["design", "debug", "cases", "settings", "load"] as const) {
       if (disposed) break
       if (target !== mode.value) await prepareMode(target).catch(() => {})
     }
@@ -272,30 +263,45 @@ watch(caseRequestId, () => {
   preparedCases = undefined
   initialCases.value = undefined
 })
-watch(
-  [isDocumentationVisible, () => tab.value.id],
-  ([visible]) => {
-    if (!visible && mode.value === "documentation")
-      tab.value.document.requestModePreference = "debug"
-  },
-  { immediate: true }
-)
-
+const environments = useReadonlyStream(environments$, [])
+const customDebug = computed(() => mode.value === "debug" && debugEnvironmentID(tab.value.document.request) !== undefined)
 const envs = useReadonlyStream(
   aggregateEnvsWithCurrentValue$,
   getAggregateEnvsWithCurrentValue()
 )
 
+const designEnvironment = computed(() => requestEnvironment(tab.value.document.request.designEnvironmentID ?? "", environments.value))
+const variableEnvironment = computed(() => {
+  const document = tab.value.document
+  const id = debugEnvironmentID(document.request)
+  const name = mode.value === "design"
+    ? designEnvironment.value.name
+    : id === undefined
+      ? ""
+      : requestEnvironment(id, environments.value).name || t("environment.no_environment")
+  return { document, name }
+})
+const designRows = computed(() => {
+  const { request, inheritedProperties } = tab.value.document
+  return designVariables(request, designEnvironment.value.variables, inheritedProperties?.headers?.map(h => h.inheritedHeader))
+})
 const resolvedEnvs = computed(() => {
-  // `showSecretCollectionValues = false` keeps inherited collection secrets
-  // masked in this display list (consumed by the headers/auth preview and the
-  // request field editors), matching the other display/preview consumers.
-  // Execution/resolution callers (codegen, auth request builder) keep the
-  // default `true` because they need the resolved value, not a mask.
+  const { request } = tab.value.document
+  if (mode.value === "design") {
+    const selected = designEnvironment.value
+    const keys = new Set(designRows.value.map(row => row.key))
+    const unused = selected.variables.filter(v => !keys.has(v.key)).map(v => ({
+      ...v, initialValue: v.secret ? "" : v.initialValue, currentValue: "",
+    }))
+    return [...designRows.value, ...unused].map(v => ({
+      ...v, sourceEnv: selected.name || t("workbench.design_environment"), sourceEnvID: "",
+    }))
+  }
+  const id = customDebug.value ? debugEnvironmentID(request) : undefined
   return getEffectiveVariablesForRequest(
     tab.value.document.request.requestVariables,
     tab.value.document.inheritedProperties?.variables,
-    envs.value,
+    id === undefined ? envs.value : getAggregateEnvsWithCurrentValue(requestEnvironment(id, environments.value)),
     false
   )
 })

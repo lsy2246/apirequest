@@ -1,3 +1,4 @@
+import { revisionNotificationCard } from '@apirequest/data';
 import { createHmac } from 'node:crypto';
 
 export class WebhookDeliveryError extends Error {
@@ -52,10 +53,13 @@ export function feishuWebhookBody(
   timestamp: string,
   secret: string,
 ) {
-  let text = notificationText(payload);
+  const publication = payload.event === 'documentation.updated' || payload.event === 'documentation.published';
+  const card = publication
+    ? revisionNotificationCard(payload as Parameters<typeof revisionNotificationCard>[0])
+    : undefined;
+  let text = publication ? '' : notificationText(payload);
   const message = () => ({
-    msg_type: 'text',
-    content: { text },
+    ...(card ? { msg_type: 'interactive', card } : { msg_type: 'text', content: { text } }),
     ...(secret
       ? {
           timestamp,
@@ -66,7 +70,7 @@ export function feishuWebhookBody(
       : {}),
   });
   // Reserve space under the robot's 20 KB request limit, including JSON escaping.
-  while (Buffer.byteLength(JSON.stringify(message()), 'utf8') > 18000)
+  while (!card && Buffer.byteLength(JSON.stringify(message()), 'utf8') > 18000)
     text =
       Array.from(text)
         .slice(0, Math.floor(Array.from(text).length * 0.8))
@@ -121,6 +125,6 @@ export async function assertFeishuResponse(
     );
     for (const value of privateValues.filter(Boolean))
       reason = reason.replaceAll(value, '[已隐藏]');
-    throw new WebhookDeliveryError(`飞书机器人拒收（${code}）：${reason}`);
+    throw new WebhookDeliveryError(`飞书机器人拒收（${code}）：${reason}`, code === 11232);
   }
 }

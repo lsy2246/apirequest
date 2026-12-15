@@ -89,11 +89,22 @@
     <HoppSmartTab
       v-if="showTab('requestVariables')"
       :id="'requestVariables'"
-      :label="`${t('tab.variables')}`"
+      :label="variableEnvironment?.name
+        ? t('tab.variables') + ' · ' + variableEnvironment.name
+        : t('tab.variables')"
       :info="`${newActiveRequestVariablesCount}`"
     >
+      <div
+        v-if="variableEnvironment && renderedOptions.has('requestVariables')"
+        class="flex shrink-0 items-center border-b border-dividerLight px-4 py-2"
+      >
+        <EnvironmentsSelector :request-document="variableEnvironment.document" />
+      </div>
+      <div v-if="$slots.variables && renderedOptions.has('requestVariables')" @vue:mounted="optionReady('requestVariables')">
+        <slot name="variables" />
+      </div>
       <HttpRequestVariables
-        v-if="renderedOptions.has('requestVariables')"
+        v-else-if="renderedOptions.has('requestVariables')"
         v-model="request.requestVariables"
         @vue:mounted="optionReady('requestVariables')"
       />
@@ -102,6 +113,7 @@
 </template>
 
 <script setup lang="ts">
+import type { HoppRequestDocument } from "~/helpers/tab/document"
 import { useI18n } from "@composables/i18n";
 import { HoppRESTRequest, HoppRESTResponseOriginalRequest } from "@apirequest/data";
 import { useVModel } from "@vueuse/core";
@@ -129,6 +141,7 @@ const validOptionTabs = [
   "requestVariables",
 ] as const
 
+export type VariableEnvironment = { document: HoppRequestDocument; name: string }
 export type RESTOptionTabs = (typeof validOptionTabs)[number]
 
 const t = useI18n()
@@ -139,9 +152,11 @@ const props = withDefaults(
     modelValue: HoppRESTRequest | HoppRESTResponseOriginalRequest
     optionTab: RESTOptionTabs
     properties?: string[]
+    variableCount?: number
+    variableEnvironment?: VariableEnvironment
     inheritedProperties?: HoppInheritedProperty
     envs?: AggregateEnvironment[]
-    // Embed-only codemirror scope — `envs` alone must keep workspace editors live
+    // Explicit CodeMirror scope for request-local environments and embeds.
     scopedEnvs?: AggregateEnvironment[]
     syncQuery?: boolean
   }>(),
@@ -239,6 +254,7 @@ const newActiveHeadersCount = computed(() => {
 })
 
 const newActiveRequestVariablesCount = computed(() => {
+  if (props.variableCount != null) return props.variableCount || null
   const count = request.value.requestVariables.filter(
     (x) => x.active && (x.key || x.value)
   ).length
@@ -246,7 +262,8 @@ const newActiveRequestVariablesCount = computed(() => {
 })
 
 const isBodyFilled = computed(() => {
-  return Boolean(request.value.body.body && request.value.body.body.length > 0)
+  const body = request.value.body.body
+  return !!body && ("string" === typeof body || Array.isArray(body) ? body.length > 0 : body.size > 0)
 })
 
 const hasInheritedPreRequestScripts = computed(() => {
@@ -267,6 +284,6 @@ const hasInheritedTestScripts = computed(() => {
 
 defineActionHandler("request.open-tab", ({ tab }) => {
   const option = validOptionTabs.find((option) => option === tab)
-  if (option) selectOption(option)
+  if (option && showTab(option)) selectOption(option)
 })
 </script>

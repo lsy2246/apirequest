@@ -4,7 +4,8 @@ import { isGQLRequest } from "~/helpers/request-type";
 import { Service } from "dioc";
 import { Ref, markRaw, computed } from "vue";
 import IconPlusCircle from "~icons/lucide/plus-circle";
-import { aggregateEnvsWithCurrentValue$, getCurrentEnvironment, getSelectedEnvironmentType } from "~/newstore/environments";
+import { debugEnvironmentID, requestEnvironment } from "~/helpers/request-environment"
+import { environmentsStore, getAggregateEnvsWithCurrentValue, aggregateEnvsWithCurrentValue$, getCurrentEnvironment, getSelectedEnvironmentType } from "~/newstore/environments";
 import { invokeAction } from "~/helpers/actions";
 import { useStreamStatic } from "~/composables/stream";
 import { SecretEnvironmentService } from "~/services/secret-environment.service";
@@ -35,6 +36,16 @@ export class EnvironmentInspectorService extends Service implements Inspector {
       /* noop */
     }
   )[0]
+  private debugSelection = computed(() => {
+    const doc = this.workspaceTabs.currentActiveTab.value?.document
+    if (doc?.type !== "request" || (doc.requestModePreference && doc.requestModePreference !== "debug")) return
+    const id = debugEnvironmentID(doc.request)
+    if (id === undefined) return
+    // Re-evaluate after environment edits as well as per-request selection changes.
+    void this.aggregateEnvsWithValue.value
+    const environment = requestEnvironment(id, environmentsStore.value.environments)
+    return { environment, variables: getAggregateEnvsWithCurrentValue(environment) }
+  })
   override onServiceInit() {
     this.inspection.registerInspector(this)
   }
@@ -71,7 +82,7 @@ export class EnvironmentInspectorService extends Service implements Inspector {
         currentTab.document.type === "gql-example-response"
         ? currentTab.document.inheritedProperties?.variables
         : [],
-      this.aggregateEnvsWithValue.value
+      this.debugSelection.value?.variables ?? this.aggregateEnvsWithValue.value
     )
     const envKeysSet = new Set(environmentVariables.map((e) => e.key))
     // Scan each string for <<VAR>> patterns
@@ -137,7 +148,7 @@ export class EnvironmentInspectorService extends Service implements Inspector {
       const matches = element.match(HOPP_ENVIRONMENT_REGEX)
       matches?.forEach((exEnv) => {
         const formattedExEnv = exEnv.slice(2, -2)
-        const currentSelectedEnvironment = getCurrentEnvironment()
+        const currentSelectedEnvironment = this.debugSelection.value?.environment ?? getCurrentEnvironment()
         const currentTab = this.workspaceTabs.currentActiveTab.value
         if (!currentTab) return
         const doc = currentTab.document
@@ -160,7 +171,7 @@ export class EnvironmentInspectorService extends Service implements Inspector {
               currentTab.document.type === "gql-example-response"
               ? currentTab.document.inheritedProperties?.variables
               : [],
-            this.aggregateEnvsWithValue.value,
+            this.debugSelection.value?.variables ?? this.aggregateEnvsWithValue.value,
             false
           )
         )
@@ -260,6 +271,9 @@ export class EnvironmentInspectorService extends Service implements Inspector {
     return computed(() => {
       const results: InspectorResult[] = []
       if (!req.value) return results
+      // Unresolved placeholders are intentional in public examples.
+      const doc = this.workspaceTabs.currentActiveTab.value?.document
+      if (doc?.type === "request" && doc.requestModePreference === "design") return results
       if (isGQLRequest(req.value)) {
         // GQL: url + active headers only (no params)
         const { url, headers } = req.value

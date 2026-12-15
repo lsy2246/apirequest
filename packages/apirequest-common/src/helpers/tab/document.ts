@@ -242,7 +242,7 @@ export type HoppRequestDocument = {
    */
   optionTabPreference?: RESTOptionTabs
   requestModePreference?:
-    "debug" | "design" | "documentation" | "cases" | "load" | "settings"
+    "debug" | "design" | "cases" | "load" | "settings"
 
   /**
    * The inherited properties from the parent collection

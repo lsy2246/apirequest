@@ -292,6 +292,13 @@ impl MockService {
         let action = parts.get(1).copied().unwrap_or_default();
         if action.is_empty() {
             if !write_request {
+                if url.query() == Some("full") {
+                    let mut full = json!(servers[index]);
+                    if let (Some(fields), Some(state)) = (full.as_object_mut(), current.as_object()) {
+                        fields.extend(state.clone());
+                    }
+                    return Ok(full);
+                }
                 return Ok(current);
             }
             if data["revision"] != current["revision"] {
@@ -401,6 +408,16 @@ impl MockService {
                 .find(|(k, _)| k == "skip")
                 .and_then(|(_, v)| v.parse().ok())
                 .unwrap_or(0);
+            // MCP requests a full page and one lookahead row. The UI's log
+            // list still uses its lightweight preview when take is absent.
+            if let Some(take) = url.query_pairs().find(|(key, _)| key == "take") {
+                let take = take.1.parse::<usize>().map_err(|_| bad("page size"))?;
+                let rows = self
+                    .workspace
+                    .store_page_without("local", &namespace(id), skip, take.clamp(1, 101), &[])
+                    .map_err(|err| err.to_string())?;
+                return Ok(Value::Array(rows));
+            }
             return Ok(json!(records(self, id, skip, 26)?
                 .iter()
                 .map(|log| json!({

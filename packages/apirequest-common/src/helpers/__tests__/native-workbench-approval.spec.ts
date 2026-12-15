@@ -13,9 +13,16 @@ const fixture = vi.hoisted(() => ({
   apply: vi.fn(),
   mockRuleAPI: vi.fn(),
   capture: vi.fn(),
+  notification: vi.fn(),
 }))
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, payload: any) => {
+    if (command === "workbench_store" && payload.action.key === "publication-revision.test")
+      return [{ kind: "request", id: "one", name: "查询订单", fields: { 请求: "GET /orders" } }]
+    if (command === "workbench_documentation_url")
+      return `http://127.0.0.1:4321/docs/${payload.id}`
+    if (command === "workbench_notification")
+      return fixture.notification(payload)
     if (command === "workbench_mcp_reply")
       fixture.replies.get(payload.id)?.(payload)
     if (command === "workbench_mcp_access") {
@@ -67,7 +74,8 @@ vi.mock("../native-workbench-config", async () => {
         ? undefined
         : { ...Object(before), ...change.data, id: change.id },
     applyConfig: fixture.apply,
-    redact: (value: unknown) => value,
+    updateLocalDocument: async (id: string, update: (doc: unknown) => void) =>
+      update(fixture.records.get("documentation:" + id)),
     publishedDocumentation: vi.fn(),
   }
 })
@@ -106,6 +114,25 @@ beforeEach(() => {
     }
   )
 })
+it("includes the running desktop document URL in JSON and Feishu deliveries", async () => {
+  const delivery = { eventId: "event", channelID: "group", attempts: 0, status: "pending" }
+  fixture.records.set("documentation:existing", {
+    id: "existing",
+    revisions: [{
+      title: "Orders", key: "publication-revision.test", revision: 1, trigger: "publish", createdOn: "2026-12-15",
+      summary: { added: 1 }, deliveries: [delivery],
+    }],
+  })
+  fixture.notification.mockResolvedValue({})
+  await startNativeMcp()
+  await vi.waitFor(() => expect(delivery.status).toBe("sent"))
+  const link = "http://127.0.0.1:4321/docs/existing"
+  const { input } = fixture.notification.mock.calls[0][0]
+  expect(input.payload.url).toBe(link)
+  expect(JSON.stringify(input.card)).toContain(link)
+  expect(input.payload.changes[0]).toMatchObject({ method: "GET", name: "查询订单" })
+})
+
 function call(name: string, args: Record<string, unknown>, tokenId = "scope-1") {
   const id = crypto.randomUUID()
   return new Promise<any>((resolve, reject) => {
@@ -123,7 +150,7 @@ function call(name: string, args: Record<string, unknown>, tokenId = "scope-1") 
     })
   })
 }
-function propose(change: Record<string, unknown>, key = crypto.randomUUID()) {
+function propose(change: Record<string, unknown>, key: string = crypto.randomUUID()) {
   return call("workbench_propose_change", { ...change, reason: "Approval regression", idempotencyKey: key })
 }
 const cases = [
@@ -178,7 +205,7 @@ describe("native approval policy", () => {
   )
   it("does not repeat an automatically executed deletion on retry", async () => {
     await nativeMcpAPI("approval-policy", { required: false })
-    const key = crypto.randomUUID(),
+    const key: string = crypto.randomUUID(),
       first = await propose(cases[2], key)
     expect(await propose(cases[2], key)).toMatchObject({
       id: first.id,
@@ -228,11 +255,47 @@ describe("expanded desktop MCP resources", () => {
     expect(fixture.mockRuleAPI).toHaveBeenCalledExactlyOnceWith("", { name: "Direct Mock" })
   })
 
-  it("filters captured payloads out of record reads and refuses execution proposals", async () => {
+  it("reads all pages of Mock logs including request and response bodies", async () => {
+    fixture.tokens[0].permissions.push({ resource: "mock_log", access: "read" })
+    const logs = Array.from({ length: 60 }, (_, i) => ({
+      id: String(i), requestBody: "body", responseBody: "response", requestPath: "/test",
+    }))
+    fixture.mockRuleAPI.mockImplementation((path: string) => {
+      const { searchParams } = new URL(path, "https://example.test")
+      const skip = Number(searchParams.get("skip"))
+      return logs.slice(skip, skip + Number(searchParams.get("take") ?? 26))
+    })
+    const args = { entity: "mock_log", scope: "mock-1" }
+    const first = await call("workbench_list", args)
+    expect(first.nextOffset).toBe(50)
+    const last = await call("workbench_list", { ...args, offset: first.nextOffset })
+    expect(last.nextOffset).toBeNull()
+    expect([...first.items, ...last.items].map(item => item.data)).toEqual(logs)
+  })
+
+  it("combines saved body chunks and frame pages for both list and get", async () => {
+    fixture.capture.mockImplementation((path: string, input: any) => {
+      switch (path) {
+        case "/archive_page": return { entries: [{ id: "a" }], total: 1 }
+        case "/archive_entry": return { id: "a", responseBody: { size: 6 }, frameCount: 2 }
+        case "/archive_body": return { base64: btoa(input.offset ? "cdef" : "ab"), size: 6, next: input.offset ? null : 2 }
+        case "/archive_frames": return { entries: [input.offset], next: input.offset ? null : 1 }
+      }
+    })
+    const args = { entity: "capture_record", scope: "s" }
+    const item = await call("workbench_get", { ...args, id: "a" })
+    expect(item.data).toMatchObject({ frames: [0, 1], responseBody: { text: "abcdef", truncated: false } })
+    expect(await call("workbench_list", args)).toEqual({ items: [item], nextOffset: null })
+  })
+
+  it("returns full captured payloads and refuses execution proposals", async () => {
     fixture.capture.mockResolvedValue({ id: "record-1", method: "GET", status: 200, requestBody: "private body", requestHeaders: [["Authorization", "secret"]], url: "https://example.com/?token=private" })
     const result = await call("workbench_get", { entity: "capture_record", id: "record-1", scope: "session-1" })
     expect(result).toMatchObject({ data: { id: "record-1", method: "GET", status: 200, session: "session-1" } })
-    expect(JSON.stringify(result)).not.toMatch(/Authorization|private|secret/)
+    expect(result.data).toMatchObject({
+      requestBody: "private body", requestHeaders: [["Authorization", "secret"]],
+      url: "https://example.com/?token=private",
+    })
     await expect(propose({ entity: "capture_settings", id: "workspace", operation: "update", data: { recording: true } })).rejects.toThrow()
     expect(fixture.capture.mock.calls.filter(([path]) => path === "/record")).toHaveLength(0)
   })

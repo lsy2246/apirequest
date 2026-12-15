@@ -63,6 +63,11 @@
             class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
           >
             <div class="min-w-0 flex-1 basis-40">
+              <span
+                v-if="entry.revision"
+                class="mr-2 font-mono text-xs text-accent"
+                >V{{ entry.revision }}</span
+              >
               <a
                 :href="entry.url"
                 target="_blank"
@@ -94,6 +99,11 @@
                 @click="refreshSnapshot(entry)"
               />
               <HoppButtonSecondary
+                v-if="entry.requestCount !== undefined"
+                label="历史记录"
+                @click="history = entry"
+              />
+              <HoppButtonSecondary
                 :label="t('workbench_publications.settings')"
                 :disabled="isBusy(entry.id)"
                 :loading="opening?.id === entry.id"
@@ -115,12 +125,19 @@
     <p v-if="publications && error" class="mt-2 text-red-500" role="alert">
       {{ error }}
     </p>
+    <PublicationHistoryDialog
+      v-if="history"
+      :title="history.title"
+      :publication-id="history.id"
+      @close="history = undefined"
+    />
     <PublicationEditor
       v-if="editor"
       :scope="editor.scope"
       :publication="editor.publication"
       @close="editor = undefined"
       @saved="onSaved"
+      @options-saved="onOptionsSaved"
     />
     <HoppSmartModal
       v-if="deleteTarget"
@@ -157,11 +174,20 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onBeforeUnmount, onDeactivated, reactive, ref, shallowRef, watch } from "vue"
+import {
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  reactive,
+  ref,
+  shallowRef,
+  watch,
+} from "vue"
 import type {
   Publication,
   PublicationDetails,
   PublicationFolder,
+  PublicationOptions,
 } from "@apirequest/data"
 import { useClipboard } from "~/composables/clipboard"
 import { useI18n } from "~/composables/i18n"
@@ -171,6 +197,7 @@ import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 import IconBook from "~icons/lucide/book-open"
 import IconPlus from "~icons/lucide/plus"
+import PublicationHistoryDialog from "../documentation/PublicationHistoryDialog.vue"
 import PublicationEditor from "./PublicationEditor.vue"
 import WorkbenchLoadingRows from "./LoadingRows.vue"
 import WorkbenchPage from "./Page.vue"
@@ -182,7 +209,7 @@ const toast = useToast()
 const { copy } = useClipboard()
 const { isDocumentationVisible } = useDocumentationVisibility()
 const initialPublications = takeWorkbenchPageData("/documentation")
-const publications = shallowRef<Publication[]>(initialPublications)
+const publications = shallowRef<Publication[] | undefined>(initialPublications)
 const error = ref("")
 const editor = shallowRef<{
   scope: PublicationFolder
@@ -190,6 +217,7 @@ const editor = shallowRef<{
 }>()
 const opening = shallowRef<{ id: string | null }>()
 const deleteTarget = shallowRef<Publication>()
+const history = shallowRef<Publication>()
 const removing = reactive(new Set<string>())
 const refreshing = reactive(new Set<string>())
 let listRequest: AbortController | undefined
@@ -290,6 +318,7 @@ onDeactivated(() => {
   clearPreparedEditor()
   editor.value = undefined
   deleteTarget.value = undefined
+  history.value = undefined
 })
 onActivated(() => {
   if (returning && isDocumentationVisible.value) void loadPublications()
@@ -315,6 +344,17 @@ async function loadPublications() {
   }
 }
 
+function onOptionsSaved(options: PublicationOptions) {
+  const publication = editor.value?.publication
+  if (!publication) return
+  editor.value = undefined
+  publications.value = publications.value?.map((row) =>
+    row.id === publication.id ? { ...row, options } : row
+  )
+  clearDetails(publication.id)
+  toast.success("分享与通知设置已保存")
+}
+
 function onSaved(saved: Publication) {
   listRequest?.abort()
   const initialListPending = publications.value === undefined
@@ -327,11 +367,13 @@ function onSaved(saved: Publication) {
   clearDetails(saved.id)
   prepareSettings(saved.id)
   toast.success(
-    t(
-      exists
-        ? "documentation.publish.update_success"
-        : "documentation.publish.publish_success"
-    )
+    saved.changed === false
+      ? "文档内容未变化"
+      : t(
+          exists
+            ? "documentation.publish.update_success"
+            : "documentation.publish.publish_success"
+        )
   )
   if (initialListPending) void loadPublications()
 }
@@ -344,11 +386,19 @@ async function refreshSnapshot(entry: Publication) {
   if (isBusy(entry.id)) return
   refreshing.add(entry.id)
   try {
-    await workbenchMcpAPI(
-      `publications/${encodeURIComponent(entry.id)}/refresh`,
-      {}
+    const result = await workbenchMcpAPI<{
+      revision: number
+      changed: boolean
+    }>(`publications/${encodeURIComponent(entry.id)}/refresh`, {})
+    if (result.revision)
+      publications.value = publications.value?.map((row) =>
+        row.id === entry.id ? { ...row, revision: result.revision } : row
+      )
+    toast.success(
+      result.changed === false
+        ? "文档内容未变化"
+        : t("workbench_publications.snapshot_refreshed")
     )
-    toast.success(t("workbench_publications.snapshot_refreshed"))
   } catch {
     toast.error(t("workbench_publications.snapshot_refresh_failed"))
   } finally {
@@ -384,8 +434,10 @@ watch(
   isDocumentationVisible,
   (visible, previouslyVisible) => {
     if (visible) {
-      if (!initialPublications || previouslyVisible !== undefined) void loadPublications()
-      else if (initialPublications[0]) prepareSettings(initialPublications[0].id)
+      if (!initialPublications || previouslyVisible !== undefined)
+        void loadPublications()
+      else if (initialPublications[0])
+        prepareSettings(initialPublications[0].id)
       void prepareScope()
     } else {
       listRequest?.abort()

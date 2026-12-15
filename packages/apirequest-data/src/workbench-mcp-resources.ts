@@ -1,3 +1,4 @@
+import { readCaptureBody } from "./capture-body"
 import { z } from "zod"
 import { AssertionSchema, CaseSchema } from "./request-case"
 
@@ -259,184 +260,63 @@ export function mcpFields(row: unknown, keys: readonly string[]) {
   )
 }
 
-export function mcpMetadata(value: unknown, keys: readonly string[]) {
-  const fields = Object.entries(mcpFields(value, keys)).map(([key, entry]) => [
-    key,
-    entry instanceof Date ? entry.toJSON() : entry,
-  ] as const)
-  return Object.fromEntries(
-    fields.filter(
-      ([, entry]) =>
-        entry === null ||
-        typeof entry === "string" ||
-        typeof entry === "boolean" ||
-        (typeof entry === "number" && Number.isFinite(entry))
-    )
-  )
-}
-
-const reportStats = [
-  "completed",
-  "failed",
-  "elapsedMs",
-  "passedTests",
-  "failedTests",
-  "totalTests",
-  "totalRequests",
-  "status",
-]
-export function mcpReportSummary(value: unknown, detail = false) {
+export function mcpReport(value: unknown) {
   const row = mcpRecord(value)
-  return {
-    ...mcpMetadata(row, [
-      "id",
-      "kind",
-      "name",
-      "planID",
-      "trigger",
-      "createdAt",
-      "updatedAt",
-      "status",
-      "backendStored",
-    ]),
-    summary: mcpMetadata(row.summary, reportStats),
-    ...(row.automation
-      ? { automation: mcpMetadata(row.automation, reportStats) }
-      : {}),
-    ...(detail && row.load
-      ? {
-          load: mcpMetadata(row.load, [
-            "state",
-            "attempted",
-            "completed",
-            "succeeded",
-            "failed",
-            "cancelled",
-            "elapsedMs",
-            "requestsPerSecond",
-            "averageMs",
-            "minMs",
-            "maxMs",
-            "p50Ms",
-            "p95Ms",
-            "p99Ms",
-            "bytes",
-          ]),
-        }
-      : {}),
-    ...(detail && Array.isArray(row.steps)
-      ? {
-          steps: row.steps
-            .slice(0, 50)
-            .map((step) =>
-              mcpMetadata(step, [
-                "passed",
-                "statusCode",
-                "elapsedMs",
-                "iteration",
-                "passedTests",
-                "failedTests",
-              ])
-            ),
-          totalSteps: row.steps.length,
-        }
-      : {}),
-  }
+  return Array.isArray(row.steps)
+    ? { ...row, totalSteps: row.steps.length }
+    : row
 }
 
-export function mcpHistorySummary(value: unknown) {
-  return mcpMetadata(value, [
-    "id",
-    "reqType",
-    "protocol",
-    "method",
-    "statusCode",
-    "duration",
-    "isStarred",
-    "starred",
-    "executedOn",
-    "executedAt",
-  ])
-}
-
-export function mcpCaptureRecord(value: unknown, session: string) {
-  return {
-    ...mcpMetadata(value, [
-      "id",
-      "sequence",
-      "method",
-      "protocol",
-      "startedAt",
-      "status",
-      "elapsedMs",
-      "firstByteMs",
-      "failed",
-      "requestSize",
-      "responseSize",
-    ]),
+// Archive entries reference separately paged bodies and WebSocket frames.
+export async function mcpCaptureRecord(
+  session: string,
+  id: string,
+  read: <T>(
+    action: "archive_entry" | "archive_body" | "archive_frames",
+    input: Record<string, unknown>
+  ) => Promise<T>
+) {
+  const entry = await read<Record<string, unknown>>("archive_entry", {
     session,
-  }
-}
-
-export function mcpResourcePublic(kind: McpResource, input: unknown): unknown {
-  if (Array.isArray(input))
-    return input.map((row) => mcpResourcePublic(kind, row))
-  if (!input || typeof input !== "object") return input
-  const row = mcpRecord(input)
-  if (kind === "mock" && Array.isArray(row.rules)) {
-    return {
-      ...row,
-      rules: row.rules.map((rule) => ({
-        ...mcpFields(rule, [
-          "id",
-          "name",
-          "method",
-          "enabled",
-          "pathMode",
-          "priority",
-          "exhausted",
-        ]),
-        steps: (Array.isArray(mcpRecord(rule).steps)
-          ? (mcpRecord(rule).steps as unknown[])
-          : []
-        ).map((step) =>
-          mcpFields(step, ["action", "statusCode", "times", "delayMs"])
-        ),
-      })),
+    id,
+    live: true,
+  })
+  const result: Record<string, unknown> = { ...entry, session, id }
+  await Promise.all(
+    (["requestBody", "responseBody"] as const).map(async (side) => {
+      const body = mcpRecord(entry[side])
+      if (!body.size) return
+      const headers =
+        entry[side === "requestBody" ? "requestHeaders" : "responseHeaders"]
+      result[side] = {
+        ...body,
+        ...(await readCaptureBody(
+          (offset) => read("archive_body", { session, id, side, offset }),
+          Array.isArray(headers) ? headers : undefined
+        )),
+      }
+    })
+  )
+  if (
+    Number(entry.frameCount) >
+    (Array.isArray(entry.frames) ? entry.frames.length : 0)
+  ) {
+    const frames: unknown[] = []
+    let offset = 0
+    while (true) {
+      const page = await read<{ entries: unknown[]; next: number | null }>(
+        "archive_frames",
+        { session, id, offset }
+      )
+      frames.push(...page.entries)
+      if (page.next === null) break
+      if (!Number.isSafeInteger(page.next) || page.next <= offset)
+        throw new Error("Invalid capture frame offset")
+      offset = page.next
     }
+    result.frames = frames
   }
-  if (kind === "request_cases" && Array.isArray(row.cases)) {
-    return {
-      ...row,
-      cases: row.cases.map((entry) => {
-        const { assertions } = mcpRecord(entry)
-        return {
-          ...mcpFields(entry, [
-            "id",
-            "name",
-            "environmentID",
-            "timeoutMs",
-            "expectedStatus",
-            "scripts",
-          ]),
-          assertions: Array.isArray(assertions)
-            ? assertions.map((item) =>
-                mcpFields(item, ["id", "target", "operator"])
-              )
-            : [],
-        }
-      }),
-    }
-  }
-  if (kind === "capture_rules" && Array.isArray(row.rules)) {
-    return {
-      ...row,
-      rules: row.rules.map((rule) =>
-        mcpFields(rule, ["name", "enabled", "method", "action"])
-      ),
-    }
-  }
-  return row
+  return result
 }
 
 export const mcpWebResources: readonly McpResource[] = mcpResourceNames.filter(
@@ -453,12 +333,45 @@ export const mcpDesktopResources: readonly McpResource[] =
       ].includes(kind)
   )
 
+// Field descriptions are for reads. Write schemas remain deliberately narrower.
+const readGuide: Record<McpResource, string> = {
+  mock: "Service settings, options, states, hits, complete rules, conditions and response steps.",
+  mock_log:
+    "Full request, response and match details. Supply the mock ID as scope.",
+  request_cases:
+    "Request ID, cases, variables, overrides, scripts and assertions including path and expected.",
+  capture_settings:
+    "Capture service status, connection settings, archive and capabilities.",
+  capture_rules:
+    "Session configuration and full rules including match and value.",
+  capture_session:
+    "Stored capture session metadata. Read entries with capture_record.",
+  capture_record:
+    "Entry with headers, bodies (text and base64), timings and frames.",
+  automation_report:
+    "Stored run details, all recorded steps, responses, tests, errors and delivery status.",
+  load_report:
+    "Summary and load metrics including config, statuses and series.",
+  history:
+    "Saved request, response metadata, retained body and attachments (base64).",
+  history_settings: "Retention, exclusions and last cleanup details.",
+  automation_schedule:
+    "Plan, active and draft rules, variable overrides and next run.",
+  notification_channel:
+    "Channel configuration including delivery URL and signing secret.",
+  workspace_settings: "All saved workspace preferences.",
+  site_settings: "Configured and default site URLs.",
+  service_capacity: "Capacity values, defaults and revision.",
+  data_catalog: "Workspace counts by resource group.",
+}
+
 export function mcpResourceGuide(kinds: readonly McpResource[]) {
   return Object.fromEntries(
     kinds.map((kind) => [
       kind,
       {
         operations: ["list", "get", ...mcpResourceOperations[kind]],
+        returns: readGuide[kind],
         fields:
           kind === "request_cases"
             ? ["cases", "changes"]
@@ -513,17 +426,32 @@ export type McpTokenSummary = {
 }
 
 export function parseMcpToken(input: unknown, available: readonly string[]) {
-  const token = z.object({
-    name,
-    permissions: z.array(z.object({
-      resource: z.string(),
-      access: z.enum(["read", "write"]),
-    }).strict()).min(1).max(available.length),
-  }).strict().parse(input)
+  const token = z
+    .object({
+      name,
+      permissions: z
+        .array(
+          z
+            .object({
+              resource: z.string(),
+              access: z.enum(["read", "write"]),
+            })
+            .strict()
+        )
+        .min(1)
+        .max(available.length),
+    })
+    .strict()
+    .parse(input)
   const selected = new Set<string>()
   for (const { resource, access } of token.permissions) {
-    if (!available.includes(resource) || selected.has(resource) ||
-        (access === "write" && isMcpResource(resource) && !mcpResourceOperations[resource].length))
+    if (
+      !available.includes(resource) ||
+      selected.has(resource) ||
+      (access === "write" &&
+        isMcpResource(resource) &&
+        !mcpResourceOperations[resource].length)
+    )
       throw new Error("Invalid resource permission")
     selected.add(resource)
   }
@@ -533,37 +461,59 @@ export function parseMcpToken(input: unknown, available: readonly string[]) {
 export function mcpHasPermission(
   permissions: readonly McpPermission[],
   resource: unknown,
-  access: "read" | "write",
+  access: "read" | "write"
 ) {
-  return permissions.some((grant) =>
-    grant.resource === resource && (access === "read" || grant.access === "write")
+  return permissions.some(
+    (grant) =>
+      grant.resource === resource &&
+      (access === "read" || grant.access === "write")
   )
 }
 
 export function mcpScopedGuide(
   guide: Record<string, unknown>,
-  permissions: readonly McpPermission[],
+  permissions: readonly McpPermission[]
 ) {
-  const pick = (value: unknown) => Object.fromEntries(
-    Object.entries(mcpRecord(value)).filter(([resource]) => mcpHasPermission(permissions, resource, "read"))
-  )
+  const pick = (value: unknown) =>
+    Object.fromEntries(
+      Object.entries(mcpRecord(value)).filter(([resource]) =>
+        mcpHasPermission(permissions, resource, "read")
+      )
+    )
   return {
     ...guide,
     entities: permissions.map(({ resource }) => resource),
     permissions,
-    resources: Object.fromEntries(Object.entries(pick(guide.resources)).map(([resource, value]) => [
-      resource,
-      mcpHasPermission(permissions, resource, "write")
-        ? value
-        : { ...mcpFields(value, ["scope"]), operations: ["list", "get"] },
-    ])),
+    resources: Object.fromEntries(
+      Object.entries(pick(guide.resources)).map(([resource, value]) => [
+        resource,
+        mcpHasPermission(permissions, resource, "write")
+          ? value
+          : {
+              ...mcpFields(value, ["scope", "returns"]),
+              operations: ["list", "get"],
+            },
+      ])
+    ),
     ...("fields" in guide && { fields: pick(guide.fields) }),
     ...("schemas" in guide && { schemas: pick(guide.schemas) }),
-    ...("fieldGuide" in guide && { fieldGuide: pick(guide.fieldGuide) }),
+    ...("fieldGuide" in guide && {
+      fieldGuide: {
+        ...pick(guide.fieldGuide),
+        ...(mcpHasPermission(permissions, "request", "read")
+          ? mcpFields(guide.fieldGuide, ["body", "auth", "keyValueRows"])
+          : {}),
+      },
+    }),
     examples: Array.isArray(guide.examples)
-      ? guide.examples.filter((item) => mcpHasPermission(permissions, mcpRecord(item).entity, "write"))
-      : Object.fromEntries(Object.entries(pick(guide.examples)).filter(([resource]) =>
-          mcpHasPermission(permissions, resource, "write"))),
+      ? guide.examples.filter((item) =>
+          mcpHasPermission(permissions, mcpRecord(item).entity, "write")
+        )
+      : Object.fromEntries(
+          Object.entries(pick(guide.examples)).filter(([resource]) =>
+            mcpHasPermission(permissions, resource, "write")
+          )
+        ),
   }
 }
 

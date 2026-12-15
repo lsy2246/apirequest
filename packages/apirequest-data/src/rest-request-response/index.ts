@@ -1,14 +1,7 @@
 import { z } from "zod"
 import { HoppRESTResponseOriginalRequest } from "./original-request"
-import { StatusCodes } from "../utils/statusCodes"
 
-export const ValidCodes = z.union(
-  Object.keys(StatusCodes).map((code) => z.literal(parseInt(code))) as [
-    z.ZodLiteral<number>,
-    z.ZodLiteral<number>,
-    ...z.ZodLiteral<number>[]
-  ]
-)
+export const ValidCodes = z.number().int().min(1).max(999)
 
 export const HoppRESTResponseHeaders = z.array(
   z.object({

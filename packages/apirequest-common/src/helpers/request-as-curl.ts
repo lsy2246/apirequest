@@ -5,7 +5,7 @@ import { isRESTRequest } from "~/helpers/request-type";
 import { getDefaultRESTRequest } from "~/helpers/rest/default";
 import { getEffectiveRESTRequest, resolvesEnvsInBody } from "~/helpers/utils/EffectiveURL";
 import { getEffectiveVariablesForRequest } from "~/helpers/utils/environments";
-import { getAggregateEnvsWithCurrentValue } from "~/newstore/environments";
+import { debugVariables } from "~/helpers/request-environment";
 
 export async function requestAsCurl(request: HoppRESTRequest | HoppGQLRequest) {
   let rest: HoppRESTRequest
@@ -34,7 +34,7 @@ export async function requestAsCurl(request: HoppRESTRequest | HoppGQLRequest) {
     variables: getEffectiveVariablesForRequest(
       rest.requestVariables,
       undefined,
-      getAggregateEnvsWithCurrentValue(),
+      debugVariables(rest),
       false
     ),
   }

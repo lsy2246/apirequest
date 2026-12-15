@@ -116,7 +116,7 @@ import { computed, reactive, ref } from "vue";
 import { useCopyResponse, useDownloadResponse } from "~/composables/lens-actions";
 import { CodegenDefinitions, CodegenName, generateCode, CodegenLang } from "~/helpers/new-codegen";
 import { getEffectiveRESTRequest, resolvesEnvsInBody } from "~/helpers/utils/EffectiveURL";
-import { getAggregateEnvsWithCurrentValue } from "~/newstore/environments";
+import { debugVariables } from "~/helpers/request-environment";
 import { getEffectiveVariablesForRequest, filterNonEmptyEnvironmentVariables } from "~/helpers/utils/environments";
 
 import { useService } from "dioc/vue";
@@ -210,7 +210,7 @@ const getFinalURL = (input: string): string => {
  * Combines all environment variables into a single environment object
  */
 const buildFinalEnvironment = (): Environment => {
-  const aggregateEnvs = getAggregateEnvsWithCurrentValue()
+  const aggregateEnvs = debugVariables(currentActiveRequest.value)
   const document = currentActiveTabDocument.value
   const inheritedVariables =
     document?.type === "request" ? document.inheritedProperties?.variables ?? [] : []

@@ -22,3 +22,13 @@ pnpm --filter @apirequest/selfhost-web run dev
 The web client uses the backend URL configured in the environment. The command-line runner requires an explicit server URL for remote resources. No public cloud server is selected automatically.
 
 The application uses API Request package names, data scopes and export metadata directly. This source does not add migration or fallback aliases for the previous project identifiers.
+
+## Publication history and notifications
+
+Apply the Prisma migrations before starting the updated Web backend. In **文档管理**, publish a selection or refresh a snapshot to record a revision. **历史记录** shows published content, compares any two revisions and lets the owner retry a failed notification. Repeating an unchanged refresh creates no event.
+
+Open **设置 → 分享与通知** to manage sharing and notifications for each document. History is private by default. Enabling it exposes all retained published revisions to anyone with the link, including removed endpoints. Disabling it blocks further historical reads. Unpublishing removes those revisions.
+
+Create Feishu or JSON channels under **设置 → 通知设置** and select recipients for each document. Events are `documentation.published` and `documentation.updated`. Use `X-APIRequest-Event-ID` to deduplicate retries. With a signing secret, verify `X-APIRequest-Signature` against `sha256=` plus the hex HMAC-SHA256 of `X-APIRequest-Timestamp`, a period and the raw JSON bytes. Notifications include the document link. A loopback link opens on the publishing device only.
+
+The JSON `changes` tree shows moves at their destination, with `from` giving the original location. Moving a folder increments `summary.moved` once. Only independently changed children appear below it. Feishu cards show up to 15 APIs. When shared history is enabled, update notifications link to the comparison with the previous version.

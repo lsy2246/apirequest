@@ -247,15 +247,19 @@ fn full_backup_restores_store_history_and_bytes_and_rejects_corruption() {
 }
 
 #[test]
-fn mcp_history_uses_metadata_without_request_payload() {
+fn mcp_history_returns_saved_entries_with_stable_pagination() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = Workspace::open(directory.path()).unwrap();
     workspace.add_history(&history("first", "request", 10)).unwrap();
     workspace.add_history(&history("second", "request", 20)).unwrap();
     workspace.star_history("second", true).unwrap();
-    let page = workspace.mcp_history_summary(None, 0, 1).unwrap();
-    assert_eq!(page, json!({"items":[{"id":"second","protocol":"rest","executedAt":20,"starred":true}], "nextOffset": 1}));
-    let one = workspace.mcp_history_summary(Some("first"), 0, 1).unwrap();
-    assert_eq!(one["items"][0]["id"], "first");
-    assert_eq!(one["nextOffset"], json!(null));
+    let (page, next) = workspace.mcp_history_entries(None, 0, 1).unwrap();
+    assert_eq!(page[0].id, "second");
+    assert!(page[0].starred);
+    assert_eq!(page[0].request_id.as_deref(), Some("request"));
+    assert_eq!(page[0].entry["request"]["endpoint"], "https://example.invalid");
+    assert_eq!(next, Some(1));
+    let (one, next) = workspace.mcp_history_entries(Some("first"), 0, 1).unwrap();
+    assert_eq!(one[0].id, "first");
+    assert_eq!(next, None);
 }

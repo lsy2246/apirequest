@@ -27,6 +27,7 @@
 </template>
 
 <script setup lang="ts">
+import { defineActionHandler } from "~/helpers/actions"
 import { computed, ref } from "vue"
 import { useService } from "dioc/vue"
 import { useI18n } from "@composables/i18n"
@@ -43,4 +44,7 @@ const isGQLTab = computed(
   () => tabs.currentActiveTab.value?.document.type === "gql-request"
 )
 const selectedTab = ref("collections")
+defineActionHandler("collection.reveal-folder", () => {
+  selectedTab.value = "collections"
+})
 </script>

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { createApp, defineComponent, h, nextTick, type App } from "vue"
+import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue"
 import RequestOptions from "../RequestOptions.vue"
 import { getDefaultRESTRequest } from "~/helpers/rest/default"
 
@@ -42,23 +42,36 @@ afterEach(() => {
   scripts.mounts.clear()
 })
 
-async function mountOptions() {
+async function mountOptions(environment?: { name: string }) {
   const target = document.createElement("div")
+  const request = getDefaultRESTRequest()
+  const doc = { type: "request", request, isDirty: false }
   app = createApp(RequestOptions, {
-    modelValue: getDefaultRESTRequest(), optionTab: "bodyParams",
+    modelValue: request, optionTab: "bodyParams",
+    variableEnvironment: environment && reactive({
+      document: doc,
+      get name() { return environment.name },
+    }),
+  })
+  app.component("EnvironmentsSelector", {
+    props: ["requestDocument"],
+    template: '<div data-environment>{{requestDocument.request.name}}</div>',
   })
   app.component("HoppSmartTabs", defineComponent({
     props: ["modelValue", "renderInactiveTabs"],
     emits: ["update:modelValue"],
     setup(props, { emit, slots }) {
       return () => h("div", { "data-active": props.modelValue }, [
-        ...["params", "bodyParams", "preRequestScript", "tests"].map(id =>
+        ...["params", "bodyParams", "preRequestScript", "tests", "requestVariables"].map(id =>
           h("button", { "data-tab": id, onClick: () => emit("update:modelValue", id) }, id)),
         slots.default?.(),
       ])
     },
   }))
-  app.component("HoppSmartTab", defineComponent({ setup: (_, { slots }) => () => slots.default?.() }))
+  app.component("HoppSmartTab", {
+    props: ["label", "id"],
+    template: '<section><span :data-label="id">{{label}}</span><slot/></section>',
+  })
   app.component("HttpParameters", { template: "<div>parameters content</div>" })
   app.mount(target)
   await vi.dynamicImportSettled()
@@ -70,6 +83,23 @@ async function mountOptions() {
   }
   return { target, click, active: () => target.firstElementChild?.getAttribute("data-active") }
 }
+
+it("places environment selection inside Variables and shows only an explicit override on the tab", async () => {
+  const environment = reactive({ name: "" })
+  const { click, target } = await mountOptions(environment)
+  const label = () => target.querySelector('[data-label="requestVariables"]')?.textContent
+  expect(label()).toBe("tab.variables")
+  expect(target.querySelector("[data-environment]")).toBeNull()
+  await click("requestVariables")
+  expect(target.querySelector("[data-environment]")).not.toBeNull()
+  expect(target.textContent).toContain("variables content")
+  environment.name = "Sandbox"
+  await nextTick()
+  expect(label()).toBe("tab.variables · Sandbox")
+  environment.name = ""
+  await nextTick()
+  expect(label()).toBe("tab.variables")
+})
 
 it("keeps the current panel until the requested script editor is ready", async () => {
   const { click, active } = await mountOptions()

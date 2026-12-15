@@ -3,7 +3,7 @@ import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
 import { parseTemplateStringE } from "@apirequest/data";
 import * as E from "fp-ts/Either";
 import { getEffectiveVariablesForRequest, filterNonEmptyEnvironmentVariables } from "../utils/environments";
-import { getAggregateEnvsWithCurrentValue } from "~/newstore/environments";
+import { debugVariables } from "~/helpers/request-environment";
 
 export const replaceTemplateStringsInObjectValues = <
   T extends Record<string, unknown>,
@@ -24,7 +24,7 @@ export const replaceTemplateStringsInObjectValues = <
     getEffectiveVariablesForRequest(
       isRESTRequest ? document.request.requestVariables : [],
       isRESTRequest ? document.inheritedProperties?.variables : [],
-      getAggregateEnvsWithCurrentValue()
+      debugVariables(isRESTRequest ? document.request : undefined)
     )
   )
 

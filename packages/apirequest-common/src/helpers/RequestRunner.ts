@@ -75,6 +75,7 @@ import {
 import { transformInheritedCollectionVariablesToAggregateEnv } from "./utils/inheritedCollectionVarTransformer"
 import { isJSONContentType } from "./utils/contenttypes"
 import { applyScriptRequestUpdates } from "./experimental-sandbox-integration"
+import { debugEnvironmentID, requestEnvironment } from "./request-environment"
 const secretEnvironmentService = getService(SecretEnvironmentService)
 const currentEnvironmentValueService = getService(CurrentValueService)
 // `getService(CookieJarService)` at module top level would construct
@@ -130,25 +131,25 @@ export const emptyInitialEnvironmentState = (): InitialEnvironmentState => ({
  * because the current environment can change during the request execution.
  * @returns Object containing all initial environment states needed for comparison and updates
  */
-export const captureInitialEnvironmentState = (): InitialEnvironmentState => {
+export const captureInitialEnvironmentState = (environmentID?: string): InitialEnvironmentState => {
   // Capture initial environment state before request execution
   const initialGlobalEnvs = resolveEnvVars(
     "Global",
     cloneDeep(getGlobalVariables())
   )
-  const { id: initialEnvID, variables: initialEnvVariables } =
-    getCurrentEnvironment()
+  const selected = environmentID === undefined
+    ? getCurrentEnvironment()
+    : requestEnvironment(environmentID, environmentsStore.value.environments)
+  const { id: initialEnvID, variables: initialEnvVariables, name: initialEnvName } = selected
   const initialSelectedEnvs = resolveEnvVars(initialEnvID, initialEnvVariables)
-  // Capture initial environment index for later use in updateEnvsAfterTestScript
-  const initialEnvironmentIndex = cloneDeep(
-    environmentsStore.value.selectedEnvironmentIndex
-  )
-  // Capture the initial environment name
-  const initialEnvName = getCurrentEnvironment().name
+  const index = environmentID ? environmentsStore.value.environments.findIndex(env => env.id === environmentID) : -1
+  const initialEnvironmentIndex: SelectedEnvironmentIndex = environmentID === undefined
+    ? cloneDeep(environmentsStore.value.selectedEnvironmentIndex)
+    : index >= 0 ? { type: "MY_ENV", index } : { type: "NO_ENV_SELECTED" }
   // Snapshot for the post-script diff. Both this and the sandbox receive
   // secret-hydrated values from `getCombinedEnvVariables`, so reading a
   // secret doesn't show up as a change in `hasScopeChanges`.
-  const initialEnvs = getCombinedEnvVariables()
+  const initialEnvs = getCombinedEnvVariables(undefined, selected)
   const initialEnvsForComparison: TestResult["envs"] = {
     global: initialEnvs.global,
     selected: initialEnvs.selected,
@@ -472,7 +473,7 @@ async function executeRESTRequest(
   const inheritedScripts = inheritedProperties?.scripts ?? []
   const environment = isolatedEnvs
     ? emptyInitialEnvironmentState()
-    : captureInitialEnvironmentState()
+    : captureInitialEnvironmentState(debugEnvironmentID(request))
   const {
     initialGlobalEnvs,
     initialEnvID,
@@ -682,25 +683,19 @@ export function updateEnvsAfterTestScript(
       variables: globalEnvVariables,
     })
   }
-  if (selectedChanged) {
+  if (selectedChanged && initialEnvironmentIndex.type === "MY_ENV") {
     const selectedEnvVariables = updateEnvironments(
       cloneDeep(finalEnvs.selected),
       "selected",
       initialEnvID,
       nonSecretKeysOf(initialEnvsForComparison.selected)
     )
-    if (initialEnvironmentIndex.type === "MY_ENV") {
-      const env = getEnvironment({
-        type: "MY_ENV",
-        index: initialEnvironmentIndex.index,
-      })
-      updateEnvironment(initialEnvironmentIndex.index, {
-        name: env.name,
-
-        id: "id" in env ? env.id : "",
-        variables: selectedEnvVariables,
-      })
-    }
+    const index = initialEnvID
+      ? environmentsStore.value.environments.findIndex(env => env.id === initialEnvID)
+      : initialEnvironmentIndex.index
+    if (index < 0) return
+    const env = getEnvironment({ type: "MY_ENV", index })
+    updateEnvironment(index, { name: env.name, id: initialEnvID ?? ('id' in env ? env.id : ''), variables: selectedEnvVariables })
   }
 }
 const hasScopeChanges = (

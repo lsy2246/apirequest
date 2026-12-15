@@ -1,5 +1,5 @@
 import {
-  redact,
+  changedPaths,
   safeJSON,
   validateChange,
   merge,
@@ -18,34 +18,20 @@ describe('MCP 配置边界', () => {
       ),
     ).toEqual({ request: { method: 'POST', headers: [] } });
   });
-  test('已有认证和秘密变量不会出现在 AI 查询中', () => {
-    const result = redact({
-      auth: { authType: 'bearer', token: 'existing-key' },
-      headers: [{ key: 'Authorization', value: 'Bearer header-key' }],
-      variables: [
-        {
-          key: 'token',
-          secret: true,
-          currentValue: 'variable-key',
-          initialValue: 'variable-key',
-        },
-      ],
-    });
-    expect(JSON.stringify(result)).not.toMatch(
-      /existing-key|header-key|variable-key/,
+  test('列出全部变更字段，允许正文使用字面量占位符', () => {
+    const patch = Object.fromEntries(
+      Array.from({ length: 130 }, (_, i) => [i, i]),
     );
-  });
-  test('拒绝把脱敏占位符写回配置', () => {
-    expect(() =>
-      validateChange({
-        entity: 'request',
-        operation: 'update',
-        id: 'test',
-        data: { request: { auth: { token: '[REDACTED]' } } },
-        reason: '编辑',
-        idempotencyKey: 'valid-key-1',
-      }),
-    ).toThrow();
+    expect(changedPaths({}, patch)).toHaveLength(130);
+    const change = {
+      entity: 'request',
+      operation: 'update',
+      id: 'test',
+      data: { request: { description: '[REDACTED]' } },
+      reason: '编辑',
+      idempotencyKey: 'valid-key-1',
+    };
+    expect(validateChange(change)).toEqual(change);
   });
   test('限制字段、类型和负载，压测上限不能绕过', () => {
     expect(() => validateData('request', { ownerUid: 'forged' })).toThrow();

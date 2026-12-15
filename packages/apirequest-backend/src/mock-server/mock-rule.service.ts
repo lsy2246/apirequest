@@ -384,6 +384,16 @@ export class MockRuleService {
     if (!row) throw new NotFoundException('Mock service not found');
   }
 
+  async fullLogs(id: string, uid: string, skip: number, take: number) {
+    await this.requireRuleServer(id, uid);
+    return this.prisma.mockServerLog.findMany({
+      where: { mockServerID: id },
+      orderBy: [{ executedAt: 'desc' }, { id: 'desc' }],
+      skip,
+      take,
+    });
+  }
+
   async logs(id: string, uid: string, skip = 0) {
     await this.requireRuleServer(id, uid);
     return this.prisma.$queryRaw<any[]>`

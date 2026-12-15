@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import * as E from 'fp-ts/Either';
-import { EnvironmentVariable, GlobalEnvironment, HoppGQLRequest, HoppRESTRequest } from '@apirequest/data';
+import { mcpHasPermission, type McpPermission, EnvironmentVariable, GlobalEnvironment, HoppGQLRequest, HoppRESTRequest } from '@apirequest/data';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UserCollectionService } from 'src/user-collection/user-collection.service';
 import { UserRequestService } from 'src/user-request/user-request.service';
@@ -63,7 +63,21 @@ export class McpDomainService {
       revision: row.revision,
     };
   }
-  async list(kind: Entity, uid: string, limit = 50, offset = 0) {
+  // Expand relations for tool reads only, keeping them out of write baselines.
+  private relations(kind: Entity, uid: string, grants?: readonly McpPermission[]) {
+    if (!grants) return {};
+    if (kind === 'documentation')
+      return { include: { revisions: { orderBy: { revision: 'desc' } } } };
+    if (kind !== 'collection') return {};
+    const children = { where: { userUid: uid }, orderBy: { orderIndex: 'asc' } };
+    return {
+      include: {
+        children,
+        requests: mcpHasPermission(grants, 'request', 'read') && children,
+      },
+    };
+  }
+  async list(kind: Entity, uid: string, limit = 50, offset = 0, grants?: readonly McpPermission[]) {
     if (this.isPlan(kind)) {
       const rows = await this.prisma.workbenchConfig.findMany({
         where: { ownerUid: uid, kind },
@@ -77,13 +91,14 @@ export class McpDomainService {
       };
     }
     const rows = await this.delegate(kind).findMany({
+      ...this.relations(kind, uid, grants),
       where: this.where(kind, uid),
       orderBy: { id: 'asc' },
       take: limit + 1,
       skip: offset,
     });
     return {
-      items: rows.slice(0, limit).map((row) => this.summary(kind, row)),
+      items: rows.slice(0, limit).map((row) => grants ? row : this.summary(kind, row)),
       nextOffset: rows.length > limit ? offset + limit : null,
     };
   }
@@ -119,7 +134,7 @@ export class McpDomainService {
       Object.entries(row).filter(([key]) => !privateFields.has(key)),
     );
   }
-  async get(kind: Entity, id: string, uid: string): Promise<any> {
+  async get(kind: Entity, id: string, uid: string, grants?: readonly McpPermission[]): Promise<any> {
     if (this.isPlan(kind)) {
       const row = await this.prisma.workbenchConfig.findFirst({
         where: { id, ownerUid: uid, kind },
@@ -128,9 +143,11 @@ export class McpDomainService {
       return this.decode(row);
     }
     const row = await this.delegate(kind).findFirst({
+      ...this.relations(kind, uid, grants),
       where: { ...this.where(kind, uid), id },
     });
     if (!row) throw new NotFoundException('Configuration not found');
+    if (grants) return row;
     return this.clean(kind === 'request' ? { ...row, request: requestPayload(row.request) } : row);
   }
   // 删除目录的预览包含整棵受影响子树，审批期间新增接口也会导致版本冲突。

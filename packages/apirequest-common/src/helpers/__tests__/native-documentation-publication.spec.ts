@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { getDefaultRESTRequest } from "@apirequest/data"
 import {
+  configurations,
   localPublicationCatalog,
   localPublicationDetails,
   publishedDocumentation,
@@ -13,6 +14,14 @@ const local = vi.hoisted(() => ({
   collections: [] as unknown[],
   environments: [] as unknown[],
   globals: [] as unknown[],
+}))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (_command: string, { action }: { action: { type: string; scope: string; key: string; value: unknown } }) => {
+    const key = action.scope + ":" + action.key
+    if (action.type === "get") return local.values.get(key)
+    if (action.type === "remove") return local.values.delete(key)
+    local.values.set(key, structuredClone(action.value))
+  },
 }))
 vi.mock("~/kernel/store", () => ({
   Store: {
@@ -43,9 +52,14 @@ vi.mock("~/services/persistence", () => ({
   STORE_NAMESPACE: "workspace",
 }))
 vi.mock("~/helpers/clientLocalVariables", () => ({}))
-vi.mock("~/modules/dioc", () => ({}))
-vi.mock("~/services/current-environment-value.service", () => ({}))
-vi.mock("~/services/secret-environment.service", () => ({}))
+vi.mock("~/modules/dioc", () => ({
+  getService: () => ({
+    getEnvironmentVariable: (id: string) => ({ key: "x", currentValue: id }),
+    getSecretEnvironmentVariable: (id: string) => ({ key: "secret", value: id, initialValue: "initial" }),
+  }),
+}))
+vi.mock("~/services/current-environment-value.service", () => ({ CurrentValueService: class {} }))
+vi.mock("~/services/secret-environment.service", () => ({ SecretEnvironmentService: class {} }))
 vi.mock("~/helpers/load-test/runner", () => ({
   LOAD_TEST_LIMITS: { concurrency: 10, requests: 100, durationSeconds: 60 },
 }))
@@ -57,6 +71,16 @@ describe("native documentation publication", () => {
       ...getDefaultRESTRequest(),
       _ref_id: "include",
       name: "Public",
+      responses: {
+        example: {
+          name: "Example",
+          code: 201,
+          status: "已创建 <订单>",
+          body: "{}",
+          headers: [],
+          originalRequest: getDefaultRESTRequest(),
+        },
+      },
       endpoint: "https://example.test/<<prefix>>/<<API_KEY>>",
       description: '<script>alert("test")</script>',
     }
@@ -122,6 +146,9 @@ describe("native documentation publication", () => {
       '<script>alert("test")</script>'
     )
     expect(document.querySelector("script")).toBeNull()
+    expect(document.getElementById("doc-item-include")?.textContent).toContain(
+      "201 · 已创建 <订单> · Example"
+    )
     expect(document.getElementById("doc-item-other-request")).not.toBeNull()
     expect(document.querySelector("nav")?.textContent).toContain("Workspace")
     expect(document.querySelector("nav")?.textContent).toContain(
@@ -135,7 +162,7 @@ describe("native documentation publication", () => {
     expect(await publishedDocumentation("id")).toEqual(response)
 
     publicRequest.description = "Latest description"
-    await expect(refreshLocalPublicationSnapshot(saved)).resolves.toBe(true)
+    await expect(refreshLocalPublicationSnapshot(saved)).resolves.toMatchObject({ changed: true })
     const refreshed = await publishedDocumentation("id")
     if (typeof refreshed === "string") throw new Error("Expected HTML")
     expect(refreshed.html).toContain("Latest description")
@@ -231,10 +258,105 @@ describe("native documentation publication", () => {
       },
     ])
     publicRequest.description = "After variable refresh"
-    await expect(refreshLocalPublicationSnapshot(override)).resolves.toBe(true)
+    await expect(refreshLocalPublicationSnapshot(override)).resolves.toMatchObject({ changed: true })
     const withOverride = await publishedDocumentation("one-collection")
     if (typeof withOverride === "string") throw new Error("Expected HTML")
     expect(withOverride.html).toContain("/published-example/")
     expect(withOverride.html).toContain("After variable refresh")
   })
+})
+
+it("protects old desktop snapshots and compares actual published content without storing hidden fields", async () => {
+  const { updateLocalDocument } = await import("../native-workbench-config")
+  const request = {
+    ...getDefaultRESTRequest(), _ref_id: "orders", name: "Orders",
+    endpoint: "https://private.test/orders?secret=hidden", description: "Original <script>",
+  }
+  local.collections.push({ _ref_id: "api", name: "API", requests: [request], folders: [] })
+  const doc = await saveLocalPublication("history", {
+    title: "Orders", requestIDs: ["orders"], options: { shareHistory: false, channelIDs: ["test"] },
+  }, false)
+  expect(doc.revisions[0].deliveries).toMatchObject([{ status: "pending", channelID: "test" }])
+  await expect(publishedDocumentation(doc.id, "history/1")).rejects.toThrow()
+  request.endpoint = "https://private.test/orders?secret=changed"
+  expect(await refreshLocalPublicationSnapshot(doc)).toEqual({ revision: 1, changed: false })
+  request.description = "Updated"
+  expect(await refreshLocalPublicationSnapshot(doc)).toEqual({ revision: 2, changed: true })
+  await updateLocalDocument(doc.id, current => { current.options = { shareHistory: true, channelIDs: [] } })
+  const page = await publishedDocumentation(doc.id, "history/2/1")
+  if (typeof page === "string") throw new Error("Expected HTML")
+  expect(page.html).toContain("Original &lt;script&gt;")
+  expect(page.html).toContain("Updated")
+  const comparison = new DOMParser().parseFromString(page.html, "text/html").querySelector("section")!
+  expect(Array.from(comparison.children, cell => cell.textContent)).toEqual([
+    "Orders", "Orders",
+    "请求", "GET /orders", "GET /orders",
+    "说明", "Original <script>", "Updated",
+  ])
+  expect(page.html).toContain("<details><summary>")
+  expect(page.html).not.toContain("<details open")
+  const full = await publishedDocumentation(doc.id, "history/2")
+  if (typeof full === "string") throw new Error("Expected HTML")
+  expect(full.html).toContain("<details><summary>")
+  // The request shares the document title. Only the request should be expandable.
+  expect(full.html.match(/<summary>Orders<\/summary>/g)).toHaveLength(1)
+  expect(full.html).toContain("<b>请求</b><pre>GET /orders</pre>")
+  expect(full.html).not.toContain("<details open")
+  expect(page.html).not.toMatch(/private.test|secret=|deliveries|eventId/)
+  await expect(publishedDocumentation(doc.id, "history/3")).rejects.toThrow()
+  await updateLocalDocument(doc.id, current => { current.options = { shareHistory: false, channelIDs: [] } })
+  await expect(publishedDocumentation(doc.id, "history/2/1")).rejects.toThrow()
+})
+
+it("distinguishes desktop folder renames from replacing a same-named folder", async () => {
+  const child = { _ref_id:"invoice-id", name:"开票", requests:[{ ...getDefaultRESTRequest(),_ref_id:"invoice-request",name:"申请发票" }], folders:[] }
+  local.collections.push({ _ref_id:"billing-id", name:"财务", requests:[], folders:[child] })
+  const input = { title:"账单",requestIDs:["invoice-request"],options:{shareHistory:true,channelIDs:[]} }
+  await saveLocalPublication("billing",{ ...input, options: { shareHistory: false, channelIDs: [] } },false)
+  child.name = "发票"
+  const saved = await saveLocalPublication("billing",input,true)
+  expect(saved.options).toEqual(input.options)
+  const rename = await publishedDocumentation("billing","history/2/1")
+  if (typeof rename === "string") throw new Error("Expected HTML")
+  expect(rename.html).toContain("开票 → 发票")
+  expect(rename.html).not.toContain("改名")
+  expect(rename.html).not.toContain("目录信息")
+  child._ref_id = "new-invoice-id"
+  await saveLocalPublication("billing",{ ...input, options: undefined },true)
+  const replacement = await publishedDocumentation("billing","history/3/2")
+  if (typeof replacement === "string") throw new Error("Expected HTML")
+  expect(replacement.html).toContain("新增 · 发票")
+  expect(replacement.html).toContain("移除 · 发票")
+  expect(replacement.html).not.toContain("改名")
+})
+
+it("returns device-local values only in tool reads and checks the variable key", async () => {
+  const variables = [
+    { key: "x", initialValue: "default", currentValue: "", secret: false },
+    { key: "secret", initialValue: "", currentValue: "", secret: true },
+    { key: "renamed", initialValue: "", currentValue: "", secret: true },
+  ]
+  local.environments.splice(0, local.environments.length, { id: "env", name: "Demo", variables })
+  local.globals.splice(0, local.globals.length, ...variables)
+  const result = await configurations("environment", { includeRequests: false })
+  for (const id of ["env", "Global"]) {
+    expect(result.find(row => row.id === id)?.data.variables).toEqual([
+      { ...variables[0], currentValue: id },
+      { ...variables[1], initialValue: "initial", currentValue: id },
+      variables[2],
+    ])
+  }
+  expect((await configurations("environment"))[0].data.variables).toEqual(variables)
+  expect(variables[1].currentValue).toBe("")
+})
+
+it("only includes nested request content with request access", async () => {
+  const requests = [{ ...getDefaultRESTRequest(), endpoint: "/private?x=1", testScript: "check()" }]
+  local.collections.splice(0, local.collections.length, {
+    _ref_id: "folder", variables: [], folders: [], requests,
+  })
+  const [limited] = await configurations("collection", { includeRequests: false })
+  const [full] = await configurations("collection", { includeRequests: true })
+  expect(limited.data.requests).toBe(1)
+  expect(full.data.requests).toEqual(requests)
 })

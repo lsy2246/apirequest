@@ -72,6 +72,7 @@ const entry = {
   title: "Workspace",
   url: "https://example.test/view/slug/current",
   requestCount: 2,
+  options: { shareHistory: false, channelIDs: [] },
 }
 const details = {
   ...entry,
@@ -91,18 +92,21 @@ async function flush() {
 
 function button(label: string) {
   return Array.from(el!.querySelectorAll("button")).find(
-    (item) => item.textContent === label
+    (item) => item.textContent?.trim() === label
   )!
 }
 
 function checkbox(label: string) {
-  return Array.from(el!.querySelectorAll("label"))
+  const input = Array.from(el!.querySelectorAll("label"))
     .find((item) => item.textContent?.includes(label))
-    ?.querySelector("input")!
+    ?.querySelector("input")
+  if (!input) throw new Error(`Missing checkbox: ${label}`)
+  return input
 }
 
 describe("documentation publication", () => {
   it("selects across collections, copies the main link and confirms deletion", async () => {
+    let options = entry.options
     mocks.api.mockImplementation(async (path, body) => {
       if (path === "publications") return body ? details : []
       if (path === "publications/scope") return catalog
@@ -122,6 +126,7 @@ describe("documentation publication", () => {
       if (path === "publications/publication")
         return {
           ...details,
+          options,
           environmentID: "env-1",
           environmentName: "Staging",
           variables: [
@@ -136,7 +141,12 @@ describe("documentation publication", () => {
             { key: "API_KEY", secret: true, uses: [{ id: "keep" }] },
           ],
         }
-      if (path === "publications/publication/refresh") return true
+      if (path === "publications/publication/options") {
+        options = body
+        return options
+      }
+      if (path === "publications/publication/refresh")
+        return { revision: 2, changed: true }
       if (path === "publications/publication/unpublish") return true
       throw new Error(`Unexpected API path ${path}`)
     })
@@ -144,38 +154,12 @@ describe("documentation publication", () => {
     document.body.appendChild(el)
     app = createApp(DocumentationPublications)
     const Button = defineComponent({
-      props: { label: String, loading: Boolean },
+      props: { label: { type: String, default: "" }, loading: Boolean },
       setup: (props) => () => h("button", props.label),
     })
     app.component("HoppButtonSecondary", Button)
     app.component("HoppButtonPrimary", Button)
     app.component("HoppSmartSpinner", () => null)
-    app.component(
-      "WorkbenchSelect",
-      defineComponent({
-        props: ["modelValue", "options", "label"],
-        emits: ["update:modelValue"],
-        setup:
-          (props, { emit }) =>
-          () =>
-            h(
-              "select",
-              {
-                "aria-label": props.label,
-                value: props.modelValue,
-                onChange: (event: Event) =>
-                  emit(
-                    "update:modelValue",
-                    (event.target as HTMLSelectElement).value
-                  ),
-              },
-              props.options.map(
-                ({ value, label }: { value: string; label: string }) =>
-                  h("option", { value }, label)
-              )
-            ),
-      })
-    )
     app.component(
       "HoppSmartModal",
       defineComponent({
@@ -239,39 +223,22 @@ describe("documentation publication", () => {
     expect(checkbox("Second").indeterminate).toBe(true)
     expect(selectAll.indeterminate).toBe(true)
 
-    const environment = () =>
-      el!.querySelector<HTMLSelectElement>(
-        'select[aria-label="documentation.publish.environment"]'
-      )!
-    expect(environment().value).toBe("")
-    expect(environment().options[0].textContent).toBe(
-      "environment.no_environment"
-    )
-    environment().value = "env-1"
-    environment().dispatchEvent(new Event("change"))
-    const variableInput = () =>
-      el!.querySelector<HTMLInputElement>(
-        'input[aria-label="workbench_publications.variable_override"]'
-      )!
-    await vi.waitFor(() =>
-      expect(variableInput()?.matches(":disabled")).toBe(false)
-    )
-    expect(variableInput().closest("label")).toBeNull()
-    expect(variableInput().value).toBe("")
-    expect(variableInput().placeholder).toBe("https://active.example.test")
-    variableInput().value = "https://docs.example.test"
-    variableInput().dispatchEvent(new Event("input"))
+    expect(
+      el.querySelector('[aria-label="documentation.publish.environment"]')
+    ).toBeNull()
+    expect(
+      el.querySelector('[aria-label="workbench_publications.variables"]')
+    ).toBeNull()
+    expect(
+      mocks.api.mock.calls.some(([path]) => path === "publications/variables")
+    ).toBe(false)
     button("documentation.publish.button").click()
     await flush()
     expect(mocks.api).toHaveBeenCalledWith("publications", {
       title: "Workspace",
       requestIDs: ["keep", "single"],
-      environmentID: "env-1",
-      variableSettings: [
-        { key: "TS_BASE", value: "https://docs.example.test" },
-      ],
     })
-    const copyButtons = [...el.querySelectorAll("button")].filter(
+    const copyButtons = Array.from(el.querySelectorAll("button")).filter(
       (item) => item.textContent === "action.copy_link"
     )
     expect(copyButtons).toHaveLength(1)
@@ -297,45 +264,66 @@ describe("documentation publication", () => {
     mocks.api.mockClear()
     button("workbench_publications.settings").click()
     await flush()
-    expect(environment().value).toBe("env-1")
-    expect(variableInput().matches(":disabled")).toBe(false)
-    expect(variableInput().value).toBe("")
-    expect(variableInput().placeholder).toBe("https://active.example.test")
-    el.querySelector<HTMLButtonElement>(
-      '[aria-label="workbench_publications.variable_uses"]'
-    )!.click()
-    await nextTick()
-    const perRequestInput = Array.from(el.querySelectorAll("label"))
-      .find((item) =>
-        item.textContent?.includes("Workspace / Second / Third / Include")
-      )
-      ?.querySelector<HTMLInputElement>("input")!
-    expect(perRequestInput.value).toBe("")
-    expect(perRequestInput.placeholder).toBe("https://active.example.test")
-    await new Promise((resolve) => setTimeout(resolve, 180))
-    expect(mocks.api).not.toHaveBeenCalled()
-    environment().value = ""
-    environment().dispatchEvent(new Event("change"))
     expect(checkbox("Workspace").indeterminate).toBe(true)
     el.querySelector<HTMLButtonElement>(
       'button[aria-label="Another collection"]'
     )!.click()
     await flush()
     expect(checkbox("Standalone").checked).toBe(true)
-    await vi.waitFor(() =>
-      expect(variableInput()?.matches(":disabled")).toBe(false)
-    )
-    expect(variableInput().placeholder).toBe("https://global.example.test")
-    expect(perRequestInput.placeholder).toBe("https://global.example.test")
     button("action.save").click()
     await flush()
     expect(mocks.api).toHaveBeenCalledWith("publications/publication", {
       title: "Workspace",
       requestIDs: ["keep", "single"],
-      environmentID: null,
-      variableSettings: [],
     })
 
+    mocks.api.mockClear()
+    expect(button("分享与通知")).toBeUndefined()
+    button("workbench_publications.settings").click()
+    await flush()
+    expect(button("分享与通知")).toBeUndefined()
+    expect(el.querySelectorAll('[role="dialog"] [role="switch"]')).toHaveLength(
+      2
+    )
+    expect(el.textContent).not.toMatch(
+      /历史版本包含后来移除|仅在内容变化时发送摘要/
+    )
+    expect(checkbox("Workspace").indeterminate).toBe(true)
+    const access = el.querySelector<HTMLButtonElement>(
+      '[role="dialog"] [role="switch"]'
+    )!
+    expect(access.getAttribute("aria-checked")).toBe("false")
+    access.click()
+    await nextTick()
+    button("action.save").click()
+    await flush()
+    expect(mocks.api.mock.calls).toEqual([
+      [
+        "publications/publication/options",
+        { shareHistory: true, channelIDs: [] },
+      ],
+    ])
+    expect(el.querySelector('[role="dialog"]')).toBeNull()
+    button("workbench_publications.settings").click()
+    await flush()
+    const sharing = el.querySelector<HTMLButtonElement>(
+      '[role="dialog"] [role="switch"]'
+    )!
+    expect(sharing.getAttribute("aria-checked")).toBe("true")
+    sharing.click()
+    checkbox("Another collection").click()
+    await nextTick()
+    mocks.api.mockClear()
+    button("action.save").click()
+    await flush()
+    expect(mocks.api).toHaveBeenCalledWith("publications/publication", {
+      title: "Workspace",
+      requestIDs: ["keep"],
+      options: { shareHistory: false, channelIDs: [] },
+    })
+    expect(
+      mocks.api.mock.calls.some(([path]) => path.endsWith("/options"))
+    ).toBe(false)
     button("action.delete").click()
     await nextTick()
     expect(el.querySelector('[role="dialog"]')?.textContent).toContain(

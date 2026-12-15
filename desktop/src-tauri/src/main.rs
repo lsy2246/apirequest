@@ -8,6 +8,7 @@ mod capture_storage;
 mod history;
 mod mcp;
 mod mock;
+mod publication_webhook;
 
 use apirequest_workbench::{StoreEntry, Workspace};
 use serde::Deserialize;
@@ -198,6 +199,7 @@ fn main() {
             mcp::workbench_mcp_access,
             mcp::workbench_mcp_reply,
             mcp::workbench_documentation_url,
+            publication_webhook::workbench_notification,
             workbench_copy_text,
             workbench_copy_curl,
             get_logs_dir,

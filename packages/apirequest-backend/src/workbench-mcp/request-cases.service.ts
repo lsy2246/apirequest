@@ -38,7 +38,7 @@ export class WorkbenchRequestCasesService {
   async one(ownerUid: string, requestID: string) {
     const request = await this.prisma.userRequest.findFirst({
       where: { id: requestID, userUid: ownerUid, type: 'REST' },
-      select: { id: true },
+      select: { id: true, title: true },
     });
     if (!request) throw new NotFoundException('Request not found');
     const row = await this.prisma.workbenchRequestCases.findUnique({
@@ -46,6 +46,7 @@ export class WorkbenchRequestCasesService {
     });
     return {
       requestID,
+      title: request.title,
       revision: row?.revision ?? 0,
       cases: row ? this.decode(row.value) : [],
     };

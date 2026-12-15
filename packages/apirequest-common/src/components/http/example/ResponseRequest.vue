@@ -169,6 +169,8 @@ const saveExample = async () => {
     )
     if (!request) return
     const responseName = response.name
+    // The tab identifies the example by its map key, which may differ from its label.
+    response.name = request.responses[responseName]?.name ?? responseName
     request.responses[responseName] = response
     try {
       editRESTRequest(saveCtx.folderPath, saveCtx.requestIndex, request)

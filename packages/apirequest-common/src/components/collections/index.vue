@@ -29,7 +29,6 @@
     <CollectionsMyCollections
       v-model:filter-text="filterTexts"
       :collections-type="collectionsType"
-      :filtered-collections="filteredCollections"
       :all-collections="navigationCollections ?? myCollections"
       :navigation-preview="!!navigationCollections"
       :save-request="saveRequest"
@@ -240,6 +239,7 @@
 </template>
 
 <script setup lang="ts">
+import { openCollectionTab, type CollectionSelection } from "~/helpers/collection/open-tab"
 import { useI18n } from "@composables/i18n"
 import { useToast } from "@composables/toast"
 import {
@@ -479,46 +479,6 @@ const hasTeamWriteAccess = computed(() => {
   {
     return false
   }
-})
-const filteredCollections = computed(() => {
-  const collections = navigationCollections.value ?? myCollections.value
-  if (filterTexts.value === "") return collections
-  const filterText = filterTexts.value.toLowerCase()
-  const filteredCollections = []
-  const isMatch = (text: string) => text.toLowerCase().includes(filterText)
-  const isRequestMatch = (request: HoppRESTRequest | HoppGQLRequest) =>
-    isMatch(request.name) ||
-    (!isGQLRequest(request) && isMatch(request.endpoint)) ||
-    (isGQLRequest(request) && isMatch(request.url))
-  for (const collection of collections) {
-    const filteredRequests = []
-    const filteredFolders = []
-    for (const request of collection.requests) {
-      if (isRequestMatch(request)) filteredRequests.push(request)
-    }
-    for (const folder of collection.folders) {
-      if (isMatch(folder.name)) filteredFolders.push(folder)
-      const filteredFolderRequests = []
-      for (const request of folder.requests) {
-        if (isRequestMatch(request)) filteredFolderRequests.push(request)
-      }
-      if (filteredFolderRequests.length > 0) {
-        const filteredFolder = Object.assign({}, folder)
-        filteredFolder.requests = filteredFolderRequests
-        filteredFolders.push(filteredFolder)
-      }
-    }
-    if (
-      filteredRequests.length + filteredFolders.length > 0 ||
-      isMatch(collection.name)
-    ) {
-      const filteredCollection = Object.assign({}, collection)
-      filteredCollection.requests = filteredRequests
-      filteredCollection.folders = filteredFolders
-      filteredCollections.push(filteredCollection)
-    }
-  }
-  return filteredCollections
 })
 const isSelected = ({
   collectionIndex,
@@ -949,7 +909,7 @@ const editResponse = (payload: ResponseConfigPayload) => {
   editingRequest.value = request
   editingRequestName.value = request.name ?? ""
   editingResponseID.value = responseID
-  editingResponseName.value = responseName
+  editingResponseName.value = request.responses[responseName]?.name ?? responseName
   //need to store the old name for updating the response key
   editingResponseOldName.value = responseName
   if (collectionsType.value.type === "my-collections" && folderPath) {
@@ -1529,68 +1489,9 @@ const onRemoveResponse = async () => {
 const selectPicked = (payload: Picked | null) => {
   emit("select", payload)
 }
-/**
- * This function is called when the user clicks on a request
- * @param selectedRequest The request that the user clicked on emitted from the collection tree
- */
-const selectRequest = (selectedRequest: {
-  request: HoppRESTRequest | HoppGQLRequest
-  folderPath: string
-  requestIndex: string
-  isActive: boolean
-}) => {
-  const { request, folderPath, requestIndex } = selectedRequest
-  // If there is a request with this save context, switch into it
-  let possibleTab = null
-  {
-    const isGql = isGQLRequest(request)
-    possibleTab = tabs.getTabRefWithSaveContext({
-      originLocation: "user-collection",
-      requestIndex: parseInt(requestIndex),
-      folderPath: folderPath!,
-      requestRefID: request._ref_id ?? request.id,
-    })
-    if (possibleTab) {
-      tabs.setActiveTab(possibleTab.value.id)
-    } else if (isGql) {
-      tabs.createNewTab({
-        type: "gql-request",
-        request: cloneDeep(request) as HoppGQLRequest,
-        isDirty: false,
-        cursorPosition: 0,
-        saveContext: {
-          originLocation: "user-collection",
-          folderPath: folderPath!,
-          requestIndex: parseInt(requestIndex),
-          requestRefID: request._ref_id ?? request.id,
-        },
-        inheritedProperties: cascadeParentCollectionForProperties(
-          folderPath,
-          "rest"
-        ),
-      })
-    } else {
-      tabs.createNewTab({
-        type: "request",
-        request: cloneDeep(request) as HoppRESTRequest,
-        isDirty: false,
-        saveContext: {
-          originLocation: "user-collection",
-          folderPath: folderPath!,
-          requestIndex: parseInt(requestIndex),
-          requestRefID: request._ref_id ?? request.id,
-        },
-        inheritedProperties: cascadeParentCollectionForProperties(
-          folderPath,
-          "rest"
-        ),
-      })
-    }
-  }
-}
 let openingRequest = 0
 onBeforeUnmount(() => { openingRequest++ })
-const openCollectionRequest = async (selection: Parameters<typeof selectRequest>[0]) => {
+const openCollectionRequest = async (selection: CollectionSelection) => {
   const sequence = ++openingRequest
   try {
     const request = await ensureRemoteRequest(
@@ -1599,7 +1500,7 @@ const openCollectionRequest = async (selection: Parameters<typeof selectRequest>
     )
     if (sequence !== openingRequest) return
     const location = remoteRequestLocation(request)
-    selectRequest({
+    openCollectionTab(tabs, {
       ...selection,
       request,
       folderPath: location?.folderPath ?? selection.folderPath,
@@ -1710,56 +1611,16 @@ const dropRequest = async (payload: {
   destinationParentPath?: string
   requestRefID?: string
 }) => {
-  const {
-    folderPath,
-    requestIndex,
-    destinationCollectionIndex,
-    destinationParentPath,
-    requestRefID,
-  } = payload
+  const { folderPath, requestIndex, destinationCollectionIndex, requestRefID } = payload
   if (!requestIndex || !destinationCollectionIndex || !folderPath) return
-  let possibleTab = null
-  {
-    const isValidToken = await handleTokenValidation()
-    if (!isValidToken) return
-    possibleTab = tabs.getTabRefWithSaveContext({
-      originLocation: "user-collection",
-      folderPath,
-      requestIndex: pathToLastIndex(requestIndex),
-      requestRefID,
-    })
-    if (
-      possibleTab &&
-      (possibleTab.value.document.type === "request" ||
-        possibleTab.value.document.type === "gql-request")
-    ) {
-      possibleTab.value.document.saveContext = {
-        originLocation: "user-collection",
-        folderPath: destinationCollectionIndex,
-        requestIndex: getRequestsByPath(
-          myCollections.value,
-          destinationCollectionIndex
-        ).length,
-        requestRefID: possibleTab.value.document.request._ref_id,
-      }
-      possibleTab.value.document.inheritedProperties =
-        cascadeParentCollectionForProperties(destinationCollectionIndex, "rest")
-    }
-    // When it's drop it's basically getting deleted from last folder. reordering last folder accordingly
-    resolveSaveContextOnRequestReorder({
-      lastIndex: pathToLastIndex(requestIndex),
-      newIndex: -1, // being deleted from last folder
-      folderPath,
-      length: getRequestsByPath(myCollections.value, folderPath).length,
-    })
-    moveRESTRequest(
-      folderPath,
-      pathToLastIndex(requestIndex),
-      destinationCollectionIndex
-    )
-    toast.success(`${t("request.moved")}`)
-    draggingToRoot.value = false
-  }
+  if (!(await handleTokenValidation())) return
+  const index = pathToLastIndex(requestIndex)
+  const source = navigateToFolderWithIndexPath(myCollections.value, folderPath.split("/").map(Number))
+  const request = source?.requests[index]
+  if (!request || (requestRefID && requestRefID !== request._ref_id && requestRefID !== request.id)) return
+  moveRESTRequest(folderPath, index, destinationCollectionIndex)
+  toast.success(t("request.moved"))
+  draggingToRoot.value = false
 }
 /**
  * @param path The path of the collection or request

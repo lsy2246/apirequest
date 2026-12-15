@@ -1,3 +1,4 @@
+import { publicationOptions, type PublicationOptions } from "./publication-history"
 import { z } from "zod"
 import type { PublicationVariable } from "./documentation-variables"
 import { EnvironmentVariable } from "./environment"
@@ -16,6 +17,9 @@ export type Publication = {
   title: string
   url: string
   requestCount?: number
+  revision?: number
+  options?: PublicationOptions
+  changed?: boolean
 }
 
 export type PublicationDetails = Publication & {
@@ -33,6 +37,7 @@ export type PublishedDocumentOutline = {
   title: string
   version: string
   updatedOn: string
+  shareHistory?: boolean
   environmentName: string | null
   overview: PublishedFolderInfo
   directory: PublicationFolder
@@ -141,6 +146,7 @@ export function selectPublicationRequests<T extends SourceFolder>(
   return selected
 }
 export const publicationInput = z.object({
+  options: publicationOptions.optional(),
   title: z.string().trim().min(1).max(300),
   requestIDs: z.array(z.string().min(1).max(200)).min(1),
   environmentID: z.string().min(1).max(200).nullable().optional(),

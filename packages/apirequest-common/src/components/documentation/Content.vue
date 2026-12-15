@@ -1,30 +1,112 @@
 <template>
   <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
     <div
-      ref="sidebarRef"
       :class="[
-        'border-r border-divider bg-primary overflow-y-auto h-full flex-shrink-0',
+        'flex flex-col border-r border-divider bg-primary h-full flex-shrink-0',
         compact ? 'w-[min(12rem,30vw)]' : 'w-[clamp(7rem,30vw,20rem)]',
       ]"
     >
-      <CollectionsDocumentationCollectionStructure
-        v-if="collectionData"
-        ref="directoryRef"
-        :collection="collectionData"
-        :compact="compact"
-        :is-doc-modal="isDocModal"
-        :expansion-key="updateUrlOnSelect ? route.path : undefined"
-        :active-id="activeSectionId"
-        @request-select="openItem('request', $event)"
-        @folder-select="openItem('folder', $event)"
-        @scroll-to-top="handleScrollToTop"
-      />
+      <div
+        v-if="updateUrlOnSelect && collectionData"
+        class="shrink-0 space-y-1 border-b border-divider px-2 pt-2 pb-1"
+      >
+        <div
+          class="flex items-center gap-1.5 rounded-md border border-divider bg-primary px-2 focus-within:border-accent"
+        >
+          <IconSearch class="h-3.5 w-3.5 shrink-0 text-secondaryLight" />
+          <input
+            v-model="search"
+            type="search"
+            :aria-label="t('workbench_publications.search_directory')"
+            :placeholder="t('workbench_publications.search_directory')"
+            class="h-8 min-w-0 flex-1 bg-transparent text-xs text-secondaryDark outline-none"
+            @keydown.esc="search = ''"
+          />
+          <button
+            v-if="search"
+            type="button"
+            :aria-label="t('action.clear')"
+            class="text-secondaryLight hover:text-accent"
+            @click="search = ''"
+          >
+            <IconX class="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <div
+          class="directory-tools flex flex-wrap items-center justify-end text-secondaryLight"
+        >
+          <span class="mr-auto pl-1 text-tiny" aria-live="polite">{{
+            t("workbench_publications.request_count", {
+              count: directory.count,
+            })
+          }}</span>
+          <div class="flex flex-wrap items-center justify-end">
+            <DirectoryFilter v-model="selection" :collection="collectionData" />
+            <button
+              type="button"
+              :title="t('workbench_publications.locate_current')"
+              :aria-label="t('workbench_publications.locate_current')"
+              :disabled="!activePath.length"
+              @click="locateSection"
+            >
+              <IconLocateFixed class="h-4 w-4" />
+            </button>
+            <button
+              v-for="expand in [true, false]"
+              :key="String(expand)"
+              type="button"
+              :title="
+                t(expand ? 'collection.expand_all' : 'collection.collapse_all')
+              "
+              :aria-label="
+                t(expand ? 'collection.expand_all' : 'collection.collapse_all')
+              "
+              :disabled="!directory.root.folders.length"
+              @click="directoryRef?.setAllFolders(expand)"
+            >
+              <component
+                :is="expand ? IconExpand : IconCollapse"
+                class="h-4 w-4"
+              />
+            </button>
+          </div>
+        </div>
+      </div>
+      <div ref="sidebarRef" class="min-h-0 flex-1 overflow-y-auto">
+        <div
+          v-if="filtered && !directory.count"
+          class="p-3 text-center text-xs text-secondaryLight"
+          role="status"
+        >
+          {{ t("workbench_publications.no_matches") }}
+          <button
+            type="button"
+            class="mt-2 block w-full text-accent"
+            @click="clearFilters"
+          >
+            {{ t("workbench_publications.clear_filters") }}
+          </button>
+        </div>
+        <CollectionsDocumentationCollectionStructure
+          v-else-if="collectionData"
+          ref="directoryRef"
+          :collection="directory.root"
+          :filtered="filtered"
+          :compact="compact"
+          :is-doc-modal="isDocModal"
+          :expansion-key="updateUrlOnSelect ? route.path : undefined"
+          :active-id="activeSectionId"
+          @request-select="openItem('request', $event)"
+          @folder-select="openItem('folder', $event)"
+          @scroll-to-top="handleScrollToTop"
+        />
+      </div>
     </div>
 
     <div class="flex min-w-0 flex-1 flex-col">
       <div
         v-if="updateUrlOnSelect && activeSectionId"
-        class="flex items-center justify-between gap-2 border-b border-divider px-3 py-2 sm:px-6"
+        class="flex items-center border-b border-divider px-3 py-2 sm:px-6"
       >
         <nav
           :aria-label="t('workbench_publications.current_path')"
@@ -67,19 +149,6 @@
             </li>
           </ol>
         </nav>
-        <button
-          v-if="activePath.length"
-          type="button"
-          class="inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1.5 text-xs text-secondary hover:bg-primaryLight hover:text-secondaryDark"
-          :title="t('workbench_publications.locate_current')"
-          :aria-label="t('workbench_publications.locate_current')"
-          @click="locateSection"
-        >
-          <IconLocateFixed class="h-4 w-4" aria-hidden="true" />
-          <span class="hidden sm:inline">{{
-            t("workbench_publications.locate_current")
-          }}</span>
-        </button>
       </div>
 
       <div
@@ -163,6 +232,12 @@ import type { HoppInheritedProperty } from "~/helpers/types/HoppInheritedPropert
 import { useRouter, useRoute } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import IconChevronRight from "~icons/lucide/chevron-right"
+import DirectoryFilter from "./DirectoryFilter.vue"
+import IconSearch from "~icons/lucide/search"
+import IconX from "~icons/lucide/x"
+import IconExpand from "~icons/lucide/chevrons-down"
+import IconCollapse from "~icons/lucide/chevrons-up"
+import { publicationID } from "@apirequest/data"
 import IconLocateFixed from "~icons/lucide/locate-fixed"
 import CollectionsDocumentationCollectionStructure from "~/components/collections/documentation/CollectionStructure.vue"
 
@@ -261,7 +336,59 @@ const selectedItem = computed(() =>
   props.allItems.find(({ id }) => id === activeSectionId.value)
 )
 
+const search = ref("")
+const selection = ref<Set<string>>()
+const keyword = computed(() => search.value.trim().toLowerCase())
+const filtered = computed(() => !!keyword.value || !!selection.value)
+function clearFilters() {
+  search.value = ""
+  selection.value = undefined
+}
+
+const directory = computed(() => {
+  const query = keyword.value
+  const selectedIDs = selection.value
+  let count = 0
+  const visibleIDs = new Set<string>()
+  function visit(folder: HoppCollection, path: string): HoppCollection {
+    if (!filtered.value) {
+      count += folder.requests.length
+      for (const child of folder.folders) visit(child, "")
+      return folder
+    }
+    const folders = folder.folders
+      .map((child) => visit(child, path + child.name + "/"))
+      .filter((child) => child.requests.length || child.folders.length)
+    const requests = folder.requests.filter((request) => {
+      if (selectedIDs && !selectedIDs.has(publicationID(request))) return false
+      if (query && !(path + request.name).toLowerCase().includes(query))
+        return false
+      visibleIDs.add(publicationID(request))
+      return true
+    })
+    count += requests.length
+    if (folders.length || requests.length) visibleIDs.add(publicationID(folder))
+    return { ...folder, folders, requests }
+  }
+  const root =
+    props.collectionData && props.updateUrlOnSelect
+      ? visit(props.collectionData, "")
+      : props.collectionData
+  return { root, count, visibleIDs }
+})
+
+watch(() => route.path, clearFilters)
+watch([keyword, selection], () => {
+  if (sidebarRef.value) sidebarRef.value.scrollTop = 0
+})
 async function locateSection() {
+  if (
+    filtered.value &&
+    !directory.value.visibleIDs.has(activeSectionId.value ?? "")
+  ) {
+    clearFilters()
+    await nextTick()
+  }
   directoryRef.value?.revealSection(
     activePath.value.slice(0, -1).map(({ id }) => id)
   )
@@ -363,3 +490,18 @@ const getInheritedProperties = (
   return item.inheritedProperties
 }
 </script>
+
+<style scoped>
+.directory-tools button {
+  @apply flex h-7 w-7 items-center justify-center rounded;
+}
+.directory-tools button:hover:not(:disabled) {
+  @apply bg-primaryLight text-accent;
+}
+.directory-tools button:disabled {
+  @apply cursor-not-allowed opacity-40;
+}
+input[type="search"]::-webkit-search-cancel-button {
+  display: none;
+}
+</style>

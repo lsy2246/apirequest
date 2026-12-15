@@ -80,9 +80,9 @@ const unWrapEnvironments = (
   }
 }
 
-export const getCombinedEnvVariables = (temp?: Environment["variables"]) => {
+export const getCombinedEnvVariables = (temp?: Environment["variables"], environment = getCurrentEnvironment()) => {
   const reformedVars = unWrapEnvironments(
-    getCurrentEnvironment(),
+    environment,
     getGlobalVariables()
   )
   return {

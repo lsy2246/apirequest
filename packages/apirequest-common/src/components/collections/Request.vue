@@ -135,27 +135,11 @@
                 ref="tippyActions"
                 class="flex flex-col focus:outline-none"
                 tabindex="0"
-                @keyup.e="edit?.$el.click()"
                 @keyup.d="duplicate?.$el.click()"
                 @keyup.delete="deleteAction?.$el.click()"
                 @keyup.s="shareAction?.$el.click()"
-                @keyup.i="documentationAction?.$el.click()"
-                @keyup.a="addExampleAction?.$el.click()"
                 @keyup.escape="hide()"
               >
-                <HoppSmartItem
-                  v-if="!hasNoTeamAccess"
-                  ref="edit"
-                  :icon="IconEdit"
-                  :label="t('action.edit')"
-                  :shortcut="['E']"
-                  @click="
-                    () => {
-                      emit('edit-request')
-                      hide()
-                    }
-                  "
-                />
                 <HoppSmartItem
                   v-if="!hasNoTeamAccess"
                   ref="duplicate"
@@ -166,32 +150,6 @@
                   @click="
                     () => {
                       emit('duplicate-request')
-                    }
-                  "
-                />
-                <HoppSmartItem
-                  v-if="!hasNoTeamAccess"
-                  ref="addExampleAction"
-                  :icon="IconPlusCircle"
-                  :label="t('action.add_example')"
-                  :shortcut="['A']"
-                  @click="
-                    () => {
-                      emit('add-example')
-                      hide()
-                    }
-                  "
-                />
-                <HoppSmartItem
-                  v-if="isDocumentationVisible"
-                  ref="documentationAction"
-                  :icon="IconBook"
-                  :label="t('documentation.title')"
-                  :shortcut="['I']"
-                  @click="
-                    () => {
-                      handleDocumentationAction()
-                      hide()
                     }
                   "
                 />
@@ -280,15 +238,12 @@
 <script setup lang="ts">
 import IconCheckCircle from "~icons/lucide/check-circle"
 import IconMoreVertical from "~icons/lucide/more-vertical"
-import IconEdit from "~icons/lucide/edit"
 import IconCopy from "~icons/lucide/copy"
 import IconTrash2 from "~icons/lucide/trash-2"
 import IconRotateCCW from "~icons/lucide/rotate-ccw"
 import IconShare2 from "~icons/lucide/share-2"
 import IconArrowRight from "~icons/lucide/chevron-right"
 import IconArrowDown from "~icons/lucide/chevron-down"
-import IconBook from "~icons/lucide/book"
-import IconPlusCircle from "~icons/lucide/plus-circle"
 import { ref, PropType, watch, computed, nextTick } from "vue"
 import {
   ensureRemoteRequest,
@@ -300,7 +255,6 @@ import { HoppRESTRequest, HoppGQLRequest } from "@apirequest/data"
 import { isGQLRequest } from "@apirequest/data"
 import IconGraphql from "~icons/hopp/graphql"
 import { useI18n } from "@composables/i18n"
-import { useDocumentationVisibility } from "~/composables/documentationVisibility"
 import { useCollectionRowMenu } from "~/composables/collectionRowMenu"
 import {
   changeCurrentReorderStatus,
@@ -309,7 +263,6 @@ import {
 import { useReadonlyStream } from "~/composables/stream"
 import { getMethodLabelColorClassOf } from "~/helpers/rest/labelColoring"
 import { platform } from "~/platform"
-import { invokeAction } from "~/helpers/actions"
 
 type CollectionType = "my-collections" | "team-collections"
 
@@ -398,16 +351,11 @@ const emit = defineEmits<{
 }>()
 
 const tippyActions = ref<HTMLButtonElement | null>(null)
-const edit = ref<HTMLButtonElement | null>(null)
 const deleteAction = ref<HTMLButtonElement | null>(null)
 const { menuOpen, options, openMenu, closeMenu, toggleMenu } =
   useCollectionRowMenu()
 const duplicate = ref<HTMLButtonElement | null>(null)
 const shareAction = ref<HTMLButtonElement | null>(null)
-const documentationAction = ref<HTMLButtonElement | null>(null)
-const addExampleAction = ref<HTMLButtonElement | null>(null)
-
-const { isDocumentationVisible } = useDocumentationVisibility()
 
 const isGQL = computed(() => isGQLRequest(props.request))
 
@@ -537,19 +485,6 @@ const isRequestLoading = computed(() => {
   }
   return false
 })
-
-const handleDocumentationAction = () => {
-  const currentUser = platform.auth.getCurrentUser()
-
-  if (!platform.localDesktop && !currentUser) {
-    // 账号模式由服务端校验访问权限。
-    invokeAction("workspace.reconnect")
-    return
-  }
-
-  // User is authenticated, proceed with opening documentation
-  emit("open-request-documentation")
-}
 
 const resetDragState = () => {
   dragging.value = false

@@ -2,6 +2,7 @@ use crate::CommandResult;
 use apirequest_workbench::{
     CleanupCriteria, HistoryEntry, HistoryPolicyPatch, HistoryQuery, ResultInput, Workspace,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs::File, io, sync::Arc, time::SystemTime};
@@ -25,7 +26,7 @@ pub enum HistoryAction {
     Query {
         query: HistoryQuery,
     },
-    McpSummary {
+    McpEntries {
         id: Option<String>,
         offset: u32,
         limit: u16,
@@ -80,8 +81,23 @@ fn execute(
             serde_json::to_value(database.list_history(&protocol, take)?)?
         }
         HistoryAction::Query { query } => serde_json::to_value(database.query_history(&query)?)?,
-        HistoryAction::McpSummary { id, offset, limit } => {
-            database.mcp_history_summary(id.as_deref(), offset, limit)?
+        HistoryAction::McpEntries { id, offset, limit } => {
+            let (entries, next) = database.mcp_history_entries(id.as_deref(), offset, limit)?;
+            let mut items = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let mut item = serde_json::to_value(&entry)?;
+                let result = database.history_result(&entry.id)?;
+                let mut saved = serde_json::to_value(&result)?;
+                if let Some(result) = result {
+                    for (index, file) in result.files.iter().enumerate() {
+                        let content = std::fs::read(database.file_path(&file.id)?)?;
+                        saved["files"][index]["base64"] = Value::String(STANDARD.encode(content));
+                    }
+                }
+                item["result"] = saved;
+                items.push(item);
+            }
+            json!({ "items": items, "nextOffset": next })
         }
         HistoryAction::Add { entry } => {
             database.add_history(&entry)?;

@@ -52,7 +52,7 @@ it('reads an MCP report page directly at its requested offset', async () => {
 
   const page = await service.listByOffset('owner', 2, 100);
   expect(page.items).toEqual(rows.slice(0, 2).map(({ id }) => ({
-    id, status: 'completed', backendStored: true,
+    id, status: 'completed', load: {}, backendStored: true,
   })));
   expect(page.nextOffset).toBe(102);
   expect(findMany).toHaveBeenCalledWith({

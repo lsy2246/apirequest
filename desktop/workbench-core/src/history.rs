@@ -187,6 +187,17 @@ fn clean(connection: &Connection, ids: &[String], report: &CleanupPreview, at: i
     Ok(())
 }
 
+fn history_entry(row: &rusqlite::Row<'_>) -> Result<HistoryEntry> {
+    Ok(HistoryEntry {
+        id: row.get(0)?,
+        request_id: row.get(1)?,
+        protocol: row.get(2)?,
+        executed_at: row.get(3)?,
+        entry: serde_json::from_str(&row.get::<_, String>(4)?)?,
+        starred: row.get(5)?,
+    })
+}
+
 impl Workspace {
     pub fn add_history(&self, value: &HistoryEntry) -> Result<()> {
         protocol(&value.protocol)?;
@@ -246,15 +257,7 @@ impl Workspace {
         ])?;
         let mut entries = Vec::new();
         while let Some(row) = rows.next()? {
-            let entry: String = row.get(4)?;
-            entries.push(HistoryEntry {
-                id: row.get(0)?,
-                request_id: row.get(1)?,
-                protocol: row.get(2)?,
-                executed_at: row.get(3)?,
-                entry: serde_json::from_str(&entry)?,
-                starred: row.get(5)?,
-            });
+            entries.push(history_entry(row)?);
         }
         let next = if entries.len() > 50 {
             entries.truncate(50);
@@ -268,10 +271,15 @@ impl Workspace {
         Ok(HistoryPage { entries, next })
     }
 
-    pub fn mcp_history_summary(&self, id: Option<&str>, offset: u32, limit: u16) -> Result<Value> {
+    pub fn mcp_history_entries(
+        &self,
+        id: Option<&str>,
+        offset: u32,
+        limit: u16,
+    ) -> Result<(Vec<HistoryEntry>, Option<usize>)> {
         let connection = self.lock()?;
         let mut statement = connection.prepare(
-            "SELECT id,protocol,executed_at,starred FROM history
+            "SELECT id,request_id,protocol,executed_at,entry,starred FROM history
              WHERE (?1 IS NULL OR id=?1)
              ORDER BY executed_at DESC,id DESC LIMIT ?2 OFFSET ?3",
         )?;
@@ -279,14 +287,12 @@ impl Workspace {
         let mut rows = statement.query(params![id, limit + 1, offset])?;
         let mut items = Vec::new();
         while let Some(row) = rows.next()? {
-            items.push(serde_json::json!({
-                "id": row.get::<_, String>(0)?, "protocol": row.get::<_, String>(1)?,
-                "executedAt": row.get::<_, i64>(2)?, "starred": row.get::<_, bool>(3)?,
-            }));
+            if items.len() == usize::from(limit) {
+                return Ok((items, Some(offset as usize + usize::from(limit))));
+            }
+            items.push(history_entry(row)?);
         }
-        let next = (items.len() > usize::from(limit)).then_some(offset as usize + usize::from(limit));
-        items.truncate(usize::from(limit));
-        Ok(serde_json::json!({ "items": items, "nextOffset": next }))
+        Ok((items, None))
     }
 
     pub fn star_history(&self, id: &str, starred: bool) -> Result<()> {

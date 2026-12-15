@@ -68,16 +68,34 @@
         :disabled="remoteFolderLoading.has(collection.id!)"
         @click="loadFolder(collection.id!)"
       >
-        {{ t(remoteFolderLoading.has(collection.id!) ? "state.loading" : "workbench_mcp.load_more") }}
+        {{
+          t(
+            remoteFolderLoading.has(collection.id!)
+              ? "state.loading"
+              : "workbench_mcp.load_more"
+          )
+        }}
       </button>
-      <p v-if="folderLoadError" class="px-4 py-2 text-xs text-red-500" role="alert">
+      <p
+        v-if="folderLoadError"
+        class="px-4 py-2 text-xs text-red-500"
+        role="alert"
+      >
         {{ t("workbench.load_failed") }}
-        <button type="button" class="ml-2 underline" @click="loadFolder(folderLoadError)">
+        <button
+          type="button"
+          class="ml-2 underline"
+          @click="loadFolder(folderLoadError)"
+        >
           {{ t("action.retry") }}
         </button>
       </p>
       <div
-        v-if="!rootNeedsRequests && !hasItems(collectionFolders) && !hasItems(collectionRequests)"
+        v-if="
+          !rootNeedsRequests &&
+          !hasItems(collectionFolders) &&
+          !hasItems(collectionRequests)
+        "
         class="p-3 text-center text-secondaryLight text-xs italic"
       >
         {{ t("documentation.no_requests_or_folders") }}
@@ -87,13 +105,22 @@
 </template>
 
 <script lang="ts" setup>
-import { HoppCollection, HoppRESTRequest, HoppGQLRequest } from "@apirequest/data";
-import { ref, watch, computed } from "vue";
-import { useStorage } from "@vueuse/core";
-import IconCheveronsDown from "~icons/lucide/chevrons-down";
-import IconCheveronsUp from "~icons/lucide/chevrons-up";
-import { useI18n } from "~/composables/i18n";
-import { ensureRemoteFolder, isRemoteFolderLoaded, remoteFolderLoading, usesLazyRemoteCollections } from "~/helpers/remote-collections"
+import {
+  HoppCollection,
+  HoppRESTRequest,
+  HoppGQLRequest,
+} from "@apirequest/data"
+import { ref, watch, computed } from "vue"
+import { useStorage } from "@vueuse/core"
+import IconCheveronsDown from "~icons/lucide/chevrons-down"
+import IconCheveronsUp from "~icons/lucide/chevrons-up"
+import { useI18n } from "~/composables/i18n"
+import {
+  ensureRemoteFolder,
+  isRemoteFolderLoaded,
+  remoteFolderLoading,
+  usesLazyRemoteCollections,
+} from "~/helpers/remote-collections"
 
 const t = useI18n()
 
@@ -116,10 +143,13 @@ const props = withDefaults(
     compact?: boolean
     progressive?: boolean
     expansionKey?: string
+    filtered?: boolean
     activeId?: string
   }>(),
   {
     initiallyExpanded: false,
+    activeId: undefined,
+    expansionKey: undefined,
     isDocModal: true,
     compact: false,
   }
@@ -131,7 +161,7 @@ const emit = defineEmits<{
   (e: "scroll-to-top"): void
 }>()
 
-const expandedFolders = props.expansionKey
+const savedExpansion = props.expansionKey
   ? useStorage<ExpandedFoldersType>(
       () => `apirequest:published-folders:${props.expansionKey}`,
       {},
@@ -140,6 +170,16 @@ const expandedFolders = props.expansionKey
     )
   : ref<ExpandedFoldersType>({})
 
+// Searching should not overwrite the reader's saved expansion state.
+const filteredExpansion = ref<ExpandedFoldersType>({})
+const expandedFolders = computed({
+  get: () => (props.filtered ? filteredExpansion.value : savedExpansion.value),
+  set: (value: ExpandedFoldersType) => {
+    if (props.filtered) filteredExpansion.value = value
+    else savedExpansion.value = value
+  },
+})
+
 function revealSection(ancestorIds: string[]) {
   expandedFolders.value = {
     ...expandedFolders.value,
@@ -147,12 +187,19 @@ function revealSection(ancestorIds: string[]) {
   }
 }
 
-defineExpose({ revealSection })
+defineExpose({ revealSection, setAllFolders })
 const allExpanded = ref<boolean>(props.initiallyExpanded || false)
-const lazyFolders = computed(() => props.progressive && usesLazyRemoteCollections())
-const rootNeedsRequests = computed(() => !!(
-  lazyFolders.value && props.collection.id && !isRemoteFolderLoaded(props.collection.id)
-))
+const lazyFolders = computed(
+  () => props.progressive && usesLazyRemoteCollections()
+)
+const rootNeedsRequests = computed(
+  () =>
+    !!(
+      lazyFolders.value &&
+      props.collection.id &&
+      !isRemoteFolderLoaded(props.collection.id)
+    )
+)
 const folderLoadError = ref("")
 
 const collectionFolders = computed<HoppCollection[]>(() => {
@@ -198,6 +245,7 @@ const getFolderId = (folder: HoppCollection, index: number): string => {
 watch(
   () => props.collection,
   () => {
+    if (props.filtered) return setAllFolders(true)
     if (props.expansionKey) return
     const folders = collectionFolders.value
     if (folders?.length) {
@@ -226,25 +274,20 @@ async function loadFolder(id: string) {
   }
 }
 
-const toggleAllFolders = () => {
-  allExpanded.value = !allExpanded.value
-
-  const processAllFolders = (folders: HoppCollection[]) => {
+function setAllFolders(open: boolean) {
+  allExpanded.value = open
+  const next: ExpandedFoldersType = {}
+  function visit(folders: HoppCollection[]) {
     folders.forEach((folder, index) => {
-      const folderId = getFolderId(folder, index)
-      expandedFolders.value[folderId] = allExpanded.value
-
-      if (folder.folders && folder.folders.length > 0) {
-        processAllFolders(folder.folders)
-      }
+      next[getFolderId(folder, index)] = true
+      visit(folder.folders)
     })
   }
-
-  const folders = collectionFolders.value
-  if (folders?.length) {
-    processAllFolders(folders)
-  }
+  if (open) visit(collectionFolders.value)
+  expandedFolders.value = next
 }
+
+const toggleAllFolders = () => setAllFolders(!allExpanded.value)
 
 const onRequestSelect = (request: HoppRequest) => {
   emit("request-select", request)

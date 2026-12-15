@@ -1,4 +1,4 @@
-const statusCodes: {
+export const statusCodes: {
   [key: number]: string
 } = {
   // 1xx Informational

@@ -143,6 +143,24 @@ describe("response example failure recovery", () => {
     expect(mocks.error).toHaveBeenCalledWith("ui_detail.save_failed")
     expect(target.querySelector("#dialog")).not.toBeNull()
   })
+  it("keeps the design and scripts when saving the whole request after debugging", async () => {
+    await mount()
+    await submit()
+    doc.request.designEnvironmentID = "prod"
+    doc.request.description = "Example API"
+    doc.request.preRequestScript = "prepare()"
+    doc.request.responses.Example.body = "expected"
+    const saved = requestWithLatestRESTResponse(doc)
+    expect(saved).toMatchObject({
+      designEnvironmentID: "prod",
+      description: "Example API",
+      preRequestScript: "prepare()",
+      responses: {
+        Example: { body: "expected" },
+        [LATEST_RESPONSE_NAME]: { body: '{"ok":false}' },
+      },
+    })
+  })
   it("includes HTTP error responses in the automatic latest-response example", async () => {
     await mount("fail")
     expect(

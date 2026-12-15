@@ -5,7 +5,7 @@ import {
   type HoppCollection,
   type HoppRESTRequest,
 } from "@apirequest/data"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createApp, defineComponent, h, nextTick, type App } from "vue"
 import { createMemoryHistory, createRouter } from "vue-router"
 import CollectionStructure from "~/components/collections/documentation/CollectionStructure.vue"
@@ -67,7 +67,12 @@ const allItems = [
   },
 ]
 
-const path = "/view/public-api/current"
+let publication = 0
+let path: string
+beforeEach(() => {
+  // Each test gets its own persisted directory, including across remounts.
+  path = `/view/public-api-${++publication}/current`
+})
 let app: App | undefined
 let target: HTMLElement
 
@@ -79,7 +84,7 @@ function unmount() {
 
 afterEach(() => {
   unmount()
-  localStorage.clear()
+  vi.unstubAllGlobals()
 })
 
 async function mount(url: string, published = true) {
@@ -110,14 +115,14 @@ async function mount(url: string, published = true) {
   app.component(
     "CollectionsDocumentationCollectionPreview",
     defineComponent({
-      props: ["collection"],
+      props: { collection: { type: Object, required: true } },
       setup: (props) => () => h("h1", props.collection.name),
     })
   )
   app.component(
     "CollectionsDocumentationRequestPreview",
     defineComponent({
-      props: ["request"],
+      props: { request: { type: Object, required: true } },
       setup: (props) => () => h("h2", props.request.name),
     })
   )
@@ -144,6 +149,104 @@ function requestPages() {
 }
 
 describe("published documentation content", () => {
+  const tool = (label: string) =>
+    target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  async function search(value: string) {
+    const input = target.querySelector<HTMLInputElement>(
+      'input[type="search"]'
+    )!
+    input.value = value
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    await nextTick()
+  }
+  it("searches the full path, expands matches temporarily and locates a hidden request", async () => {
+    const router = await mount(path + "?section=second")
+    await search("CHILD folder")
+    expect(navigationLabel("Second request")).toBeDefined()
+    await search("child folder/First")
+    expect(navigationLabel("First request")).toBeDefined()
+    expect(navigationLabel("Second request")).toBeUndefined()
+    expect(requestPages()).toEqual(["Second request"])
+    await search("")
+    expect(navigationLabel("Child folder")).toBeUndefined()
+    await search("nothing")
+    expect(target.textContent).toContain("workbench_publications.no_matches")
+    tool("workbench_publications.locate_current").click()
+    await vi.waitFor(() =>
+      expect(navigationLabel("Second request")).toBeDefined()
+    )
+    expect(router.currentRoute.value.query.section).toBe("second")
+  })
+  it("can expand or collapse the entire directory and persist it", async () => {
+    await mount(path)
+    tool("collection.expand_all").click()
+    await nextTick()
+    expect(navigationLabel("First request")).toBeDefined()
+    unmount()
+    await mount(path)
+    expect(navigationLabel("Second request")).toBeDefined()
+    tool("collection.collapse_all").click()
+    await nextTick()
+    expect(navigationLabel("Child folder")).toBeUndefined()
+    clickRow("Parent folder")
+    await nextTick()
+    expect(navigationLabel("First request")).toBeUndefined()
+  })
+  it("selects folders and individual requests, and searches only within the selection", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    )
+    await mount(path)
+    tool("workbench_publications.filter_requests").click()
+    const button = (text: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')
+      ).find((b) => b.textContent?.includes(text))
+    const expand = (name: string) =>
+      document.querySelector<HTMLButtonElement>(
+        `[role="dialog"] button[aria-label="${name}"]`
+      )
+    const checkbox = (name: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLLabelElement>('[role="dialog"] label')
+      )
+        .find((label) => label.textContent?.includes(name))!
+        .querySelector("input")!
+    await vi.waitFor(() => expect(expand("Parent folder")).toBeTruthy())
+    expect(checkbox("Parent folder").checked).toBe(false)
+    checkbox("Parent folder").click()
+    expand("Parent folder")!.click()
+    await nextTick()
+    expand("Child folder")!.click()
+    await nextTick()
+    expect(checkbox("Second request").checked).toBe(true)
+    checkbox("First request").click()
+    await nextTick()
+    expect(checkbox("Parent folder").indeterminate).toBe(true)
+    button("workbench_publications.apply")!.click()
+    await nextTick()
+    expect(navigationLabel("First request")).toBeUndefined()
+    expect(navigationLabel("Second request")).toBeDefined()
+    await search("first")
+    expect(target.textContent).toContain("workbench_publications.no_matches")
+    expect(child.requests).toHaveLength(2)
+    await search("")
+    expect(navigationLabel("First request")).toBeUndefined()
+    tool("workbench_publications.filter_requests").click()
+    await vi.waitFor(() =>
+      expect(button("workbench_publications.clear_filters")).toBeDefined()
+    )
+    button("workbench_publications.clear_filters")!.click()
+    await nextTick()
+    tool("collection.expand_all").click()
+    await nextTick()
+    expect(navigationLabel("First request")).toBeDefined()
+  })
   it("opens the current interface as its own page and supports browser history", async () => {
     const router = await mount(`${path}?section=second`)
     expect(requestPages()).toEqual(["Second request"])

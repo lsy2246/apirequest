@@ -9,6 +9,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { decrypt, encrypt } from 'src/utils';
 import {
+  deliverRevision, revisionPayload, type RevisionDelivery,
   AutomationWebhookReportSchema,
   AutomationConfigSchema,
   type AutomationConfig,
@@ -167,7 +168,7 @@ export class AutomationWebhookService {
     private readonly site: SiteSettingsService,
   ) {}
 
-  private async channelConfigs(ownerUid: string): Promise<Channel[]> {
+  async channelConfigs(ownerUid: string): Promise<Channel[]> {
     const rows = await this.prisma.workbenchConfig.findMany({
       where: { ownerUid, kind: channelKind },
     });
@@ -268,6 +269,20 @@ export class AutomationWebhookService {
       );
     }
     return { sent: true };
+  }
+
+  async deliverPublication(owner: string, delivery: RevisionDelivery, payload: ReturnType<typeof revisionPayload>) {
+    const channel = (await this.channelConfigs(owner)).find(item => item.id === delivery.channelID);
+    if (!channel?.enabled) return { ...delivery, status: 'skipped' as const };
+    return deliverRevision(delivery, async () => {
+      try {
+        await this.send(channel, payload, delivery.eventId);
+      } catch (error) {
+        if (error instanceof WebhookDeliveryError)
+          throw { retryable: error.retryable, reason: error.message };
+        throw error;
+      }
+    });
   }
 
   private async send(

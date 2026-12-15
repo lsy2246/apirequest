@@ -10,7 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -129,6 +129,7 @@ export class WorkbenchHistoryResultsService {
 
   private readonly policyFields = {
     uid: true,
+    enabled: true,
     autoCleanup: true,
     retentionDays: true,
     excludedRequestIds: true,
@@ -144,6 +145,7 @@ export class WorkbenchHistoryResultsService {
         select: this.policyFields,
       })) ?? {
         uid,
+        enabled: false,
         autoCleanup: false,
         retentionDays: 30,
         excludedRequestIds: [] as string[],
@@ -256,6 +258,46 @@ export class WorkbenchHistoryResultsService {
         ? { id: last.id, executedAt: last.executedOn.getTime() }
         : null,
     };
+  }
+
+  async mcpEntries(uid: string, offset: number, limit: number, id?: string) {
+    const rows = await this.prisma.userHistory.findMany({
+      where: { userUid: uid, id },
+      orderBy: [{ executedOn: 'desc' }, { id: 'desc' }],
+      include: { workbenchResult: { include: { attachments: { orderBy: { id: 'asc' } } } } },
+      skip: offset,
+      take: limit + 1,
+    });
+    const items = [];
+    for (const { workbenchResult: result, ...entry } of rows.slice(0, limit)) {
+      const metadata = entry.responseMetadata as Partial<ResultMetadata>;
+      const request = entry.request as { method?: string };
+      const base = {
+        ...entry,
+        method: request?.method,
+        statusCode: metadata?.statusCode,
+        duration: metadata?.duration,
+      };
+      if (!result) {
+        items.push({ ...base, workbenchResult: null });
+        continue;
+      }
+      const content = (file: string) =>
+        result.cleanedAt || result.filesRemoved
+          ? undefined
+          : readFile(join(this.root, result.id, file), 'base64');
+      const attachments = await Promise.all(result.attachments.map(async file => ({
+        ...file, size: file.size.toString(), base64: await content(file.id),
+      })));
+      items.push({
+        ...base,
+        workbenchResult: {
+          ...result, size: result.size.toString(), attachments,
+          bodyBase64: await content('body'),
+        },
+      });
+    }
+    return { items, nextOffset: rows.length > limit ? offset + limit : null };
   }
 
   async historyEntry(uid: string, id: string) {

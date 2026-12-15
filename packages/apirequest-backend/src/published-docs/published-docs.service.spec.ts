@@ -1161,6 +1161,8 @@ describe('scoped documentation publication', () => {
 
   beforeEach(() => {
     mockReset(mockPrisma);
+    mockPrisma.$transaction.mockImplementation(async (callback: any) => callback(mockPrisma));
+    mockPrisma.publicationRevision.findFirst.mockResolvedValue(null);
     mockReset(mockUserCollectionService);
     mockConfigService.get.mockReturnValue('https://api.example.test');
   });
@@ -1196,6 +1198,20 @@ describe('scoped documentation publication', () => {
     expect(updated.url).toBe(created.url);
   });
 
+  test('saves sharing and notification changes together with the new scope', async () => {
+    const options = { shareHistory: true, channelIDs: ['channel'] };
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([source, other]);
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(existingSnapshot);
+    mockPrisma.publishedDocs.update.mockImplementationOnce(async ({ data }) => ({
+      ...existingSnapshot, ...data,
+    }) as DBPublishedDocs);
+    const saved = await publishedDocsService.savePublication(user.uid, { ...selection, options }, existingSnapshot.id);
+    expect(saved.options).toEqual(options);
+    expect(mockPrisma.publicationRevision.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ deliveries: [expect.objectContaining({ channelID: 'channel' })] }),
+    }));
+  });
+
   test('rejects missing or out-of-scope requests before writing a public snapshot', async () => {
     mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([source, other]);
     await expect(publishedDocsService.savePublication(user.uid, {
@@ -1217,7 +1233,7 @@ describe('scoped documentation publication', () => {
     mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([source, current]);
     mockPrisma.publishedDocs.updateMany.mockResolvedValueOnce({ count: 1 });
 
-    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).resolves.toBe(true);
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).resolves.toMatchObject({ changed: true });
     expect(mockUserCollectionService.exportSelectedUserCollections).toHaveBeenCalledWith(user.uid, ['single']);
     expect(mockPrisma.publishedDocs.updateMany).toHaveBeenCalledWith({
       where: { id: existingSnapshot.id, creatorUid: user.uid, workspaceType: WorkspaceType.USER, updatedOn: existingSnapshot.updatedOn },
@@ -1271,6 +1287,36 @@ describe('scoped documentation publication', () => {
     expect(await publishedDocsService.updatePublishedDoc(row.id, { autoSync: true }, user))
       .toEqualLeft(PUBLISHED_DOCS_UPDATE_FAILED);
     expect(mockPrisma.publishedDocs.update).not.toHaveBeenCalled();
+  });
+
+  test('publishes the design of each request and validates ownership again on refresh', async () => {
+    const { getDefaultRESTRequest } = await import('@apirequest/data');
+    const requests = selection.requestIDs.map((id, index) => ({
+      ...getDefaultRESTRequest(), id, name: id, endpoint: '<<BASE_URL>>/requests',
+      designEnvironmentID: index ? 'env-2' : environment.id,
+      testScript: 'internal-test',
+    }));
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([{ ...other, requests }]);
+    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(environment as any)
+      .mockResolvedValueOnce({
+        ...environment, id: 'env-2',
+        variables: [{ ...environment.variables[0], initialValue: 'https://public.example.test' }],
+      } as any);
+    mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({
+      ...existingSnapshot, ...data,
+    }) as DBPublishedDocs);
+    await publishedDocsService.savePublication(user.uid, selection);
+    const data = mockPrisma.publishedDocs.create.mock.calls[0][0].data;
+    const fields = JSON.stringify(data.documentTree);
+    expect(fields).toContain('https://default.example.test');
+    expect(fields).toContain('https://public.example.test');
+    expect(fields).not.toMatch(/designEnvironmentID|staging|internal-test|private/);
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({ ...existingSnapshot, ...data } as DBPublishedDocs);
+    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(environment as any)
+      .mockResolvedValueOnce({ ...environment, userUid: 'someone-else' } as any);
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id))
+      .rejects.toThrow('not available');
+    expect(mockPrisma.publishedDocs.updateMany).not.toHaveBeenCalled();
   });
 
   test('saves the environment, returns its binding, and can remove it', async () => {
@@ -1331,7 +1377,7 @@ describe('scoped documentation publication', () => {
       { key: 'BASE_URL', secret: false, uses: [{ id: request.id, value: 'https://staging.example.test' }] },
       { key: 'GLOBAL_SECRET', secret: true, uses: [{ id: request.id }] },
     ]));
-    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).resolves.toBe(true);
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).resolves.toMatchObject({ changed: true });
     const refreshed = mockPrisma.publishedDocs.updateMany.mock.calls[0][0].data;
     expect(refreshed).toMatchObject({
       environmentID: environment.id, environmentName: environment.name,
@@ -1412,7 +1458,7 @@ describe('scoped documentation publication', () => {
     for (const hidden of ['private-request-value', 'private-folder-value', 'unused-draft-value', 'must-not-publish', 'https://staging.example.test'])
       expect(output).not.toContain(hidden);
     mockPrisma.publishedDocs.updateMany.mockResolvedValueOnce({ count: 1 });
-    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, row.id)).resolves.toBe(true);
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, row.id)).resolves.toMatchObject({ changed: false });
     expect(mockPrisma.publishedDocs.updateMany.mock.calls[0][0].data).toMatchObject({
       metadata: { variableSettings: saved.variableSettings },
     });

@@ -8,10 +8,8 @@ import * as E from 'fp-ts/Either';
 import {
   mcpCaptureRecord,
   mcpFields,
-  mcpMetadata,
-  mcpHistorySummary,
   mcpRecord,
-  mcpReportSummary,
+  mcpReport,
   parseMcpResourceChange,
   prepareMcpCases,
   type McpResource,
@@ -37,38 +35,9 @@ import { WorkbenchRequestCasesService } from './request-cases.service';
 import { WorkbenchLoadTests } from './workbench-load-tests';
 
 type Row = Record<string, unknown>;
-const mockFields = ['id', 'name', 'isActive', 'kind', 'revision', 'rules'];
-const captureSettings = [
-  'revision',
-  'mode',
-  'systemProxy',
-  'service',
-  'recording',
-  'state',
-];
-const captureRules = ['revision', 'rules'];
-const sessionFields = [
-  'id',
-  'name',
-  'date',
-  'count',
-  'bytes',
-  'dropped',
-  'active',
-];
-const logFields = [
-  'id',
-  'requestMethod',
-  'responseStatus',
-  'responseTime',
-  'executedAt',
-];
-const historySettings = [
-  'enabled',
-  'autoCleanup',
-  'retentionDays',
-  'excludedRequestIds',
-];
+function mockConfig({ ruleSet, ...server }: Row) {
+  return { ...mcpRecord(ruleSet), ...server };
+}
 
 function page(items: unknown[], limit: number, offset: number) {
   return {
@@ -128,26 +97,25 @@ export class McpResourcesService {
       case 'mock': {
         const rows = await this.prisma.mockServer.findMany({
           where: this.mockOwner(uid),
-          select: { id: true, name: true, isActive: true },
           orderBy: { id: 'asc' },
           skip: offset,
           take: limit + 1,
         });
         return {
-          items: rows.slice(0, limit),
+          items: rows.slice(0, limit).map(mockConfig),
           nextOffset: rows.length > limit ? offset + limit : null,
         };
       }
       case 'mock_log': {
-        const rows = await this.mockRules.logs(
+        const rows = await this.mockRules.fullLogs(
           requireScope(scope),
           uid,
           offset,
+          limit + 1,
         );
-        // This service reads a fixed page of 100 rows.
         return {
-          items: rows.slice(0, limit).map((row) => mcpMetadata(row, logFields)),
-          nextOffset: rows.length >= limit ? offset + limit : null,
+          items: rows.slice(0, limit),
+          nextOffset: rows.length > limit ? offset + limit : null,
         };
       }
       case 'request_cases': {
@@ -160,17 +128,23 @@ export class McpResourcesService {
           skip: offset,
           take: limit + 1,
         });
+        const selected = rows.slice(0, limit);
+        const batch = await this.cases.batchSnapshot(
+          uid,
+          selected.map((row) => row.id),
+        );
         return {
-          items: rows.slice(0, limit),
+          items: selected.map((row) => ({
+            ...row,
+            requestID: row.id,
+            revision: batch.revisions[row.id] ?? 0,
+            cases: batch.cases[row.id] ?? [],
+          })),
           nextOffset: rows.length > limit ? offset + limit : null,
         };
       }
       case 'capture_session':
-        return page(
-          (await this.sessions()).map((row) => mcpMetadata(row, sessionFields)),
-          limit,
-          offset,
-        );
+        return page(await this.sessions(), limit, offset);
       case 'capture_record': {
         const session = await this.captureSession(scope);
         if (!session) return page([], limit, offset);
@@ -185,29 +159,16 @@ export class McpResourcesService {
           },
         );
         return {
-          items: value.entries.map((row) => mcpCaptureRecord(row, session)),
+          items: await Promise.all(
+            value.entries.map((row) =>
+              this.get(kind, String(row.id), uid, session),
+            ),
+          ),
           nextOffset: offset + limit < value.total ? offset + limit : null,
         };
       }
-      case 'history': {
-        const rows = await this.prisma.userHistory.findMany({
-          where: { userUid: uid },
-          select: {
-            id: true,
-            reqType: true,
-            executedOn: true,
-            isStarred: true,
-            responseMetadata: true,
-          },
-          orderBy: [{ executedOn: 'desc' }, { id: 'desc' }],
-          skip: offset,
-          take: limit + 1,
-        });
-        return {
-          items: rows.slice(0, limit).map((row) => this.historySummary(row)),
-          nextOffset: rows.length > limit ? offset + limit : null,
-        };
-      }
+      case 'history':
+        return this.history.mcpEntries(uid, offset, limit);
       case 'automation_schedule': {
         const rows = await this.domain.list('automation', uid, limit, offset);
         return {
@@ -217,35 +178,14 @@ export class McpResourcesService {
           ),
         };
       }
-      case 'automation_report':
-        return page(
-          (await this.automation.reports(uid)).map((row) =>
-            mcpReportSummary(row),
-          ),
-          limit,
-          offset,
-        );
-      case 'load_report': {
-        const rows = await this.loadTests.listByOffset(uid, limit, offset);
-        return {
-          ...rows,
-          items: rows.items.map((row) => mcpReportSummary(row)),
-        };
+      case 'automation_report': {
+        const reports = await this.automation.mcpReports(uid, offset, limit);
+        return { ...reports, items: reports.items.map(mcpReport) };
       }
+      case 'load_report':
+        return this.loadTests.listByOffset(uid, limit, offset);
       case 'notification_channel':
-        return page(
-          (await this.channels.channels(uid)).map((row) =>
-            mcpFields(row, [
-              'id',
-              'name',
-              'enabled',
-              'format',
-              'hasSecret',
-            ]),
-          ),
-          limit,
-          offset,
-        );
+        return page(await this.channelConfigs(uid), limit, offset);
       default:
         return page([await this.get(kind, 'workspace', uid)], limit, offset);
     }
@@ -261,38 +201,31 @@ export class McpResourcesService {
       case 'mock': {
         const row = await this.prisma.mockServer.findFirst({
           where: { ...this.mockOwner(uid), id },
-          select: { id: true, name: true, isActive: true, ruleSet: true },
         });
         if (!row?.ruleSet) break;
-        return mcpFields({ ...row, ...mcpRecord(row.ruleSet) }, mockFields);
+        return mockConfig(row);
       }
       case 'mock_log':
-        return mcpMetadata(
-          await this.mockRules.log(requireScope(scope), uid, id),
-          logFields,
-        );
+        return this.mockRules.log(requireScope(scope), uid, id);
       case 'request_cases':
         return { id, ...(await this.cases.one(uid, id)) };
       case 'capture_session': {
         const session = (await this.sessions()).find((row) => row.id === id);
-        if (session) return mcpMetadata(session, sessionFields);
+        if (session) return session;
         break;
       }
       case 'capture_record': {
         const session = await this.captureSession(scope);
         if (session)
-          return mcpCaptureRecord(
-            await mcpCapture(this.config, 'archive_entry', { session, id }),
-            session,
+          return mcpCaptureRecord(session, id, (action, input) =>
+            mcpCapture(this.config, action, input),
           );
         break;
       }
       case 'history': {
-        const row = await this.history.historyEntry(uid, id);
-        return this.historySummary({
-          ...row,
-          method: mcpRecord(row.request).method,
-        });
+        const { items } = await this.history.mcpEntries(uid, 0, 1, id);
+        if (items.length) return items[0];
+        break;
       }
       case 'automation_schedule': {
         const plan = await this.domain.get('automation', id, uid);
@@ -312,61 +245,35 @@ export class McpResourcesService {
           revision: stored?.revision ?? 0,
           rule: null,
           nextRunAt: null,
-          ...mcpFields(schedule, [
-            'environmentID',
-            'rule',
-            'draftRule',
-            'nextRunAt',
-          ]),
+          ...schedule,
         };
       }
-      case 'automation_report':
-        return mcpReportSummary(
-          await this.automation.report(uid, id, false),
-          true,
-        );
+      case 'automation_report': {
+        const { items } = await this.automation.mcpReports(uid, 0, 1, id);
+        if (items.length) return mcpReport(items[0]);
+        break;
+      }
       case 'load_report':
-        return mcpReportSummary(await this.loadTests.detail(uid, id), true);
+        return this.loadTests.detail(uid, id);
       case 'notification_channel': {
-        const row = (await this.channels.channels(uid)).find(
-          (channel) => channel.id === id,
+        const channel = (await this.channelConfigs(uid)).find(
+          (row) => row.id === id,
         );
-        if (row)
-          return {
-            ...mcpFields(row, [
-              'id',
-              'name',
-              'enabled',
-              'format',
-              'hasSecret',
-            ]),
-          };
+        if (channel) return channel;
         break;
       }
       default: {
         if (id !== 'workspace') break;
         switch (kind) {
           case 'capture_settings':
-            return {
-              id,
-              ...mcpFields(
-                await mcpCapture(this.config, 'status'),
-                captureSettings,
-              ),
-            };
+            return { ...(await mcpCapture<Row>(this.config, 'status')), id };
           case 'capture_rules':
             return {
+              ...(await mcpCapture<Row>(this.config, 'session_status')),
               id,
-              ...mcpFields(
-                await mcpCapture(this.config, 'session_status'),
-                captureRules,
-              ),
             };
           case 'history_settings':
-            return {
-              id,
-              ...mcpFields(await this.history.policy(uid), historySettings),
-            };
+            return { ...(await this.history.policy(uid)), id };
           case 'site_settings':
             return { id, ...this.site.get() };
           case 'service_capacity':
@@ -381,11 +288,11 @@ export class McpResourcesService {
     );
   }
 
-  private historySummary(row: Row) {
-    return mcpHistorySummary({
-      ...row,
-      ...mcpMetadata(row.responseMetadata, ['statusCode', 'duration']),
-    });
+  private async channelConfigs(uid: string) {
+    return (await this.channels.channelConfigs(uid)).map((channel) => ({
+      ...channel,
+      hasSecret: !!channel.secret,
+    }));
   }
 
   private sessions() {

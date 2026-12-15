@@ -4,6 +4,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { request } from 'node:http';
+import { capacityLimit, MIB } from 'src/capacity/capacity.service';
 
 export type McpCaptureAction =
   | 'status'
@@ -11,6 +12,8 @@ export type McpCaptureAction =
   | 'archive_list'
   | 'archive_page'
   | 'archive_entry'
+  | 'archive_body'
+  | 'archive_frames'
   | 'capture_settings'
   | 'configure'
   | 'archive_rename';
@@ -68,7 +71,7 @@ export async function mcpCapture<T>(
         let size = 0;
         reply.on('data', (chunk: Buffer) => {
           size += chunk.length;
-          if (size > 1024 * 1024)
+          if (size > capacityLimit('jsonBodyMaxMiB') * MIB)
             reply.destroy(new Error('Capture response too large'));
           else chunks.push(chunk);
         });

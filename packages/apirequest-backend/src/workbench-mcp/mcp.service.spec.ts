@@ -1,4 +1,4 @@
-import { mcpHistorySummary, parseMcpResourceChange } from '@apirequest/data';
+import { mcpReport, parseMcpResourceChange } from '@apirequest/data';
 import { createHash } from 'node:crypto';
 import { MCP_GUIDE, WorkbenchMcpService } from './mcp.service';
 import { LOCAL_WORKSPACE_UID } from 'src/auth/local-workspace/policy';
@@ -94,6 +94,7 @@ function fixture(required?: boolean) {
     user: { findUnique: jest.fn(async () => ({ uid })) },
   };
   const domain = {
+    get: jest.fn(),
     list: jest.fn(),
     before: jest.fn(async (change) =>
       change.operation === 'create'
@@ -258,19 +259,33 @@ describe('AI Access reads', () => {
 
 describe('expanded resource tools', () => {
   const auth = { uid, epoch };
-  it('preserves database timestamps while dropping nested history metadata', () => {
-    expect(
-      mcpHistorySummary({
-        id: 'history-entry',
-        executedOn: new Date('2026-01-02T00:00:00Z'),
-        statusCode: { token: 'private' },
-        responseBody: 'private',
-      }),
-    ).toEqual({
-      id: 'history-entry',
-      executedOn: '2026-01-02T00:00:00.000Z',
-    });
+  it('preserves request headers, JSON formatting, examples and scripts in list and get', async () => {
+    const { service, domain } = fixture();
+    const data = {
+      id: 'req',
+      request: {
+        endpoint: 'https://example.test/p?q=123#test',
+        headers: [{ key: 'Authorization', value: 'Bearer fixture' }],
+        body: { body: '{ "totalTokens": 11, "password": "test" }' },
+        responses: { success: { body: '[]' } },
+        preRequestScript: 'test', testScript: 'check',
+      },
+    };
+    domain.list.mockResolvedValue({ items: [data], nextOffset: null });
+    domain.get.mockResolvedValue(data);
+    expect(await service.tool('workbench_list', { entity: 'request' }, auth))
+      .toEqual({ items: [data], nextOffset: null });
+    expect(await service.tool('workbench_get', { entity: 'request', id: 'req' }, auth))
+      .toMatchObject({ data });
   });
+  it('keeps every recorded step and its nested details', () => {
+    const steps = Array.from({ length: 75 }, (_, index) => ({
+      name: String(index),
+      errors: ['failure'], assertions: [{ passed: 0 }], response: { body: 'data' },
+    }));
+    expect(mcpReport({ steps })).toEqual({ steps, totalSteps: 75 });
+  });
+
   it('uses the resource registry for reads and lists', async () => {
     const { service, resources, domain } = fixture();
     resources.list.mockResolvedValue({ items: [{ id: 'capture-record' }], nextOffset: null });
@@ -291,7 +306,7 @@ describe('expanded resource tools', () => {
     expect(resources.apply).toHaveBeenCalledTimes(1);
   });
 
-  it('applies an authorized expanded resource change once in direct mode and redacts its response', async () => {
+  it('applies an authorized expanded resource change once in direct mode and preserves its response', async () => {
     const { service, resources } = fixture(false);
     resources.apply.mockResolvedValueOnce({ id: 'mock-created' });
     const input = {
@@ -306,17 +321,20 @@ describe('expanded resource tools', () => {
     };
     const result = await service.tool('workbench_propose_change', input, auth);
     expect(result).toMatchObject({ status: 'applied', automatic: true, result: { id: 'mock-created' } });
-    expect(JSON.stringify(result)).not.toContain('private response');
+    expect(result).toMatchObject({ change: input, after: input.data });
     await expect(service.tool('workbench_propose_change', input, auth)).resolves.toEqual(result);
     expect(resources.apply).toHaveBeenCalledTimes(1);
   });
 
-  it('does not expose credentials or assertion values in external case reads', async () => {
+  it('preserves variables, overrides and assertion values in authorized case reads', async () => {
     const { service, resources } = fixture();
     resources.get.mockResolvedValueOnce({ id: 'request-1', cases: [{ id: 'case-1', name: 'Positive case', variables: { session: 'private' }, overrides: { password: 'stored-secret' }, assertions: [{ id: 'assertion-1', target: 'json', expected: 'signed-response' }] }] } as any);
     const result = await service.tool('workbench_get', { entity: 'request_cases', id: 'request-1' }, auth);
     expect(result).toMatchObject({ data: { id: 'request-1', cases: [{ id: 'case-1', name: 'Positive case' }] } });
-    expect(JSON.stringify(result)).not.toMatch(/private|stored-secret|signed-response/);
+    expect(result).toMatchObject({ data: { cases: [{
+      variables: { session: 'private' }, overrides: { password: 'stored-secret' },
+      assertions: [{ expected: 'signed-response' }],
+    }] } });
   });
 });
 

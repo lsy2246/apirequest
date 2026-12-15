@@ -1,6 +1,8 @@
 <template>
   <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-    <h3 class="font-medium">{{ t("workbench_publications.scope") }}</h3>
+    <h3 class="font-medium">
+      {{ title ?? t("workbench_publications.scope") }}
+    </h3>
     <div class="flex items-center gap-3">
       <span class="text-tiny text-secondaryLight" aria-live="polite">
         {{ t("workbench_publications.selected", { count: modelValue.size }) }}
@@ -99,6 +101,7 @@ import IconChevronRight from "~icons/lucide/chevron-right"
 import IconFolder from "~icons/lucide/folder"
 
 const props = defineProps<{
+  title?: string
   catalog: PublicationFolder
   modelValue: ReadonlySet<string>
 }>()

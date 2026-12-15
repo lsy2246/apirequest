@@ -618,6 +618,30 @@ export class WorkbenchAutomationService
     return { id: planID };
   }
 
+  async mcpReports(ownerUid: string, offset: number, limit: number, id?: string) {
+    const [rows, deliveries] = await Promise.all([
+      this.prisma.workbenchConfig.findMany({
+        where: { ownerUid, kind: reportKind, id },
+        orderBy: [{ createdOn: 'desc' }, { id: 'desc' }],
+        select: { id: true, value: true },
+        skip: offset,
+        take: limit + 1,
+      }),
+      this.webhooks?.deliveries(ownerUid),
+    ]);
+    return {
+      items: rows.slice(0, limit).map(({ id, value }) => {
+        const report = decode<Record<string, any>>(value);
+        return {
+          ...report,
+          ...this.visibleReport(id, report),
+          notification: deliveries?.get(id) ?? report.notification,
+        };
+      }),
+      nextOffset: rows.length > limit ? offset + limit : null,
+    };
+  }
+
   async reports(ownerUid: string) {
     const [rows, deliveries] = await Promise.all([
       this.prisma.workbenchConfig.findMany({

@@ -42,13 +42,6 @@
         </div>
       </div>
 
-      <CollectionsDocumentationMarkdownEditor
-        v-model="editableContent"
-        :placeholder="t('documentation.add_request_description')"
-        :read-only="readOnly"
-        @blur="handleBlur"
-      />
-
       <template v-if="isGqlRequest">
         <CollectionsDocumentationSectionsQuery
           :query="publishedExample((request as HoppGQLRequest).query)"
@@ -69,7 +62,7 @@
         />
 
         <CollectionsDocumentationSectionsResponse
-          :response-examples="getResponseExamples()"
+          :responses="request.responses"
         />
       </template>
 
@@ -112,9 +105,15 @@
         />
 
         <CollectionsDocumentationSectionsResponse
-          :response-examples="getResponseExamples()"
+          :responses="request.responses"
         />
       </template>
+      <CollectionsDocumentationMarkdownEditor
+        v-model="editableContent"
+        :placeholder="t('documentation.add_request_description')"
+        :read-only="readOnly"
+        @blur="handleBlur"
+      />
     </div>
 
     <div v-else class="text-center py-8 text-secondaryLight">
@@ -327,30 +326,6 @@ watch(
   },
   { immediate: true }
 )
-function getResponseExamples() {
-  if (!props.request) return null
-  // Both REST and GQL requests now carry a `responses` map of the same shape;
-  // the documentation section consumes a generic `{name,statusCode,headers,body}`.
-  const responses = (props.request as HoppRESTRequest | HoppGQLRequest)
-    .responses
-  if (responses && Object.keys(responses).length > 0) {
-    const examples = []
-    for (const [name, response] of Object.entries(responses)) {
-      if (response && typeof response === "object") {
-        const example = {
-          name: name || "Response Example",
-          statusCode: response.code || 200,
-          headers: response.headers || [],
-          body: response.body || "",
-          contentType: "application/json",
-        }
-        examples.push(example)
-      }
-    }
-    return examples.length > 0 ? examples : null
-  }
-  return null
-}
 function handleBlur(): void {
   if (props.embedded) return
   // Only store changes in documentation service if there's actually a change

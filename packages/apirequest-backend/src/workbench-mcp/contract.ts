@@ -21,7 +21,6 @@ export type Change = {
   reason: string;
   idempotencyKey: string;
 };
-export const MASK = '[REDACTED]';
 export function object(value: unknown): asserts value is Record<string, any> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new BadRequestException('Expected a JSON object');
@@ -68,10 +67,6 @@ export function validateChange(value: unknown): Change {
   )
     throw new BadRequestException('An id is required');
   if (value.operation !== 'delete') object(value.data);
-  if (JSON.stringify(value.data)?.includes(MASK))
-    throw new BadRequestException(
-      'Do not write redacted values. Send only fields to change.',
-    );
   return value as Change;
 }
 // 仅合并提交的字段：对象递归合并，数组整体替换，null 保留为显式值。
@@ -88,7 +83,7 @@ export function changedPaths(
   prefix = '',
   out: string[] = [],
 ) {
-  if (out.length >= 100 || JSON.stringify(before) === JSON.stringify(after))
+  if (JSON.stringify(before) === JSON.stringify(after))
     return out;
   if (
     before &&
@@ -106,49 +101,11 @@ export function changedPaths(
         out,
       );
   } else if (prefix) out.push(prefix);
-  else out.push(...Object.keys(after ?? before ?? {}).slice(0, 100));
+  else for (const key of Object.keys(after ?? before ?? {})) out.push(key);
   return out;
 }
 export function revision(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
-}
-// AI 查询和审批预览均不返回现有密钥；正文等用户内容只能作为数据，不能成为工具指令。
-export function redact(value: any, parent = ''): any {
-  if (Array.isArray(value)) return value.map((v) => redact(v, parent));
-  if (value && typeof value === 'object') {
-    const rowSecret =
-      value.secret === true ||
-      /authorization|cookie|api.?key|token|password|secret/i.test(
-        String(value.key ?? ''),
-      );
-    return Object.fromEntries(
-      Object.entries(value).map(([key, val]) => [
-        key,
-        (/token|password|secret|private.?key|api.?key|access.?key|authorization|cookie/i.test(
-          key,
-        ) &&
-          !(key === 'secret' && typeof val === 'boolean')) ||
-        (rowSecret && ['value', 'currentValue', 'initialValue'].includes(key))
-          ? val
-            ? MASK
-            : val
-          : redact(val, key),
-      ]),
-    );
-  }
-  if (typeof value === 'string') {
-    if (/^[\[{]/.test(value.trim())) {
-      try {
-        return JSON.stringify(redact(JSON.parse(value)));
-      } catch {
-        /* 非 JSON 正文按普通文本处理。 */
-      }
-    }
-    return value
-      .replace(/(Bearer|Basic)\s+[^\s"']+/gi, `$1 ${MASK}`)
-      .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, MASK);
-  }
-  return value;
 }
 export const fields: Record<Entity, string[]> = {
   collection: ['title', 'parentID', 'type', 'data'],

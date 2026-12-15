@@ -40,7 +40,7 @@ import { AutomationWebhookService } from './automation-webhook.service';
 import { SiteSettingsService } from 'src/site-settings/site-settings.service';
 import { WorkbenchRequestCasesService } from './request-cases.service';
 import type { WorkbenchScriptInput } from '@apirequest/runner';
-import { publicationInput, publicationVariableInput } from '@apirequest/data';
+import { publicationOptions, publicationInput, publicationVariableInput } from '@apirequest/data';
 import { PublishedDocsService } from 'src/published-docs/published-docs.service';
 import { executeScriptInWorker } from './script-execution';
 
@@ -143,6 +143,38 @@ export class WorkbenchMcpController {
     const result = await this.publishedDocs.deletePublishedDoc(id, req.user);
     if (result._tag === 'Left') throw new NotFoundException('Publication could not be removed');
     return true;
+  }
+
+  @Get('publications/:id/history')
+  @UseGuards(JwtAuthGuard)
+  history(@Req() req: OwnerRequest, @Param('id') id: string) {
+    this.owner(req);
+    return this.publishedDocs.history({ owner: req.user.uid, id });
+  }
+
+  @Get('publications/:id/history/:revision')
+  @UseGuards(JwtAuthGuard)
+  revision(@Req() req: OwnerRequest, @Param('id') id: string, @Param('revision') revision: string) {
+    this.owner(req);
+    return this.publishedDocs.history({ owner: req.user.uid, id }, Number(revision));
+  }
+
+  @Post('publications/:id/options')
+  @UseGuards(JwtAuthGuard)
+  publicationOptions(@Req() req: OwnerRequest, @Param('id') id: string, @Body() body: unknown) {
+    this.owner(req);
+    const parsed = publicationOptions.safeParse(body);
+    if (!parsed.success) throw new BadRequestException('Invalid publication options');
+    return this.publishedDocs.updateOptions(req.user.uid, id, parsed.data);
+  }
+
+  @Post('publications/:id/retry')
+  @UseGuards(JwtAuthGuard)
+  retryPublication(@Req() req: OwnerRequest, @Param('id') id: string, @Body() body: { eventId: string; revision: number }) {
+    this.owner(req);
+    if (typeof body?.eventId !== 'string' || !Number.isSafeInteger(body.revision) || body.revision < 1)
+      throw new BadRequestException();
+    return this.publishedDocs.retryDelivery(req.user.uid, id, body.eventId, body.revision);
   }
 
   @Post('publications/:id/refresh')
