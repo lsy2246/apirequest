@@ -26,18 +26,27 @@ function localURL(raw) {
   if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Only a loopback backend origin is allowed')
   return url
 }
-export function createHandler(env = process.env, request = fetch) {
+// stdio 启动时还没有后端配置。工具发现和帮助响应只回传桥接所需的三个值。
+const initialBridge = () => ({ concurrency: 8, timeoutMs: 20_000, inputChars: 101 * 1024 * 1024 })
+export function createHandler(env = process.env, request = fetch, limits = initialBridge()) {
   let initialized = false
   async function call(name, args, signal) {
     if (!env.APIREQUEST_MCP_TOKEN) throw new Error('Connect MCP from the workbench AI access page first')
     const base = localURL(env.APIREQUEST_BACKEND ?? 'http://127.0.0.1:3170')
     const origin = localURL(env.APIREQUEST_ORIGIN ?? 'http://127.0.0.1:3000').origin
-    const response = await request(new URL('/v1/workbench-mcp/tool', base), { method: 'POST', redirect: 'error', signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(20000)]), headers: { 'Content-Type': 'application/json', Origin: origin, Authorization: `Bearer ${env.APIREQUEST_MCP_TOKEN}` }, body: JSON.stringify({ name, arguments: args }) })
+    const response = await request(new URL('/v1/workbench-mcp/tool', base), { method: 'POST', redirect: 'error', signal: AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(limits.timeoutMs)]), headers: { 'Content-Type': 'application/json', Origin: origin, Authorization: `Bearer ${env.APIREQUEST_MCP_TOKEN}` }, body: JSON.stringify({ name, arguments: args }) })
     if (!response.ok) {
       const error = await response.json().catch(() => ({}))
       throw new Error(typeof error.message === 'string' ? error.message : `Workbench returned HTTP ${response.status}`)
     }
-    return response.json()
+    const value = await response.json()
+    if (name === 'workbench_help' && value.bridge) {
+      for (const key of ['timeoutMs', 'concurrency', 'inputChars']) {
+        const size = value.bridge[key]
+        if (Number.isSafeInteger(size) && size > 0) limits[key] = size
+      }
+    }
+    return value
   }
   return async (message, signal) => {
     if (!message || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return { error: { code: -32600, message: 'Invalid JSON-RPC request' } }
@@ -89,7 +98,8 @@ export function createHandler(env = process.env, request = fetch) {
 }
 
 export async function serve() {
-  const handle = createHandler()
+  const limits = initialBridge()
+  const handle = createHandler(process.env, fetch, limits)
   const active = new Map()
   let buffer = ''
   let outputs = Promise.resolve()
@@ -100,7 +110,7 @@ export async function serve() {
   process.stdin.on('data', chunk => {
     buffer += chunk
     // 逐行检查，避免一次读取多个小消息时误判；上限覆盖可配置的单份配置大小。
-    const maxLineChars = 100 * 1024 * 1024
+    const maxLineChars = limits.inputChars
     let end
     while ((end = buffer.indexOf('\n')) !== -1) {
       if (end > maxLineChars) { process.stderr.write('MCP input exceeded limit\n'); process.exitCode = 1; process.stdin.destroy(); return }
@@ -110,7 +120,7 @@ export async function serve() {
       try { msg = JSON.parse(line) } catch { output({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); continue }
       if (msg?.method === 'notifications/cancelled') { active.get(msg.params?.requestId)?.abort(); continue }
       if (active.has(msg?.id)) { output({ jsonrpc: '2.0', id: msg.id, error: { code: -32600, message: 'Duplicate active request id' } }); continue }
-      if (active.size >= 8) { if (msg?.id !== undefined) output({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Too many active requests' } }); continue }
+      if (active.size >= limits.concurrency) { if (msg?.id !== undefined) output({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Too many active requests' } }); continue }
       const controller = new AbortController()
       if (msg?.id !== undefined) active.set(msg.id, controller)
       void handle(msg, controller.signal).then(result => { if (result && (msg?.id !== undefined || result.error?.code === -32600)) output({ jsonrpc: '2.0', id: msg?.id ?? null, ...result }) }).catch(() => { if (msg?.id !== undefined) output({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Internal error' } }) }).finally(() => active.delete(msg?.id))

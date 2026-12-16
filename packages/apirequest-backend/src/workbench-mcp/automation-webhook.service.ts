@@ -134,27 +134,27 @@ export function automationWebhookPayload(
     (steps.some((step) => !step.passed) || runErrors.length)
   ) {
     const failedSteps = steps.filter((step) => !step.passed);
-    payload.failures = failedSteps.slice(0, 100).map((step) => ({
+    payload.failures = failedSteps.slice(0, capacityLimit('webhookFailures')).map((step) => ({
       name: short(step.name),
       iteration: step.iteration,
       statusCode: step.statusCode,
       type: timedOut(step) ? 'timeout' : 'failure',
-      errors: (step.errorDetails ?? []).slice(0, 20).map((error: any) => ({
+      errors: (step.errorDetails ?? []).slice(0, capacityLimit('webhookDetails')).map((error: any) => ({
         code: short(error.code),
         message: reason(error.data),
       })),
       assertions: (step.assertions ?? [])
         .filter((assertion: any) => assertion.failed > 0)
-        .slice(0, 20)
+        .slice(0, capacityLimit('webhookDetails'))
         .map((assertion: any) => ({
           name: short(assertion.descriptor),
           messages: (assertion.expectResults ?? [])
             .filter((item: any) => item.status !== 'pass')
-            .slice(0, 20)
+            .slice(0, capacityLimit('webhookDetails'))
             .map((item: any) => short(item.message)),
         })),
     }));
-    payload.omittedFailures = Math.max(0, failedSteps.length - 100);
+    payload.omittedFailures = Math.max(0, failedSteps.length - capacityLimit('webhookFailures'));
     if (runErrors.length) payload.errors = runErrors;
   }
   return payload;
@@ -309,7 +309,7 @@ export class AutomationWebhookService {
       },
       body,
       redirect: 'error',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(capacityLimit('webhookTimeoutMs')),
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -397,14 +397,15 @@ export class AutomationWebhookService {
               options.includeErrorDetails,
               this.site.get().siteURL,
             );
-            for (let attempt = 1; attempt <= 3; attempt++) {
+            const attempts = capacityLimit('webhookAttempts');
+            for (let attempt = 1; attempt <= attempts; attempt++) {
               delivery.attempts = attempt;
               try {
                 await this.send(channel, payload, report.id);
                 delivery.status = 'sent';
                 break;
               } catch (error) {
-                if (attempt === 3 || error?.retryable === false) throw error;
+                if (attempt === attempts || error?.retryable === false) throw error;
                 await new Promise((resolve) =>
                   setTimeout(resolve, attempt * 500),
                 );

@@ -1,3 +1,4 @@
+import { capacityLimit } from 'src/capacity/capacity.service';
 import { requestPayload } from 'src/request-payload';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -144,8 +145,8 @@ export class WorkbenchCloudSync {
     const token = randomUUID();
     const now = Date.now();
     for (const [key, value] of this.previews) if (value.expires <= now) this.previews.delete(key);
-    if (this.previews.size >= 4) this.previews.delete(this.previews.keys().next().value!);
-    this.previews.set(token, { ...prepared, state, revision: row.revision, expires: now + 5 * 60000 });
+    while (this.previews.size >= capacityLimit('syncPreviewCount')) this.previews.delete(this.previews.keys().next().value!);
+    this.previews.set(token, { ...prepared, state, revision: row.revision, expires: now + capacityLimit('syncPreviewMinutes') * 60000 });
     return {
       token,
       rows: prepared.rows,

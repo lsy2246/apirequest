@@ -1,15 +1,14 @@
+import { workbenchLimit } from "./service-capacity"
 import { v4 as uuidV4 } from "uuid"
 import { z } from "zod"
 import { cloneDeep, isEqual, toPath } from "lodash"
 import type { HoppRESTRequest } from "./rest"
-import { MAX_CASE_TIMEOUT_MS } from "./case-execution"
 
 // Structural subset shared by the browser and background runners.
 export type CaseInheritedProperty = {
   headers: { inheritedHeader: HoppRESTRequest["headers"][number] }[]
 }
 
-export const CASE_FILE_LIMIT = 10 * 1024 * 1024
 export const CaseFileSchema = z.object({
   name: z.string().min(1),
   contentType: z.string(),
@@ -79,7 +78,7 @@ export const CaseSchema = z
     name: z.string().min(1),
     variables: z.record(z.string()),
     environmentID: z.string().nullable().optional(),
-    timeoutMs: z.number().int().min(1).max(MAX_CASE_TIMEOUT_MS).optional(),
+    timeoutMs: z.number().int().positive().safe().optional(),
     expectedStatus: z.number().int().min(100).max(599).optional(),
     overrides: OverridesSchema.optional(),
     scripts: z.enum(["inherit", "disabled", "custom"]).optional(),
@@ -125,7 +124,7 @@ export function newRequestCase(): RequestCase {
 }
 
 export function readCaseFile(file: File): Promise<CaseFile> {
-  if (file.size > CASE_FILE_LIMIT)
+  if (file.size > workbenchLimit("caseFileMiB") * 1024 * 1024)
     return Promise.reject(new Error("case_file_too_large"))
   return new Promise((resolve, reject) => {
     const reader = new FileReader()

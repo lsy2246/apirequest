@@ -1,3 +1,5 @@
+import { capacityDefaults, setWorkbenchCapacity } from "@apirequest/data"
+import { serviceLimits } from "./service-limits"
 import { ref, watch, type WatchSource } from "vue"
 import { workbenchMcpAPI, workbenchSchedulesAvailable } from "./workbench-mcp"
 
@@ -9,8 +11,20 @@ export type CapacityView = {
   fields: Record<string, { default: number }>
 }
 
+let lastRevision = -1
+
+// 多个页面可以并发加载，迟到的旧版本不能覆盖已经保存的值。
+function rememberCapacity(view: CapacityView) {
+  if (view.revision >= lastRevision) {
+    lastRevision = view.revision
+    serviceLimits.value = { ...capacityDefaults, ...view.values }
+    setWorkbenchCapacity(view.values)
+  }
+  return view
+}
+
 export function readServiceCapacity(signal?: AbortSignal) {
-  return workbenchMcpAPI<CapacityView>("service-capacity", undefined, signal)
+  return workbenchMcpAPI<CapacityView>("service-capacity", undefined, signal).then(rememberCapacity)
 }
 
 export function writeServiceCapacity(
@@ -22,7 +36,7 @@ export function writeServiceCapacity(
     "service-capacity",
     { overrides, revision },
     signal
-  )
+  ).then(rememberCapacity)
 }
 
 export function useResponsePreviewLimit(response: WatchSource<unknown>) {

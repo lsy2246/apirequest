@@ -1,3 +1,4 @@
+import { capacityLimit } from 'src/capacity/capacity.service';
 import { requestPayload } from 'src/request-payload';
 import { workbenchEvents } from '../workbench-events';
 import {
@@ -164,7 +165,7 @@ export class McpDomainService {
         where: { userUid: uid, parentID: { in: level } },
         orderBy: { id: 'asc' },
       });
-      if (ids.length + rows.length > 1000)
+      if (ids.length + rows.length > capacityLimit('mcpDeleteFolders'))
         throw new BadRequestException(
           'Collection tree is too large for one change',
         );

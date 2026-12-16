@@ -97,7 +97,7 @@
             <HoppButtonPrimary
               :label="t('workbench_mcp.new_token')"
               :disabled="busy || !loaded"
-              @click="openTokenForm"
+              @click="openTokenForm()"
             />
           </div>
           <p v-if="loaded && !tokens.length" class="mt-3 text-secondaryLight">
@@ -107,9 +107,9 @@
             <li
               v-for="{ token, groups, summary } in tokenRows"
               :key="token.id"
-              class="flex items-start justify-between gap-3 py-3"
+              class="flex flex-wrap items-start justify-between gap-3 py-3"
             >
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 basis-44">
                 <h3 class="break-words font-medium text-secondaryDark">{{ token.name }}</h3>
                 <p v-if="token.permissions.length === 1" class="mt-1 text-tiny text-secondaryLight">
                   {{ resourceLabel(token.permissions[0].resource) }} ·
@@ -134,13 +134,19 @@
                   </dl>
                 </details>
               </div>
-              <div class="flex shrink-0 flex-wrap justify-end gap-2">
+              <div class="ml-auto flex flex-wrap justify-end gap-2">
                 <HoppButtonSecondary
                   v-if="token.copyable"
                   :label="t('workbench_mcp.copy_json')"
                   :disabled="busy || copyingTokens.has(token.id)"
                   outline
                   @click="copyToken(token)"
+                />
+                <HoppButtonSecondary
+                  :label="t('workbench_mcp.edit_permissions')"
+                  :disabled="busy"
+                  outline
+                  @click="openTokenForm(token)"
                 />
                 <HoppButtonSecondary
                   :label="t('action.delete')"
@@ -408,12 +414,15 @@
       <HoppSmartModal
         v-if="showTokenForm"
         dialog
-        :title="t('workbench_mcp.new_token')"
+        :title="t(editingToken ? 'workbench_mcp.edit_permissions' : 'workbench_mcp.new_token')"
         @close="closeTokenForm"
       >
         <template #body>
-          <form id="mcp-token-form" class="space-y-4" @submit.prevent="createToken">
-            <label class="block space-y-1">
+          <form id="mcp-token-form" class="space-y-4" @submit.prevent="saveToken">
+            <p v-if="editingToken" class="break-words font-medium text-secondaryDark">
+              {{ editingToken.name }}
+            </p>
+            <label v-else class="block space-y-1">
               <span>{{ t("workbench_mcp.token_name") }}</span>
               <input
                 v-model.trim="tokenName"
@@ -493,8 +502,8 @@
           <HoppButtonPrimary
             type="submit"
             form="mcp-token-form"
-            :label="t('workbench_mcp.create_token')"
-            :disabled="busy || !tokenName || !tokenPermissions.length"
+            :label="t(editingToken ? 'action.save' : 'workbench_mcp.create_token')"
+            :disabled="!canSaveToken"
             :loading="busy"
           />
         </template>
@@ -570,6 +579,7 @@ const accessLabel = (access: McpPermission["access"]) => t(`workbench_mcp.permis
 const canGrantWrite = (resource: string) =>
   !isMcpResource(resource) || mcpResourceOperations[resource].length > 0
 const showTokenForm = ref(false)
+const editingToken = ref<McpTokenSummary>()
 const tokenName = ref("")
 const grants = ref<Partial<Record<string, McpPermission["access"]>>>({})
 const resourceSearch = ref("")
@@ -594,6 +604,13 @@ const tokenPermissions = computed(() => availableResources.value.flatMap((resour
   const access = grants.value[resource]
   return access ? [{ resource, access }] : []
 }))
+const canSaveToken = computed(() => {
+  if (busy.value || !tokenPermissions.value.length) return false
+  const token = editingToken.value
+  if (!token) return !!tokenName.value
+  return token.permissions.length !== tokenPermissions.value.length ||
+    token.permissions.some(({ resource, access }) => grants.value[resource] !== access)
+})
 const tokenError = ref("")
 const tokenToDelete = ref<McpTokenSummary>()
 const copyingTokens = reactive(new Set<string>())
@@ -610,9 +627,12 @@ function selectAll(access: McpPermission["access"]) {
     ])
   )
 }
-function openTokenForm() {
+function openTokenForm(token?: McpTokenSummary) {
+  editingToken.value = token
   tokenName.value = ""
-  grants.value = {}
+  grants.value = Object.fromEntries(
+    token?.permissions.map(({ resource, access }) => [resource, access]) ?? []
+  )
   resourceSearch.value = ""
   tokenError.value = ""
   showTokenForm.value = true
@@ -845,23 +865,29 @@ const setApprovalPolicy = async (required: boolean) => {
     busy.value = false
   }
 }
-const createToken = async () => {
-  if (busy.value || !tokenName.value || !tokenPermissions.value.length) return
+const saveToken = async () => {
+  if (!canSaveToken.value) return
+  const editing = editingToken.value
+  const permissions = tokenPermissions.value
   busy.value = true
   tokenError.value = ""
   refreshSequence++
   try {
     const result = await workbenchMcpAPI<{ token: McpTokenSummary }>(
-      "tokens", { name: tokenName.value, permissions: tokenPermissions.value }, controller.signal
+      editing ? `tokens/${encodeURIComponent(editing.id)}/permissions` : "tokens",
+      editing ? { permissions } : { name: tokenName.value, permissions },
+      controller.signal
     )
     if (!alive) return
-    tokens.value = [...tokens.value, result.token]
+    tokens.value = editing
+      ? tokens.value.map((token) => token.id === editing.id ? result.token : token)
+      : [...tokens.value, result.token]
     enabled.value = true
     showTokenForm.value = false
     await stateRequest
     await refreshState()
   } catch (e) {
-    if (alive) tokenError.value = (e as Error).message
+    if (alive) tokenError.value = e instanceof Error ? e.message : String(e)
   } finally {
     busy.value = false
   }

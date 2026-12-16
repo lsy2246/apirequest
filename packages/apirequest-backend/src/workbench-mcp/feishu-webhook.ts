@@ -1,3 +1,4 @@
+import { capacityLimit } from 'src/capacity/capacity.service';
 import { revisionNotificationCard } from '@apirequest/data';
 import { createHmac } from 'node:crypto';
 
@@ -26,22 +27,22 @@ function notificationText(payload: Record<string, any>) {
   ];
   if (payload.failures?.length) {
     lines.push('', '失败详情：');
-    for (const failure of payload.failures.slice(0, 10)) {
+    for (const failure of payload.failures.slice(0, capacityLimit('feishuFailures'))) {
       lines.push(
         `• ${brief(failure.name, 300)}${failure.type === 'timeout' ? '（超时）' : ''}`,
       );
-      for (const error of (failure.errors ?? []).slice(0, 3))
+      for (const error of (failure.errors ?? []).slice(0, capacityLimit('feishuDetails')))
         lines.push(`  ${brief(error.code, 100)}：${brief(error.message)}`);
-      for (const assertion of (failure.assertions ?? []).slice(0, 3))
-        for (const message of (assertion.messages ?? []).slice(0, 3))
+      for (const assertion of (failure.assertions ?? []).slice(0, capacityLimit('feishuDetails')))
+        for (const message of (assertion.messages ?? []).slice(0, capacityLimit('feishuDetails')))
           lines.push(`  ${brief(assertion.name, 100)}：${brief(message)}`);
     }
     const omitted =
-      Math.max(0, payload.failures.length - 10) +
+      Math.max(0, payload.failures.length - capacityLimit('feishuFailures')) +
       (payload.omittedFailures ?? 0);
     if (omitted) lines.push(`其余 ${omitted} 条失败详情请查看报告。`);
   }
-  for (const error of (payload.errors ?? []).slice(0, 10))
+  for (const error of (payload.errors ?? []).slice(0, capacityLimit('feishuFailures')))
     lines.push(`${brief(error.code, 100)}：${brief(error.message)}`);
   // Test names and assertion messages are plain text, never @mention markup.
   return lines.join('\n').replaceAll('<', '＜').replaceAll('>', '＞');

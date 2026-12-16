@@ -14,7 +14,7 @@ it('paginates past 100 load reports even when their creation times are the same'
     .mockResolvedValueOnce([rows[100]]);
   const service = new WorkbenchLoadTests(
     { workbenchConfig: { findMany } } as any,
-    {} as any,
+    { current: { loadReportPageSize: 100 } } as any,
     {} as any,
   );
 
@@ -46,7 +46,7 @@ it('reads an MCP report page directly at its requested offset', async () => {
   const findMany = jest.fn().mockResolvedValue(rows);
   const service = new WorkbenchLoadTests(
     { workbenchConfig: { findMany } } as any,
-    {} as any,
+    { current: { loadReportPageSize: 100 } } as any,
     {} as any,
   );
 

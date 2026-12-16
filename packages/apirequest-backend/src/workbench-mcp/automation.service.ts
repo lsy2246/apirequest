@@ -19,11 +19,11 @@ import {
   Environment,
   EnvironmentVariable,
   GlobalEnvironment,
-  DEFAULT_CASE_TIMEOUT_MS,
+  scheduleDeadline,
   type AutomationConfig,
 } from '@apirequest/data';
 import { ReqType } from 'src/types/RequestTypes';
-import { capacityLimit } from 'src/capacity/capacity.service';
+import { capacityLimit, capacitySnapshot } from 'src/capacity/capacity.service';
 import { LOCAL_WORKSPACE_UID } from 'src/auth/local-workspace/policy';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CollectionFolder } from 'src/types/CollectionFolder';
@@ -103,7 +103,7 @@ function parseRule(value: unknown): Rule | null {
     value.type === 'interval' &&
     Number.isSafeInteger(value.minutes) &&
     Number(value.minutes) >= 1 &&
-    Number(value.minutes) <= 10080
+    Number(value.minutes) <= capacityLimit('scheduleIntervalMinutes')
   ) {
     return { type: 'interval', minutes: Number(value.minutes) };
   }
@@ -753,7 +753,7 @@ export class WorkbenchAutomationService
 
     const overrides: Schedule['overrides'] = [];
     if (rule && input.overrides !== undefined) {
-      if (!Array.isArray(input.overrides) || input.overrides.length > 500)
+      if (!Array.isArray(input.overrides) || input.overrides.length > capacityLimit('scheduleVariables'))
         throw new BadRequestException('Invalid environment values');
       const allowed = new Map(
         variables(env?.variables).map(({ key, secret }) => [key, secret]),
@@ -764,7 +764,7 @@ export class WorkbenchAutomationService
           typeof item.key !== 'string' ||
           typeof item.secret !== 'boolean' ||
           typeof item.value !== 'string' ||
-          item.value.length > 65536
+          item.value.length > capacityLimit('scheduleValueChars')
         )
           throw new BadRequestException('Invalid environment value');
         if (allowed.get(item.key) === item.secret) {
@@ -1456,7 +1456,7 @@ export class WorkbenchAutomationService
     if (this.closing) throw new Error('runner_error');
     // 执行进程只接收这轮的数据，脚本和 CLI 不能读取后端进程的凭证或向服务日志输出请求。
     const worker = new Worker(join(__dirname, 'automation.worker.js'), {
-      workerData,
+      workerData: { ...(workerData as object), capacity: capacitySnapshot() },
       env: {},
       stdout: true,
       stderr: true,
@@ -1476,15 +1476,12 @@ export class WorkbenchAutomationService
       caseCount.reduce(
         (sum, entry) =>
           sum +
-          (entry.timeoutMs ?? DEFAULT_CASE_TIMEOUT_MS) +
+          (entry.timeoutMs ?? capacityLimit('caseDefaultTimeoutMs')) +
           (caseConfig?.delay ?? 0),
         0,
       ) * (caseConfig?.iterations ?? 1);
-    const runBudget = Math.min(
-      2_147_483_647,
-      Math.max(timeoutMs, caseBudget + 30_000),
-    );
-    let timer: NodeJS.Timeout;
+    const runBudget = Math.max(timeoutMs, caseBudget + 30_000);
+    let cancelTimer: (() => void) | undefined;
     try {
       return await new Promise((resolve, reject) => {
         let remaining = runBudget;
@@ -1493,7 +1490,7 @@ export class WorkbenchAutomationService
         let timerPaused = false;
         const armTimer = () => {
           resumedAt = Date.now();
-          timer = setTimeout(() => reject(new Error('timeout')), remaining);
+          cancelTimer = scheduleDeadline(remaining, () => reject(new Error('timeout')));
         };
         armTimer();
         if (runID)
@@ -1523,7 +1520,7 @@ export class WorkbenchAutomationService
                 if (!timerPaused) {
                   timerPaused = true;
                   remaining = Math.max(1, remaining - (Date.now() - resumedAt));
-                  clearTimeout(timer);
+                  cancelTimer?.();
                 }
                 await onStatus?.('paused');
               } catch (error) {
@@ -1553,7 +1550,7 @@ export class WorkbenchAutomationService
         worker.once('exit', () => reject(new Error('runner_error')));
       });
     } finally {
-      clearTimeout(timer);
+      cancelTimer?.();
       if (runID) this.runActions.delete(runID);
       await worker.terminate();
       this.workers.delete(worker);

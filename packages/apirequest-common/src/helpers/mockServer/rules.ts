@@ -1,3 +1,4 @@
+import { workbenchLimit } from "@apirequest/data"
 export type RuleServer = {
   id: string
   name: string
@@ -239,7 +240,7 @@ export const defaultForward = (): MockForward => ({
   method: "",
   headers: {},
   removeHeaders: [],
-  timeoutMs: 30000,
+  timeoutMs: Math.min(workbenchLimit("mockDefaultUpstreamMs"), workbenchLimit("mockUpstreamTimeoutMs")),
   preserveQuery: true,
 })
 export const defaultWebSocket = (): MockWebSocket => ({

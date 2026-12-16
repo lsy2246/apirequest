@@ -498,10 +498,9 @@
                     :value="draft.timeoutMs ?? ''"
                     type="number"
                     min="1"
-                    :max="MAX_CASE_TIMEOUT_MS"
                     step="1"
                     class="case-field"
-                    :placeholder="t('request_case.timeout_inherit')"
+                    :placeholder="t('request_case.timeout_inherit', { ms: serviceLimits.caseDefaultTimeoutMs })"
                     @input="
                       draft.timeoutMs =
                         ($event.target as HTMLInputElement).value === ''
@@ -588,6 +587,7 @@
 </template>
 
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import { v4 as uuidV4 } from "uuid"
 import { useRouter } from "vue-router"
 import { makeCollection } from "@apirequest/data"
@@ -607,7 +607,6 @@ import {
 } from "~/helpers/workbench-update"
 import { cloneDeep } from "lodash-es"
 import {
-  MAX_CASE_TIMEOUT_MS,
   CaseTimeoutError,
   type HoppRESTRequest,
 } from "@apirequest/data"

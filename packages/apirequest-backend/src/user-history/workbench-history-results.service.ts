@@ -1,3 +1,4 @@
+import { capacityLimit } from 'src/capacity/capacity.service';
 import { requestPayload } from 'src/request-payload';
 import {
   BadRequestException,
@@ -46,7 +47,7 @@ function validDays(value: unknown): value is number {
     typeof value === 'number' &&
     Number.isInteger(value) &&
     value > 0 &&
-    value <= 36500
+    value <= capacityLimit('historyRetentionDays')
   );
 }
 
@@ -219,7 +220,7 @@ export class WorkbenchHistoryResultsService {
     const search = typeof options.search === 'string'
       ? options.search.trim().toLowerCase().slice(0, 500)
       : '';
-    const limit = 30;
+    const limit = capacityLimit('historyPageSize');
     const rows = await this.prisma.$queryRaw<{
       id: string;
       reqType: 'REST' | 'GQL';
@@ -394,7 +395,7 @@ export class WorkbenchHistoryResultsService {
           if (!metadata) {
             const newline = data.indexOf(10);
             const prefixEnd = newline === -1 ? data.length : newline;
-            if (prefix.length + prefixEnd > 1024 * 1024) {
+            if (prefix.length + prefixEnd > capacityLimit('historyMetadataKiB') * 1024) {
               throw new BadRequestException('Response metadata is too large');
             }
             prefix = Buffer.concat([prefix, data.subarray(0, prefixEnd)]);
@@ -464,7 +465,7 @@ export class WorkbenchHistoryResultsService {
     try {
       // 仅处理用户显式保存的链接。请求不携带工作台 Cookie 或接口认证头。
       const response = await fetch(target, {
-        signal: AbortSignal.timeout(600_000),
+        signal: AbortSignal.timeout(capacityLimit('historyDownloadMs')),
       });
       if (!response.ok || !response.body)
         throw new BadRequestException('Could not fetch the file');

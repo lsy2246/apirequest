@@ -1,5 +1,17 @@
-export const DEFAULT_CASE_TIMEOUT_MS = 10_000
-export const MAX_CASE_TIMEOUT_MS = 3_600_000
+// 浏览器和 Node 的单次定时器使用 32 位毫秒数。长用例按实际经过时间分段唤醒，
+// 不把运行时的单段时长当作用例上限。取消或完成时只需清理当前一段。
+export function scheduleDeadline(duration: number, expire: () => void) {
+  const start = Date.now()
+  let timer: ReturnType<typeof setTimeout>
+  const arm = () => {
+    const remaining = duration - (Date.now() - start)
+    if (remaining <= 0) expire()
+    else timer = setTimeout(arm, Math.min(remaining, 0x7fffffff))
+  }
+  arm()
+  return () => clearTimeout(timer)
+}
+
 const deadlines = new WeakMap<AbortSignal, number>()
 export const caseDeadline = (signal?: AbortSignal) =>
   signal ? deadlines.get(signal) : undefined
@@ -27,10 +39,8 @@ export async function runWithCaseDeadline<T>(
   deadlines.set(controller.signal, started + timeoutMs)
   const onParentAbort = () => controller.abort(parentSignal?.reason)
   parentSignal?.addEventListener("abort", onParentAbort, { once: true })
-  const timer = setTimeout(
-    () =>
-      controller.abort(new CaseTimeoutError(timeoutMs, Date.now() - started)),
-    timeoutMs
+  const cancelTimer = scheduleDeadline(timeoutMs, () =>
+    controller.abort(new CaseTimeoutError(timeoutMs, Date.now() - started))
   )
   try {
     const result = await raceWithSignal(
@@ -54,7 +64,7 @@ export async function runWithCaseDeadline<T>(
     }
     throw error
   } finally {
-    clearTimeout(timer)
+    cancelTimer()
     parentSignal?.removeEventListener("abort", onParentAbort)
     // A script may have started work without awaiting it. It cannot outlive its case.
     controller.abort(new DOMException("Test case finished", "AbortError"))

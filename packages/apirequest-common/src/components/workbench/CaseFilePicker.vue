@@ -25,11 +25,12 @@
     </div>
     <p v-if="error" role="alert" class="text-tiny text-red-500">{{ error }}</p>
     <p class="text-tiny text-secondaryLight">
-      {{ t("request_case.file_limit") }}
+      {{ t("request_case.file_limit", { size: serviceLimits.caseFileMiB }) }}
     </p>
   </div>
 </template>
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import { v4 as uuidV4 } from "uuid"
 import { ref } from "vue";
 import { useI18n } from "~/composables/i18n";
@@ -52,7 +53,8 @@ async function select(event: Event) {
     file.value = await readCaseFile(selected)
   } catch (e) {
     error.value = t(
-      `request_case.${(e as Error).message === "case_file_too_large" ? "file_too_large" : "file_failed"}`
+      `request_case.${(e as Error).message === "case_file_too_large" ? "file_too_large" : "file_failed"}`,
+      { size: serviceLimits.value.caseFileMiB }
     )
   } finally {
     reading.value = false

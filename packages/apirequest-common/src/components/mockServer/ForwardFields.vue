@@ -36,8 +36,8 @@
             }}<input
               v-model.number="model.timeoutMs"
               type="number"
-              min="100"
-              max="120000"
+              min="1"
+              :max="serviceLimits.mockUpstreamTimeoutMs"
               required
               class="mock-field mt-1 w-full"
           /></label>
@@ -74,6 +74,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import { ref, watch } from "vue"
 import { useI18n } from "~/composables/i18n"

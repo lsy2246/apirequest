@@ -2,7 +2,7 @@ import { snapshotRESTRequest } from "../test-runner/request-snapshot"
 import { cloneDeep } from "lodash-es"
 import * as E from "fp-ts/Either"
 import {
-  DEFAULT_CASE_TIMEOUT_MS,
+  workbenchLimit,
   runWithCaseDeadline,
   type HoppRESTRequest,
 } from "@apirequest/data"
@@ -58,7 +58,7 @@ export async function executeRequestCase(
     environment?: ReturnType<typeof caseEnvironmentState>
   } = {}
 ): Promise<CaseRunResult> {
-  const timeoutMs = entry.timeoutMs ?? DEFAULT_CASE_TIMEOUT_MS
+  const timeoutMs = entry.timeoutMs ?? workbenchLimit("caseDefaultTimeoutMs")
   return runWithCaseDeadline(
     timeoutMs,
     async (signal) => {

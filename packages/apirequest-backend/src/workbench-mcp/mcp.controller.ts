@@ -464,6 +464,16 @@ export class WorkbenchMcpController {
     res.setHeader('Cache-Control', 'no-store');
     return this.service.createToken(req.user.uid, body);
   }
+  @Post('tokens/:id/permissions')
+  @UseGuards(JwtAuthGuard)
+  updateTokenPermissions(
+    @Req() req: OwnerRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    this.owner(req);
+    return this.service.updateTokenPermissions(req.user.uid, id, body);
+  }
   @Post('tokens/:id/copy')
   @UseGuards(JwtAuthGuard)
   copyToken(@Req() req: OwnerRequest, @Param('id') id: string) {
@@ -673,7 +683,7 @@ export class WorkbenchMcpController {
     if (
       (body.stage !== 'before' && body.stage !== 'after') ||
       typeof body.script !== 'string' ||
-      body.script.length > 256 * 1024 ||
+      body.script.length > this.capacity.current.executionScriptChars ||
       !body.request ||
       typeof body.request !== 'object' ||
       !body.envs ||

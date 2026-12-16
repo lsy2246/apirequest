@@ -26,6 +26,12 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (command === "workbench_mcp_reply")
       fixture.replies.get(payload.id)?.(payload)
     if (command === "workbench_mcp_access") {
+      if (payload?.update) {
+        const token = fixture.tokens.find(({ id }) => id === payload.update.id)
+        if (!token) throw new Error("Token not found")
+        token.permissions = payload.update.permissions
+        return { token: structuredClone(token) }
+      }
       if (payload?.delete) fixture.tokens = fixture.tokens.filter(({ id }) => id !== payload.delete)
       return { enabled: fixture.tokens.length > 0, tokens: structuredClone(fixture.tokens) }
     }
@@ -300,6 +306,28 @@ describe("expanded desktop MCP resources", () => {
     expect(fixture.capture.mock.calls.filter(([path]) => path === "/record")).toHaveLength(0)
   })
 });
+
+it("applies desktop permission edits only to subsequent requests", async () => {
+  const doc = await propose(cases[0])
+  const socket = await propose(cases[3])
+  const path = "tokens/scope-1/permissions"
+  await expect(nativeMcpAPI(path, { permissions: [{ resource: "capture_record", access: "write" }] }))
+    .rejects.toThrow()
+  const permissions = [{ resource: "documentation", access: "read" }]
+  await expect(nativeMcpAPI(path, { permissions })).resolves.toMatchObject({
+    token: { name: "Desktop assistant", id: "scope-1", permissions },
+  })
+  await expect(call("workbench_help", {})).resolves.toMatchObject({ permissions })
+  await expect(propose(cases[0])).rejects.toThrow("does not have write access")
+  await expect(call("workbench_change_status", { proposalID: doc.id })).resolves.toMatchObject({ status: "pending" })
+  await expect(call("workbench_change_status", { proposalID: socket.id })).rejects.toThrow("Proposal does not exist")
+  await expect(nativeMcpAPI("state", undefined)).resolves.toMatchObject({ pendingCount: 2 })
+  await expect(nativeMcpAPI(`proposals/${doc.id}/decision`, { approve: true }))
+    .resolves.toMatchObject({ status: "applied" })
+  await expect(nativeMcpAPI(`proposals/${socket.id}/decision`, { approve: false }))
+    .resolves.toMatchObject({ status: "rejected" })
+  expect(fixture.apply).toHaveBeenCalledTimes(1)
+})
 
 it("enforces desktop read scopes and revokes just the selected token's pending proposal", async () => {
   fixture.tokens.push({ id: "scope-2", name: "Reader", permissions: [{ resource: "documentation", access: "read" }] })

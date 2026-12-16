@@ -30,6 +30,7 @@ import { useFullI18n } from "~/composables/i18n";
 import { useWorkbenchNavigation } from "~/composables/workbenchNavigation";
 import WorkbenchLiveUpdates from "~/components/workbench/LiveUpdates.vue";
 import { isLocalWorkbench } from "~/platform";
+import { readServiceCapacity } from "~/helpers/service-capacity"
 import { subscribeWorkbench } from "~/services/workbench-realtime.service";
 import { clearPreparedAutomationReports, prefetchAutomationReports } from "~/helpers/workbench-page-data"
 
@@ -46,8 +47,10 @@ const liveSource = computed(() =>
 let stopLiveConnection: (() => void) | undefined
 onMounted(() => {
   if (!isLocalWorkbench()) return
-  // Keep one shared owner connection across page navigation, without fetching data.
-  stopLiveConnection = subscribeWorkbench("backend", [], () => {})
+  // 启动、重连或其他页面修改容量后，刷新编辑器和共享校验器。
+  stopLiveConnection = subscribeWorkbench("backend", ["capacity"], () => {
+    void readServiceCapacity().catch(() => {})
+  })
 })
 onBeforeUnmount(() => {
   stopLiveConnection?.()

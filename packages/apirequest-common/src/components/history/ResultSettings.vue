@@ -38,7 +38,7 @@
                   v-model.number="retentionDays"
                   type="number"
                   min="1"
-                  max="36500"
+                  :max="serviceLimits.historyRetentionDays"
                   list="history-retention-days"
                   class="w-20 rounded border border-divider bg-primary px-3 h-9"
                 />
@@ -118,7 +118,7 @@
                   v-model.number="days"
                   type="number"
                   min="1"
-                  max="36500"
+                  :max="serviceLimits.historyRetentionDays"
                   class="w-20 rounded border border-divider bg-primary px-3 h-9"
                 />
               </label>
@@ -178,6 +178,7 @@
 </template>
 
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import { computed, onMounted, ref, watch } from "vue"
 import type { HoppCollection } from "@apirequest/data"
@@ -248,7 +249,7 @@ const matchingRequests = computed(() => {
 })
 
 const validDays = (value: number) =>
-  Number.isInteger(value) && value >= 1 && value <= 36500
+  Number.isInteger(value) && value >= 1 && value <= serviceLimits.value.historyRetentionDays
 
 function toggleExclusion(ids: string[], checked: boolean) {
   const next = new Set(excluded.value)

@@ -1,3 +1,4 @@
+import { capacityLimit } from 'src/capacity/capacity.service';
 import {
   BadRequestException,
   ConflictException,
@@ -144,9 +145,10 @@ export class WorkbenchRequestCasesService {
         scope.type === 'search' &&
         typeof scope.query === 'string' &&
         scope.query.trim() &&
-        scope.query.length <= 100
+        scope.query.length <= capacityLimit('searchQueryChars')
       ) {
         const pattern = `%${scope.query.trim().replace(/[\\%_]/g, '\\$&')}%`;
+        const searchLimit = capacityLimit('caseSearchResults');
         const matches = await this.prisma.$queryRaw<
           { requestID: string; revision: number; entry: Summary }[]
         >`
@@ -156,14 +158,14 @@ export class WorkbenchRequestCasesService {
           CROSS JOIN LATERAL jsonb_array_elements(cases."summary") WITH ORDINALITY AS item(entry, position)
           WHERE cases."ownerUid" = ${ownerUid} AND NOT summary."gql"
             AND (item.entry->>'name' ILIKE ${pattern} OR summary."title" ILIKE ${pattern})
-          ORDER BY summary."orderIndex", cases."requestID", item.position LIMIT 301
+          ORDER BY summary."orderIndex", cases."requestID", item.position LIMIT ${searchLimit + 1}
         `;
-        truncated = matches.length > 300;
+        truncated = matches.length > searchLimit;
         const grouped = new Map<
           string,
           { requestID: string; summary: Summary[]; revision: number }
         >();
-        for (const { requestID, revision, entry } of matches.slice(0, 300)) {
+        for (const { requestID, revision, entry } of matches.slice(0, searchLimit)) {
           const current = grouped.get(requestID) ?? {
             requestID,
             summary: [],

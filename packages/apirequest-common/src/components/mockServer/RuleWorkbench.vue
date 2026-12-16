@@ -567,7 +567,7 @@
                   type="button"
                   outline
                   :label="t('mock_rule.add_condition')"
-                  :disabled="rule.conditions.length >= 20"
+                  :disabled="rule.conditions.length >= serviceLimits.mockConditions"
                   @click="
                     rule.conditions.push({
                       source: 'header',
@@ -679,7 +679,7 @@
                   type="button"
                   outline
                   :label="t('mock_rule.add_step')"
-                  :disabled="rule.steps.length >= 30"
+                  :disabled="rule.steps.length >= serviceLimits.mockSteps"
                   @click="rule.steps.push(newStep())"
                 />
               </div>
@@ -757,7 +757,7 @@
                       v-model.number="step.delayMs"
                       type="number"
                       min="0"
-                      max="60000"
+                       :max="serviceLimits.mockStepDelayMs"
                       placeholder="0"
                       class="mock-field mt-1 w-full"
                     />
@@ -771,7 +771,7 @@
                       v-model.number="step.times"
                       type="number"
                       min="1"
-                      max="10000"
+                      :max="serviceLimits.mockStepTimes"
                       required
                       class="mock-field mt-1 w-full"
                     />
@@ -783,7 +783,7 @@
                       v-model.number="step.intervalMs"
                       type="number"
                       min="0"
-                      max="60000"
+                      :max="serviceLimits.mockSseDurationMs"
                       required
                       class="mock-field mt-1 w-full"
                     />
@@ -1096,6 +1096,7 @@
 </template>
 
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import { v4 as uuidV4 } from "uuid"
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import "./fields.css"
@@ -1431,10 +1432,10 @@ function seedStream(step: DraftStep, action: DraftStep["action"]) {
   if (action === "script")
     step.script ??= {
       code: "const items = request.body?.items ?? [];\nconst total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);\nreturn { statusCode: 200, body: { total } };",
-      timeoutMs: 1000,
+      timeoutMs: Math.min(serviceLimits.value.mockDefaultScriptMs, serviceLimits.value.mockScriptTimeoutMs),
     }
   if (action === "callback")
-    step.callback ??= { url: "", headers: {}, timeoutMs: 10000 }
+    step.callback ??= { url: "", headers: {}, timeoutMs: Math.min(10000, serviceLimits.value.mockUpstreamTimeoutMs) }
   if (action === "forward") step.forward ??= defaultForward()
   if (action === "websocket") step.websocket ??= defaultWebSocket()
   if (action === "file" && [204, 205, 304].includes(step.statusCode))

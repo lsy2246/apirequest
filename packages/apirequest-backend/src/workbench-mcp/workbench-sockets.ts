@@ -15,7 +15,7 @@ export class WorkbenchSockets implements OnModuleDestroy {
     const { id, protocols, graphql } = body;
     if (graphql !== undefined &&
       (!graphql || typeof graphql.init !== 'string' || typeof graphql.subscribe !== 'string' ||
-        graphql.init.length > 1024 * 1024 || graphql.subscribe.length > 1024 * 1024))
+        graphql.init.length > this.capacity.current.socketMessageKiB * 1024 || graphql.subscribe.length > this.capacity.current.socketMessageKiB * 1024))
       throw new BadRequestException('Invalid GraphQL subscription');
     let url: URL;
     try {
@@ -33,7 +33,7 @@ export class WorkbenchSockets implements OnModuleDestroy {
 
     const socket = new WebSocket(url, protocols, {
       handshakeTimeout: this.capacity.current.relayTimeoutSeconds * 1000,
-      maxPayload: 1024 * 1024,
+      maxPayload: this.capacity.current.socketMessageKiB * 1024,
       perMessageDeflate: false,
     });
     this.sessions.set(id, { owner, socket });
@@ -42,7 +42,7 @@ export class WorkbenchSockets implements OnModuleDestroy {
     response.flushHeaders();
     const send = (event: unknown) => {
       if (response.destroyed || response.writableEnded) return;
-      if (response.writableLength > 2 * 1024 * 1024) {
+      if (response.writableLength > this.capacity.current.socketBufferKiB * 1024) {
         socket.terminate();
         response.destroy();
         return;
@@ -89,7 +89,7 @@ export class WorkbenchSockets implements OnModuleDestroy {
     object(body);
     const session = this.sessions.get(id);
     if (!session || session.owner !== owner || session.socket.readyState !== WebSocket.OPEN ||
-      typeof body.message !== 'string' || Buffer.byteLength(body.message) > 1024 * 1024
+      typeof body.message !== 'string' || Buffer.byteLength(body.message) > this.capacity.current.socketMessageKiB * 1024
     ) throw new BadRequestException('WebSocket session is unavailable');
     return new Promise<{ sent: true }>((resolve, reject) => {
       session.socket.send(body.message, (error) => {

@@ -1,3 +1,4 @@
+import { workbenchLimit } from "./service-capacity"
 import { z } from "zod"
 import cloneDeep from "lodash/cloneDeep"
 
@@ -29,7 +30,7 @@ export const PackageSchema = z
   .object({
     format: z.literal("apirequest.config"),
     createdAt: z.string().datetime(),
-    entries: z.array(EntrySchema).max(20000),
+    entries: z.array(EntrySchema).refine((entries) => entries.length <= workbenchLimit("workspaceImportEntries")),
   })
   .strict()
   .superRefine((pack, ctx) => {
@@ -48,7 +49,7 @@ export const makePackage = (entries: Entry[]): ConfigPackage => ({
   createdAt: new Date().toISOString(),
   entries,
 })
-export const MAX_PACKAGE_BYTES = 64 * 1024 * 1024
+const packageBytes = () => workbenchLimit("configImportMiB") * 1024 * 1024
 
 export function canonical(value: unknown): string {
   if (value === undefined) return "null"
@@ -332,8 +333,8 @@ export async function encodePackage(pack: ConfigPackage, password = "") {
         `“${entry.name}”包含临时上传文件，请先在接口用例中保存文件样本后再导出`
       )
   const text = JSON.stringify(PackageSchema.parse(pack))
-  if (new TextEncoder().encode(text).length > MAX_PACKAGE_BYTES)
-    throw new Error("配置包超过 64 MB，请缩小范围或去掉文件附件")
+  if (new TextEncoder().encode(text).length > packageBytes())
+    throw new Error(`配置包超过 ${workbenchLimit("configImportMiB")} MiB，请缩小范围或去掉文件附件`)
   if (!password) return text
   const salt = crypto.getRandomValues(new Uint8Array(16)),
     iv = crypto.getRandomValues(new Uint8Array(12))
@@ -342,18 +343,21 @@ export async function encodePackage(pack: ConfigPackage, password = "") {
     await key(password, salt),
     new TextEncoder().encode(text)
   )
-  return JSON.stringify({
+  const encrypted = JSON.stringify({
     format: "apirequest.encrypted",
     salt: b64(salt),
     iv: b64(iv),
     data: b64(new Uint8Array(data)),
   })
+  if (new TextEncoder().encode(encrypted).length > packageBytes())
+    throw new Error("加密后配置包超过导入容量")
+  return encrypted
 }
 export async function decodePackage(
   text: string,
   password = ""
 ): Promise<ConfigPackage> {
-  if (new TextEncoder().encode(text).length > MAX_PACKAGE_BYTES * 1.4)
+  if (new TextEncoder().encode(text).length > packageBytes())
     throw new Error("配置包过大")
   let parsed: any
   const parseJSON = (value: string) => {

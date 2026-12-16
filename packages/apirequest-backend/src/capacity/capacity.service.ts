@@ -1,3 +1,5 @@
+import { workbenchEvents } from '../workbench-events';
+import { capacityDefaults as defaultValues, setWorkbenchCapacity } from '@apirequest/data';
 import {
   BadRequestException,
   ConflictException,
@@ -13,51 +15,10 @@ export const KIB = 1024;
 export const MIB = KIB * 1024;
 const id = 'workbench:service-capacity';
 
-const defaultValues = {
-  rateWindowSeconds: 10,
-  workspaceReads: 100,
-  batchReads: 100,
-  externalMcp: 100,
-  publicMock: 100,
-  relayRequests: 100,
-  relayConcurrency: 32,
-  relayTimeoutSeconds: 120,
-  relayBodyMiB: 32,
-  responsePreviewKiB: 256,
-  collectionImportMiB: 50,
-  configImportMiB: 90,
-  detailBatchSize: 200,
-  eventConnections: 16,
-  mcpConfigMiB: 2,
-  mcpReasonChars: 2000,
-  mcpNameChars: 255,
-  folderPageSize: 200,
-  searchResultSize: 20,
-  configPageSize: 100,
-  workspaceImportEntries: 20000,
-  workspaceImportTimeoutSeconds: 30,
-  syncFileMiB: 90,
-  syncTimeoutSeconds: 45,
-  mockBodyMiB: 20,
-  mockRegexInputKiB: 64,
-  mockRuleCount: 1000,
-  mockRulesMiB: 1,
-  mockFilesMiB: 20,
-  automationMaxIterations: 1000,
-  automationMaxDelaySeconds: 60,
-  notificationChannels: 50,
-  loadMaxConcurrency: 32,
-  loadMaxRequests: 10000,
-  loadMaxDurationSeconds: 300,
-  loadMaxTimeoutMs: 120000,
-  loadMaxAttempts: 100000,
-  jsonBodyMaxMiB: 100,
-  graphqlComplexity: 50,
-} as const;
-
 type Setting = keyof typeof defaultValues;
 export type CapacityValues = Record<Setting, number>;
 let activeCapacity: CapacityValues = { ...defaultValues };
+export const capacitySnapshot = () => ({ ...activeCapacity });
 export const capacityLimit = (key: Setting) => activeCapacity[key];
 export type CapacityRateGroup =
   | 'workspaceReads'
@@ -113,9 +74,11 @@ export class CapacityService implements OnModuleInit {
         throw new BadRequestException(
           `${key} 必须为${allowsZero ? '非负' : '正'}整数`,
         );
+      if (setting.endsWith('Minutes') && !Number.isSafeInteger(value * 60000))
+        throw new BadRequestException(`${key} 超出系统可表示的时长`);
       if (timerSettings.has(setting) && value * 1000 > maxTimerMs)
         throw new BadRequestException(`${key} 超出系统计时器可表示的时长`);
-      if (setting === 'loadMaxTimeoutMs' && value > maxTimerMs)
+      if (setting.endsWith('Ms') && setting !== 'caseDefaultTimeoutMs' && value > maxTimerMs)
         throw new BadRequestException(`${key} 超出系统计时器可表示的时长`);
       if (key.endsWith('MiB') && !Number.isSafeInteger(value * 2 * MIB + MIB))
         throw new BadRequestException(`${key} 超出系统可表示的字节数`);
@@ -123,18 +86,15 @@ export class CapacityService implements OnModuleInit {
         throw new BadRequestException(`${key} 超出系统可表示的字节数`);
       overrides[setting] = value;
     }
-    const values = { ...defaultValues, ...overrides };
-    if (values.loadMaxRequests > values.loadMaxAttempts)
-      throw new BadRequestException('Load request limit exceeds total attempts');
-    if (values.mcpConfigMiB * MIB > 100 * MIB - 4096)
-      throw new BadRequestException('MCP configuration exceeds bridge input capacity');
     return overrides;
   }
 
   async onModuleInit() {
     const row = await this.prisma.workbenchConfig.findUnique({ where: { id } });
     if (!row) {
+      this.state = undefined;
       activeCapacity = defaultValues;
+      setWorkbenchCapacity(activeCapacity);
       return;
     }
     const overrides = this.parse(JSON.parse(row.value));
@@ -143,6 +103,7 @@ export class CapacityService implements OnModuleInit {
       revision: row.revision,
     };
     activeCapacity = this.state.values;
+    setWorkbenchCapacity(activeCapacity);
   }
 
   get current(): CapacityValues {
@@ -170,7 +131,14 @@ export class CapacityService implements OnModuleInit {
         4 * Math.ceil((current.mockFilesMiB * MIB) / 3) +
           current.mockRulesMiB * MIB + MIB,
       );
+    if (route.startsWith('/v1/workbench-mcp/execution/socket'))
+      return Math.max(defaultLimit, current.socketMessageKiB * KIB * 12 + MIB);
     switch (route) {
+      // MCP 提案、脚本和 WebSocket 的信封可能大于普通 JSON 请求。
+      case '/v1/workbench-mcp/tool':
+        return Math.max(defaultLimit, (current.mcpConfigMiB + 1) * MIB);
+      case '/v1/workbench-mcp/execution/scripts':
+        return Math.max(defaultLimit, current.executionScriptChars * 6 + MIB);
       case '/v1/auth/local-collections':
         // Collection JSON is embedded as a string and may need escaping.
         return Math.max(
@@ -258,6 +226,8 @@ export class CapacityService implements OnModuleInit {
     if (!this.state || this.state.revision < next.revision) {
       this.state = next;
       activeCapacity = next.values;
+      setWorkbenchCapacity(activeCapacity);
+      workbenchEvents.publish(ownerUid, 'capacity');
     }
   }
 }

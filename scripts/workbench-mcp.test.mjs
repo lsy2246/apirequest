@@ -38,3 +38,14 @@ test('远端失败作为工具错误返回，不伪装成功',async()=>{
  const result=await h({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'workbench_help'}})
  assert.equal(result.result.isError,true);assert.equal(result.result.content[0].text,'Conflict')
 })
+
+test('工具发现后采用服务端桥接配置', async () => {
+  const limits = { concurrency: 8, timeoutMs: 20000, inputChars: 1024 }
+  const bridge = { concurrency: 13, timeoutMs: 33000, inputChars: 201 * 1024 * 1024 }
+  const h = createHandler(env, async () => ({
+    ok: true, json: async () => ({ permissions: [], bridge }),
+  }), limits)
+  await initialize(h)
+  await h({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+  assert.deepEqual(limits, bridge)
+})

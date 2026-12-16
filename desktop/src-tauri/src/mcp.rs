@@ -73,6 +73,23 @@ pub struct TokenInput {
     permissions: Vec<Permission>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionUpdate {
+    id: String,
+    permissions: Vec<Permission>,
+}
+
+fn valid_permissions(permissions: &[Permission]) -> bool {
+    let mut resources = HashSet::new();
+    !permissions.is_empty() && permissions.iter().all(|permission| {
+        let resource = permission.resource.as_str();
+        ENTITIES.contains(&resource)
+            && resources.insert(resource)
+            && (permission.access == PermissionAccess::Read || !READ_ONLY.contains(&resource))
+    })
+}
+
 #[derive(Deserialize, Serialize)]
 struct StoredToken {
     id: String,
@@ -87,6 +104,18 @@ impl StoredToken {
         json!({"id":self.id,"name":self.input.name,"permissions":self.input.permissions,
             "copyable":self.sealed_secret.is_some()})
     }
+}
+
+fn update_permissions(tokens: &mut [StoredToken], update: PermissionUpdate) -> CommandResult<Value> {
+    if !valid_permissions(&update.permissions) {
+        return Err("Invalid token permissions".into());
+    }
+    let token = tokens
+        .iter_mut()
+        .find(|entry| entry.id == update.id)
+        .ok_or("Token not found")?;
+    token.input.permissions = update.permissions;
+    Ok(token.summary())
 }
 
 type Reply = Result<Value, String>;
@@ -394,6 +423,7 @@ pub fn workbench_mcp_access(
     service: State<'_, Arc<McpService>>,
     mock: State<'_, Arc<crate::mock::MockService>>,
     create: Option<TokenInput>,
+    update: Option<PermissionUpdate>,
     copy: Option<String>,
     delete: Option<String>,
 ) -> CommandResult<Value> {
@@ -401,13 +431,8 @@ pub fn workbench_mcp_access(
     let mut tokens = service.tokens()?;
     if let Some(mut input) = create {
         input.name = input.name.trim().to_string();
-        let mut resources = HashSet::new();
         if input.name.is_empty() || input.name.encode_utf16().count() > 100 || input.name.chars().any(char::is_control)
-            || input.permissions.is_empty()
-            || input.permissions.iter().any(|permission|
-                !ENTITIES.contains(&permission.resource.as_str())
-                || !resources.insert(permission.resource.as_str())
-                || (permission.access == PermissionAccess::Write && READ_ONLY.contains(&permission.resource.as_str())))
+            || !valid_permissions(&input.permissions)
         {
             return Err("Invalid token name or permissions".into());
         }
@@ -426,6 +451,12 @@ pub fn workbench_mcp_access(
         service.save_tokens(&tokens)?;
         crate::realtime::notify("ai");
         return Ok(json!({"token":summary,"mcpServers":mcp_servers(port, &secret)}));
+    }
+    if let Some(update) = update {
+        let summary = update_permissions(&mut tokens, update)?;
+        service.save_tokens(&tokens)?;
+        crate::realtime::notify("ai");
+        return Ok(json!({"token":summary}));
     }
     if let Some(id) = copy {
         let token = tokens.iter().find(|entry| entry.id == id).ok_or("Token not found")?;
@@ -470,4 +501,35 @@ pub fn workbench_documentation_url(
 ) -> CommandResult<String> {
     let id = Uuid::parse_str(&id).map_err(|error| error.to_string())?;
     Ok(format!("http://127.0.0.1:{}/docs/{id}", service.port()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_edits_preserve_the_secret_and_reject_invalid_grants() {
+        let mut tokens: Vec<StoredToken> = serde_json::from_value(json!([{
+            "id": "one", "digest": "hash", "sealed_secret": "sealed",
+            "input": {"name": "Editor", "permissions": [{"resource": "mock", "access": "write"}]}
+        }])).unwrap();
+        let edit = |permissions: Value| serde_json::from_value::<PermissionUpdate>(
+            json!({"id": "one", "permissions": permissions})
+        ).unwrap();
+        let read = json!({"resource": "mock", "access": "read"});
+        for invalid in [
+            json!([]), json!([read, read]),
+            json!([{"resource": "mock_log", "access": "write"}]),
+            json!([{"resource": "unknown", "access": "read"}]),
+        ] {
+            assert!(update_permissions(&mut tokens, edit(invalid)).is_err());
+        }
+        assert_eq!(tokens[0].summary()["permissions"][0]["access"], "write");
+        let summary = update_permissions(&mut tokens, edit(json!([read]))).unwrap();
+        assert_eq!(summary, json!({
+            "id": "one", "name": "Editor", "permissions": [read], "copyable": true
+        }));
+        assert_eq!(tokens[0].digest, "hash");
+        assert_eq!(tokens[0].sealed_secret.as_deref(), Some("sealed"));
+    }
 }

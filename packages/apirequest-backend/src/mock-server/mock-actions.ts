@@ -1,3 +1,4 @@
+import { capacityLimit } from 'src/capacity/capacity.service';
 import { Worker } from 'node:worker_threads';
 import { IncomingMock, Step, parseMockRules } from './mock-engine';
 import { request as httpRequest } from 'node:http';
@@ -26,10 +27,10 @@ export async function runMockScript(
   code: string,
   request: IncomingMock,
   params: Record<string, string>,
-  timeoutMs = 1000,
+  timeoutMs = Math.min(capacityLimit('mockDefaultScriptMs'), capacityLimit('mockScriptTimeoutMs')),
 ): Promise<unknown> {
-  if (activeScripts >= 4) {
-    if (scriptQueue.length >= 64)
+  if (activeScripts >= capacityLimit('mockScriptConcurrency')) {
+    if (scriptQueue.length >= capacityLimit('mockScriptQueue'))
       throw new Error('Too many pending Mock scripts');
     await new Promise<void>((resolve) => scriptQueue.push(resolve));
   } else activeScripts++;
@@ -71,9 +72,12 @@ export async function runMockScript(
       });
     });
   } finally {
-    const next = scriptQueue.shift();
-    if (next) next();
-    else activeScripts--;
+    // 容量下调时等待在途任务释放名额，上调时一次唤醒可运行的排队任务。
+    activeScripts--;
+    while (scriptQueue.length && activeScripts < capacityLimit('mockScriptConcurrency')) {
+      activeScripts++;
+      scriptQueue.shift()!();
+    }
   }
 }
 export function callbackMock(

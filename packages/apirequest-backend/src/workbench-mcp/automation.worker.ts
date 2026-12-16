@@ -1,6 +1,8 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { runWorkbenchAutomation } from '@apirequest/runner';
+import { runWorkbenchAutomation, setRunnerCapacity } from '@apirequest/runner';
 
+// 工作线程使用独立的模块实例，按本轮快照应用超时和摘录设置。
+setRunnerCapacity(workerData.capacity);
 let paused = false;
 let resume: (() => void) | undefined;
 let acknowledge: (() => void) | undefined;

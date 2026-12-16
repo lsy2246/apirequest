@@ -16,14 +16,15 @@
       }}<input
         v-model.number="model.timeoutMs"
         type="number"
-        min="10"
-        max="5000"
+        min="1"
+        :max="serviceLimits.mockScriptTimeoutMs"
         required
         class="mock-field mt-1 w-full"
     /></label>
   </div>
 </template>
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import { useI18n } from "~/composables/i18n"
 const model = defineModel<{ code: string; timeoutMs: number }>({
   required: true,

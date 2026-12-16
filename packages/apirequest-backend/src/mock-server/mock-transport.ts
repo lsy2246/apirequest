@@ -1,3 +1,4 @@
+import { capacityLimit } from 'src/capacity/capacity.service';
 import { scopedMockCookies } from './mock-actions';
 import { mockRequestHeaders } from './mock-headers';
 import { request as httpRequest, IncomingMessage, Server } from 'node:http';
@@ -265,7 +266,7 @@ export class MockTransportService
   }[] = [];
   private ws = new WebSocketServer({
     noServer: true,
-    maxPayload: 1024 * 1024,
+    maxPayload: capacityLimit('mockSocketMessageKiB') * 1024,
     perMessageDeflate: false,
   });
   constructor(
@@ -386,7 +387,10 @@ export class MockTransportService
       selected.step.cookies ?? [],
       `/mock/${server.subdomain}`,
     );
+    // ws 在握手完成时把缓冲限制复制到连接，已建立的连接沿用原值。
+    this.ws.options.maxPayload = capacityLimit('mockSocketMessageKiB') * 1024;
     this.ws.handleUpgrade(raw, socket, head, (client) => {
+      const logBytes = capacityLimit('mockSocketLogKiB') * 1024;
       const step = {
           ...selected.step,
           delayMs: selected.step.delayMs ?? server.delayInMs,
@@ -396,17 +400,17 @@ export class MockTransportService
       const messages: any[] = [];
       let logged = false;
       const track = (direction: string, data: string, binary = false) => {
-        if (messages.length < 200)
+        if (messages.length < capacityLimit('mockSocketLogCount'))
           messages.push({
             direction,
             data: binary
               ? Buffer.from(data, 'base64')
-                  .subarray(0, 65536)
+                  .subarray(0, logBytes)
                   .toString('base64')
-              : Buffer.from(data).subarray(0, 65536).toString('utf8'),
+              : Buffer.from(data).subarray(0, logBytes).toString('utf8'),
             binary,
             encoding: binary ? 'base64' : 'utf8',
-            truncated: Buffer.byteLength(data) > 65536,
+            truncated: (binary ? Buffer.byteLength(data, 'base64') : Buffer.byteLength(data)) > logBytes,
             time: Date.now(),
           });
       };
@@ -463,7 +467,7 @@ export class MockTransportService
       let chain = Promise.resolve();
       let pending = 0;
       client.on('message', (data, binary) => {
-        if (++pending > 100) {
+        if (++pending > capacityLimit('mockSocketPending')) {
           client.close(1008, 'Too many pending messages');
           return;
         }
@@ -547,7 +551,7 @@ export class MockTransportService
           }),
         );
       });
-      call.setTimeout(120000, () =>
+      call.setTimeout(capacityLimit('mockUpstreamTimeoutMs'), () =>
         call.destroy(new Error('Request timed out')),
       );
       call.on('error', reject);

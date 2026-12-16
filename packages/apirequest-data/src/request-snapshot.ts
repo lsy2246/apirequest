@@ -1,3 +1,4 @@
+import { workbenchLimit } from "./service-capacity"
 import { z } from "zod"
 
 const requestFields = z.array(z.object({ key: z.string(), value: z.string() }))
@@ -46,7 +47,6 @@ const isSensitiveField = (key: string) =>
   !/^(max(?:[_-]?(?:completion|output|input))?|input|output|total|prompt|completion)[_-]?tokens$/i.test(
     key
   )
-const textLimit = 65536
 
 export function snapshotRequest(
   input: PreparedRequest,
@@ -92,7 +92,7 @@ export function snapshotRequest(
   const fields = (items: RequestField[]) =>
     items.map(({ key, value }) => ({
       key: mask(key),
-      value: privateKey(key) ? hidden : mask(value).slice(0, textLimit),
+      value: privateKey(key) ? hidden : mask(value).slice(0, workbenchLimit("snapshotTextChars")),
     }))
   const url = input.url.split("#", 1)[0]
   const sep = url.indexOf("?")
@@ -162,8 +162,8 @@ export function snapshotRequest(
     if (kind === "text") text = sensitive.test(text) ? hidden : mask(text)
     snapshot.body = {
       kind,
-      text: text.slice(0, textLimit),
-      ...(text.length > textLimit && { truncated: true }),
+      text: text.slice(0, workbenchLimit("snapshotTextChars")),
+      ...(text.length > workbenchLimit("snapshotTextChars") && { truncated: true }),
     }
   }
   return snapshot

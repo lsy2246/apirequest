@@ -230,7 +230,7 @@ const advancedSections = computed(() => {
         data,
         { id: "capacity", label: "服务容量", component: ServiceCapacity },
       ]
-    : [{ id: "notifications", label: t("automation_webhook.settings_title"), component: WebhookSettings }, data]
+    : [{ id: "notifications", label: t("automation_webhook.settings_title"), component: WebhookSettings }, data, { id: "capacity", label: "服务容量", component: ServiceCapacity }]
 })
 const openedSections = ref(new Set<string>())
 function openAdvancedSection(id: string, event: Event) {

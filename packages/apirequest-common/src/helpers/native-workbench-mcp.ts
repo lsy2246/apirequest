@@ -1,3 +1,4 @@
+import { capacityDefaults, workbenchLimit, setWorkbenchCapacity } from "@apirequest/data"
 import { localRevisionContent, localRevisions } from "./native-publication-history"
 import { v4 as uuidV4 } from "uuid"
 import { invoke } from "@tauri-apps/api/core"
@@ -11,6 +12,7 @@ import {
   mcpHasPermission,
   mcpResourceGuide,
   mcpScopedGuide,
+  parseMcpPermissions,
   parseMcpToken,
   publicationInput,
   deliverRevision,
@@ -49,8 +51,41 @@ const proposalKey = "workbench-native-proposals"
 const approvalPolicyKey = "workbench-native-approval-required"
 const approvalRequired = async () =>
   (await readLocal<boolean>(approvalPolicyKey)) !== false
-const ttl = 24 * 60 * 60 * 1000
-const maxProposals = 200
+// 桌面工作区独立持久化本机实际使用的选项，不显示只由 Web 服务执行的配置。
+const desktopDefaults = {
+  proposalHistoryLimit: 200,
+  proposalTtlMinutes: 1440,
+  proposalPageSize: capacityDefaults.proposalPageSize,
+  configPageSize: capacityDefaults.configPageSize,
+  mcpResourceOffset: capacityDefaults.mcpResourceOffset,
+  mcpCaseCount: capacityDefaults.mcpCaseCount,
+  mcpReasonChars: capacityDefaults.mcpReasonChars,
+  caseDefaultTimeoutMs: capacityDefaults.caseDefaultTimeoutMs,
+  caseFileMiB: capacityDefaults.caseFileMiB,
+  configImportMiB: capacityDefaults.configImportMiB,
+  workspaceImportEntries: capacityDefaults.workspaceImportEntries,
+  snapshotTextChars: capacityDefaults.snapshotTextChars,
+}
+async function desktopCapacity(input?: unknown) {
+  const key = "workbench-native-capacity"
+  const stored = await readLocal<{ revision: number; overrides: Record<string, number> }>(key)
+  let revision = stored?.revision ?? 0
+  let overrides = stored?.overrides ?? {}
+  if (input !== undefined) {
+    const patch = z.object({ revision: z.number(), overrides: z.record(z.number().int().positive().safe()) }).parse(input)
+    if (patch.revision !== revision) throw new Error("设置已经更新，请重新读取")
+    if (Object.keys(patch.overrides).some((k) => !Object.hasOwn(desktopDefaults, k)))
+      throw new Error("未知的容量设置")
+    overrides = patch.overrides
+    await writeLocal(key, { revision: ++revision, overrides })
+  }
+  const values = { ...desktopDefaults, ...overrides }
+  setWorkbenchCapacity(values)
+  return {
+    revision, values,
+    fields: Object.fromEntries(Object.entries(desktopDefaults).map(([k, value]) => [k, { default: value }])),
+  }
+}
 const guide = {
   ...nativeGuide,
   entities: [...domains.options, ...mcpDesktopResources],
@@ -63,7 +98,7 @@ const changeSchema = z
     operation: z.enum(["create", "update", "delete"]),
     id: z.string().min(1).max(256).optional(),
     data: z.record(z.unknown()).optional(),
-    reason: z.string().trim().min(1).max(2000),
+    reason: z.string().trim().min(1).refine((s) => s.length <= workbenchLimit("mcpReasonChars")),
     idempotencyKey: z.string().regex(/^[\w.-]{8,128}$/),
   })
   .strict()
@@ -150,7 +185,7 @@ async function propose(args: unknown, token: McpTokenSummary) {
     return proposalView(existing)
   }
   if (
-    entries.filter((entry) => entry.status === "pending").length >= maxProposals
+    entries.filter((entry) => entry.status === "pending").length >= workbenchLimit("proposalHistoryLimit")
   ) {
     throw new Error("Review the pending proposals first")
   }
@@ -169,7 +204,7 @@ async function propose(args: unknown, token: McpTokenSummary) {
     tokenName: token.name,
     automatic,
     createdAt: Date.now(),
-    expiresAt: Date.now() + ttl,
+    expiresAt: Date.now() + workbenchLimit("proposalTtlMinutes") * 60_000,
     change,
     before,
     after,
@@ -178,7 +213,7 @@ async function propose(args: unknown, token: McpTokenSummary) {
   const settled = entries.filter((entry) => entry.status !== "pending")
   await writeLocal(
     proposalKey,
-    [proposal, ...pending, ...settled].slice(0, maxProposals)
+    [proposal, ...pending, ...settled].slice(0, workbenchLimit("proposalHistoryLimit"))
   )
   if (automatic) return decide(proposal.id, true)
   return proposalView(proposal)
@@ -254,7 +289,8 @@ async function tool(name: string, args: Record<string, unknown>, tokenId?: strin
     const proposal = (await proposals(tokens)).find(
       ({ id, tokenId }) => id === args.proposalID && tokenId === token.id
     )
-    if (!proposal) throw new Error("Proposal does not exist")
+    if (!proposal || !mcpHasPermission(token.permissions, proposal.change.entity, "read"))
+      throw new Error("Proposal does not exist")
     return proposalView(proposal)
   }
   if (name === "workbench_propose_change") {
@@ -272,8 +308,8 @@ async function tool(name: string, args: Record<string, unknown>, tokenId?: strin
       const value = await (await loadResources()).getNativeMcpResource(kind, id, scope)
       return { id, data: value }
     }
-    const offset = z.number().int().min(0).max(100000).default(0).parse(args.offset)
-    const limit = z.number().int().min(1).max(100).default(50).parse(args.limit)
+    const offset = z.number().int().min(0).max(workbenchLimit("mcpResourceOffset")).default(0).parse(args.offset)
+    const limit = z.number().int().min(1).max(workbenchLimit("configPageSize")).default(Math.min(50, workbenchLimit("configPageSize"))).parse(args.limit)
     const page = await (await loadResources()).listNativeMcpResources(kind, limit, offset, scope)
     return { ...page, items: page.items.map((value) => ({ id: value.id, data: value })) }
   }
@@ -295,7 +331,7 @@ async function tool(name: string, args: Record<string, unknown>, tokenId?: strin
     return readItem(item)
   }
   const offset = z.number().int().nonnegative().default(0).parse(args.offset)
-  const limit = z.number().int().min(1).max(100).default(50).parse(args.limit)
+  const limit = z.number().int().min(1).max(workbenchLimit("configPageSize")).default(Math.min(50, workbenchLimit("configPageSize"))).parse(args.limit)
   return {
     items: await Promise.all(entries.slice(offset, offset + limit).map(readItem)),
     nextOffset: offset + limit < entries.length ? offset + limit : null,
@@ -358,6 +394,7 @@ async function drainNotifications() {
 }
 
 export async function startNativeMcp() {
+  await desktopCapacity()
   void drainNotifications()
   // HTTP 侧只能发起这五个工具，审批仅由下面的桌面页面调用。
   await listen<{ id: string; name: string; args: Record<string, unknown>; tokenId?: string }>(
@@ -384,6 +421,7 @@ export async function startNativeMcp() {
 
 async function nativeMcpOperation<T>(path: string, body: unknown): Promise<T> {
   return serialize(async () => {
+    if (path === "service-capacity") return await desktopCapacity(body) as T
     if (path === "state") {
       const [access, required] = await Promise.all([readAccess(), approvalRequired()])
       const pending = (await proposals(access.tokens)).filter((entry) => entry.status === "pending")
@@ -409,7 +447,7 @@ async function nativeMcpOperation<T>(path: string, body: unknown): Promise<T> {
       const entries = proposalsInOrder
         .slice(after + 1)
         .filter((entry) => (entry.status === "pending") === pending)
-      const page = entries.slice(0, 20)
+      const page = entries.slice(0, workbenchLimit("proposalPageSize"))
       return {
         items: page.map(
           ({ id, status, createdAt, expiresAt, automatic, change, tokenName }) => ({
@@ -426,14 +464,20 @@ async function nativeMcpOperation<T>(path: string, body: unknown): Promise<T> {
             },
           })
         ),
-        nextCursor: entries.length > 20 ? page.at(-1)!.id : null,
+        nextCursor: entries.length > workbenchLimit("proposalPageSize") ? page.at(-1)!.id : null,
       } as T
     }
     if (path === "tokens")
       return invoke<T>("workbench_mcp_access", { create: parseMcpToken(body, guide.entities) })
-    const tokenAction = /^tokens\/([^/]+)\/(copy|delete)$/.exec(path)
-    if (tokenAction)
-      return invoke<T>("workbench_mcp_access", { [tokenAction[2]]: decodeURIComponent(tokenAction[1]) })
+    const tokenAction = /^tokens\/([^/]+)\/(copy|delete|permissions)$/.exec(path)
+    if (tokenAction) {
+      const id = decodeURIComponent(tokenAction[1])
+      if (tokenAction[2] === "permissions") {
+        const permissions = parseMcpPermissions(body, guide.entities)
+        return invoke<T>("workbench_mcp_access", { update: { id, permissions } })
+      }
+      return invoke<T>("workbench_mcp_access", { [tokenAction[2]]: id })
+    }
     if (path === "approval-policy") {
       const { required } = z.object({ required: z.boolean() }).parse(body)
       await writeLocal(approvalPolicyKey, required)

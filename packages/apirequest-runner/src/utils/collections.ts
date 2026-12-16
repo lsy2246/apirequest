@@ -4,7 +4,7 @@ import {
   isGQLRequest,
   buildCaseRequest,
   evaluateAssertions,
-  DEFAULT_CASE_TIMEOUT_MS,
+  workbenchLimit,
   CaseTimeoutError,
   runWithCaseDeadline,
 } from "@apirequest/data";
@@ -212,7 +212,7 @@ const processCollection = async (
         if (testCase && delay > 0)
           await new Promise((resolve) => setTimeout(resolve, delay));
         const caseStarted = Date.now();
-        const timeoutMs = testCase?.timeoutMs ?? DEFAULT_CASE_TIMEOUT_MS;
+        const timeoutMs = testCase?.timeoutMs ?? workbenchLimit("caseDefaultTimeoutMs");
         let prepared: RequestReport["requestSnapshot"];
         let requestReport: RequestReport;
         try {

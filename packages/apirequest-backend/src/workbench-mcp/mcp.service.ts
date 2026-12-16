@@ -8,7 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { isMcpResource, mcpHasPermission, mcpResourceGuide, type McpPermission, mcpScopedGuide, mcpWebResources, parseMcpToken, type McpResource, type McpResourceChange, type McpTokenSummary } from '@apirequest/data';
+import { isMcpResource, mcpHasPermission, mcpResourceGuide, type McpPermission, mcpScopedGuide, mcpWebResources, parseMcpPermissions, parseMcpToken, type McpResource, type McpResourceChange, type McpTokenSummary } from '@apirequest/data';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import { existsSync } from 'fs';
 import { resolve } from 'path';
@@ -34,7 +34,6 @@ import { workbenchEvents } from '../workbench-events';
 import { capacityLimit } from 'src/capacity/capacity.service';
 import type { Prisma } from 'src/generated/prisma/client';
 
-const proposalPageSize = 20;
 type StoredToken = McpTokenSummary & { tokenHash: string; sealedSecret?: string };
 const publicToken = ({ id, name, permissions, sealedSecret }: StoredToken): McpTokenSummary =>
   ({ id, name, permissions, copyable: !!sealedSecret });
@@ -324,6 +323,7 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
     view: 'pending' | 'changes',
     cursor?: string,
   ) {
+    const proposalPageSize = capacityLimit('proposalPageSize');
     const where: Prisma.WorkbenchConfigWhereInput = {
       ownerUid: uid,
       kind: 'mcp-proposal',
@@ -439,6 +439,22 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
       },
     };
   }
+  async updateTokenPermissions(uid: string, id: string, input: unknown) {
+    let permissions: McpPermission[];
+    try {
+      permissions = parseMcpPermissions(input, MCP_GUIDE.entities);
+    } catch {
+      throw new BadRequestException('Invalid token permissions');
+    }
+    return this.serial(async () => {
+      const tokens = await this.tokens(uid);
+      const token = tokens.find((entry) => entry.id === id);
+      if (!token) throw new NotFoundException('Token not found');
+      token.permissions = permissions;
+      await this.save(this.tokenSetID(uid), uid, 'mcp-token-set', tokens);
+      return { token: publicToken(token) };
+    });
+  }
   async copyToken(uid: string, id: string) {
     return this.serial(async () => {
       const token = (await this.tokens(uid)).find((entry) => entry.id === id);
@@ -546,7 +562,7 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
       if (
         (await this.prisma.workbenchConfig.count({
           where: { ownerUid: uid, kind: 'mcp-proposal' },
-        })) >= 1000
+        })) >= capacityLimit('proposalHistoryLimit')
       )
         throw new BadRequestException('Approval history is full');
       const before = await this.before(change, uid);
@@ -569,7 +585,7 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
         changedFields: changedPaths(before, after),
         fingerprint: revision(before),
         createdAt: Date.now(),
-        expiresAt: Date.now() + 15 * 60000,
+        expiresAt: Date.now() + capacityLimit('proposalTtlMinutes') * 60000,
         approvalURL: `${new URL(this.config.get<string>('VITE_BASE_URL')).origin}/ai-access`,
       };
       await this.save(id, uid, 'mcp-proposal', value);
@@ -644,6 +660,12 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
     if (name === 'workbench_help')
       return {
         ...mcpScopedGuide(MCP_GUIDE, token.permissions),
+        // 只提供桥接自身需要的传输参数，无需授予读取后台配置的权限。
+        bridge: {
+          concurrency: capacityLimit('mcpBridgeConcurrency'),
+          timeoutMs: capacityLimit('mcpBridgeTimeoutMs'),
+          inputChars: (capacityLimit('mcpConfigMiB') + 1) * 1024 * 1024,
+        },
         approvalRequired: await this.approvalRequired(auth.uid),
       };
     if (name === 'workbench_change_status') {
@@ -652,7 +674,9 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
         auth.uid,
         'mcp-proposal',
       );
-      if (!old || old.value.epoch !== token.id) throw new NotFoundException('Proposal not found');
+      if (!old || old.value.epoch !== token.id ||
+          !mcpHasPermission(token.permissions, old.value.change.entity, 'read'))
+        throw new NotFoundException('Proposal not found');
       return this.publicProposal(old.value, tokens);
     }
     if (name === 'workbench_propose_change') return this.propose(input, auth.uid, auth.epoch);
@@ -681,12 +705,12 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
         limit > capacityLimit('configPageSize') ||
         !Number.isSafeInteger(offset) ||
         offset < 0 ||
-        (newResource && offset > 100000) ||
+        (newResource && offset > capacityLimit('mcpResourceOffset')) ||
         !Number.isSafeInteger(offset + limit)
       )
         throw new BadRequestException('Invalid pagination');
       return newResource
-        ? this.resources.list(kind, auth.uid, Math.min(limit, 100), offset, scope as string | undefined)
+        ? this.resources.list(kind, auth.uid, limit, offset, scope as string | undefined)
         : this.domain.list(kind as Entity, auth.uid, limit, offset, token.permissions);
     }
     throw new BadRequestException('Unknown MCP tool');

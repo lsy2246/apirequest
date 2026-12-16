@@ -4,7 +4,7 @@
       <HoppButtonSecondary
         :label="t('action.add')"
         outline
-        :disabled="modelValue.length >= 24"
+        :disabled="modelValue.length >= serviceLimits.captureRuleCount"
         @click="add"
       /><HoppButtonPrimary
         :label="t('workbench_capture.apply_rules')"
@@ -178,6 +178,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import { computed } from "vue";
 import WorkbenchSelect from "~/components/workbench/Select.vue";

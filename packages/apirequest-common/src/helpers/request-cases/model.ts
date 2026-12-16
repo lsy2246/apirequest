@@ -1,6 +1,5 @@
 // Shared with the background automation runner; the public editor API is unchanged.
 export {
-  CASE_FILE_LIMIT,
   CaseFileSchema,
   AssertionSchema,
   CaseBodySchema,

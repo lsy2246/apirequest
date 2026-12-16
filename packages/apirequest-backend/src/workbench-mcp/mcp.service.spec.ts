@@ -132,6 +132,23 @@ function fixture(required?: boolean) {
 }
 
 describe('workbench approval policy', () => {
+  it.each([true, false])('第 10000 条可保存，满额后只允许幂等回读（审批开关 %s）', async (required) => {
+    const { propose, prisma, domain } = fixture(required);
+    const count = prisma.workbenchConfig.count;
+    count.mockResolvedValueOnce(9_999).mockResolvedValue(10_000);
+    const last = await propose(cases[4]);
+    expect(last.status).toBe(required ? 'pending' : 'applied');
+    await expect(propose(cases[4], 'new-at-capacity')).rejects.toThrow(
+      'Approval history is full',
+    );
+    await expect(propose(cases[4])).resolves.toEqual(last);
+    expect(count).toHaveBeenCalledTimes(2);
+    expect(count).toHaveBeenCalledWith({
+      where: { ownerUid: uid, kind: 'mcp-proposal' },
+    });
+    expect(domain.execute).toHaveBeenCalledTimes(required ? 0 : 1);
+  });
+
   it.each(cases)(
     'applies $entity $operation without approval when disabled and records the result',
     async (change) => {
@@ -372,6 +389,55 @@ describe('scoped tokens', () => {
     expect(domain.execute).not.toHaveBeenCalled();
     await expect(service.authorize(tokenSecret(second))).resolves.toEqual(secondAuth);
     expect((await service.proposal(uid, secondProposal.id)).status).toBe('pending');
+  });
+
+  it('applies permission edits to new requests and preserves submitted proposals for review', async () => {
+    const { service, prisma, domain } = fixture(true);
+    const created = await service.createToken(uid, {
+      name: 'Editor', permissions: [{ resource: 'documentation', access: 'write' }],
+    });
+    const auth = await service.authorize(tokenSecret(created));
+    const submit = (key: string) => service.propose({
+      ...cases[0], reason: 'Create', idempotencyKey: key,
+    }, uid, auth.epoch);
+    const first = await submit('edit-permission-1');
+    const second = await submit('edit-permission-2');
+    const permissions = [{ resource: 'documentation', access: 'read' }];
+    await expect(service.updateTokenPermissions(uid, auth.epoch, { permissions }))
+      .resolves.toEqual({ token: { ...created.token, permissions } });
+    expect(prisma.workbenchConfig.findMany).not.toHaveBeenCalled();
+    await expect(service.authorize(tokenSecret(created))).resolves.toEqual(auth);
+    await expect(service.copyToken(uid, auth.epoch)).resolves.toEqual({ mcpServers: created.mcpServers });
+    await expect(service.tool('workbench_help', {}, auth)).resolves.toMatchObject({ permissions });
+    await expect(submit('edit-permission-3')).rejects.toThrow('does not have write access');
+    await expect(service.tool('workbench_change_status', { proposalID: first.id }, auth))
+      .resolves.toMatchObject({ status: 'pending' });
+    await expect(service.decide(first.id, true, { uid } as any)).resolves.toMatchObject({ status: 'applied' });
+
+    await service.updateTokenPermissions(uid, auth.epoch, {
+      permissions: [{ resource: 'mock', access: 'read' }],
+    });
+    await expect(service.tool('workbench_change_status', { proposalID: second.id }, auth))
+      .rejects.toThrow('Proposal not found');
+    await expect(service.proposal(uid, second.id)).resolves.toMatchObject({ status: 'pending' });
+    await expect(service.decide(second.id, false, { uid } as any)).resolves.toMatchObject({ status: 'rejected' });
+    expect(domain.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects invalid permission edits and missing tokens without changing the token set', async () => {
+    const { service, rows } = fixture();
+    const original = rows.get(tokenSetID).value;
+    const read = { resource: 'documentation', access: 'read' };
+    for (const input of [
+      { permissions: [] }, { permissions: [read, read] }, { name: 'Rename', permissions: [read] },
+      { permissions: [{ resource: 'capture_record', access: 'write' }] },
+      { permissions: [{ resource: 'unknown', access: 'read' }] },
+    ]) {
+      await expect(service.updateTokenPermissions(uid, epoch, input)).rejects.toThrow('Invalid token permissions');
+    }
+    await expect(service.updateTokenPermissions(uid, 'missing', { permissions: [read] }))
+      .rejects.toThrow('Token not found');
+    expect(rows.get(tokenSetID).value).toEqual(original);
   });
 
   it('keeps previously generated hash-only tokens usable and marks them non-copyable', async () => {

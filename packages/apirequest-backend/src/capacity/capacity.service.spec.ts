@@ -1,3 +1,4 @@
+import { publicationOptions, readPublicationOptions, prepareMcpCases, workbenchLimit, workbenchSyncModel, mcpResourceSchemas } from '@apirequest/data';
 import type { PrismaService } from 'src/prisma/prisma.service';
 import { CapacityService, capacityLimit, MIB } from './capacity.service';
 import { safeJSON } from 'src/workbench-mcp/contract';
@@ -79,6 +80,16 @@ describe('service capacity', () => {
     expect(service.jsonBodyLimit('/graphql')).toBe(100 * MIB);
   });
 
+  it('keeps saved publication channels readable when reducing the write limit', async () => {
+    const { service } = fixture();
+    const options = { channelIDs: ['a', 'b'], shareHistory: true };
+    await service.save(owner, { notificationChannels: 1, caseDefaultTimeoutMs: 3_000_000_000 }, 0);
+    expect(publicationOptions.safeParse(options).success).toBe(false);
+    expect(readPublicationOptions(options)).toEqual(options);
+    expect(workbenchLimit('caseDefaultTimeoutMs')).toBe(3_000_000_000);
+    await service.save(owner, {}, 1);
+  });
+
   it('rejects invalid values and durations the runtime cannot represent', async () => {
     const { service } = fixture();
     await expect(service.save(owner, { detailBatchSize: 0 }, 0)).rejects.toThrow('detailBatchSize');
@@ -104,6 +115,39 @@ describe('service capacity', () => {
       'exceeds 1 MiB',
     );
     expect(service.view().revision).toBe(3);
+  });
+
+  it('同一份配置同时控制 MCP、用例、规则、配置包及桥接请求的入口', async () => {
+    const { service } = fixture();
+    const examples = Array.from({ length: 201 }, (_, index) => ({
+      id: String(index), name: '模型', variables: {}, timeoutMs: 3_600_001,
+    }));
+    expect(() => prepareMcpCases([], { cases: examples })).toThrow();
+    await service.save(owner, {
+      proposalHistoryLimit: 50000, mcpCaseCount: 201, mockRuleCount: 201,
+      mcpConfigMiB: 250, workspaceImportEntries: 30000, caseDefaultTimeoutMs: 4_000_000,
+      loadMaxRequests: 500000, mockScriptTimeoutMs: 1,
+    }, 0);
+    try {
+      expect(prepareMcpCases([], { cases: examples })).toHaveLength(201);
+      expect(() => prepareMcpCases(examples, { changes: [
+        { operation: 'upsert', id: 'new', data: { name: '新增' } },
+      ] })).toThrow('Too many cases');
+      expect(mcpResourceSchemas.mock.safeParse({ rules: examples }).success).toBe(true);
+      expect(workbenchSyncModel.PackageSchema.safeParse({
+        format: 'apirequest.config', createdAt: new Date().toISOString(),
+        entries: Array.from({ length: 20001 }, (_, index) => ({
+          kind: 'request', id: 'request:' + index, name: '请求', data: {},
+        })),
+      }).success).toBe(true);
+      expect(service.jsonBodyLimit('/v1/workbench-mcp/tool')).toBeGreaterThan(250 * MIB);
+      expect(workbenchLimit('caseDefaultTimeoutMs')).toBe(4_000_000);
+      expect(capacityLimit('proposalHistoryLimit')).toBe(50000);
+    } finally {
+      await service.save(owner, {}, 1);
+    }
+    expect(capacityLimit('proposalHistoryLimit')).toBe(10000);
+    expect(workbenchLimit('caseDefaultTimeoutMs')).toBe(10000);
   });
 
   it('rejects retired settings instead of silently accepting them', async () => {

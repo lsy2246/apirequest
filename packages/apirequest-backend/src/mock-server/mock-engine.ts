@@ -80,6 +80,8 @@ export type MockResponseFile = {
   disposition: 'inline' | 'attachment';
 };
 
+export const defaultMockScriptTimeout = () =>
+  Math.min(capacityLimit('mockDefaultScriptMs'), capacityLimit('mockScriptTimeoutMs'));
 const mockFilesBytes = () => capacityLimit('mockFilesMiB') * MIB;
 export type Rule = {
   id: string;
@@ -240,7 +242,7 @@ export function parseMockRules(input: unknown): Rule[] {
       exhausted !== 'fallthrough'
     )
       invalid('exhausted');
-    const conditions = list(rule.conditions, 'conditions', 20).map(
+    const conditions = list(rule.conditions, 'conditions', capacityLimit('mockConditions')).map(
       (item): Condition => {
         const {
           source,
@@ -294,7 +296,7 @@ export function parseMockRules(input: unknown): Rule[] {
         };
       },
     );
-    const steps = list(rule.steps, 'steps', 30).map((item): Step => {
+    const steps = list(rule.steps, 'steps', capacityLimit('mockSteps')).map((item): Step => {
       const step = object(item, 'response step');
       const action = step.action ?? 'http';
       if (
@@ -323,17 +325,17 @@ export function parseMockRules(input: unknown): Rule[] {
         action === 'callback' ||
         [204, 205, 304].includes(statusCode)
           ? ''
-          : string(step.body, 'body', 262144);
+          : string(step.body, 'body', capacityLimit('mockResponseChars'));
       const intervalMs =
         action === 'sse' || action === 'websocket'
-          ? integer(step.intervalMs ?? 0, 'SSE interval', 0, 60000)
+          ? integer(step.intervalMs ?? 0, 'SSE interval', 0, capacityLimit('mockSseDurationMs'))
           : 0;
       if (action === 'sse') {
         const events = sseEvents(body);
         if (
           !events.length ||
-          events.length > 50 ||
-          (events.length - 1) * intervalMs > 60000
+          events.length > capacityLimit('mockSseEvents') ||
+          (events.length - 1) * intervalMs > capacityLimit('mockSseDurationMs')
         )
           invalid('SSE events or duration');
       }
@@ -420,13 +422,13 @@ export function parseMockRules(input: unknown): Rule[] {
                 code: string(
                   object(step.script, 'script').code,
                   'script code',
-                  65536,
+                  capacityLimit('mockScriptChars'),
                 ),
                 timeoutMs: integer(
-                  object(step.script, 'script').timeoutMs ?? 1000,
+                  object(step.script, 'script').timeoutMs ?? defaultMockScriptTimeout(),
                   'script timeout',
-                  10,
-                  5000,
+                  1,
+                  capacityLimit('mockScriptTimeoutMs'),
                 ),
               },
             }
@@ -450,12 +452,12 @@ export function parseMockRules(input: unknown): Rule[] {
         disconnectAfter:
           (action === 'sse' || action === 'websocket') &&
           step.disconnectAfter === true,
-        times: integer(step.times, 'times', 1, 10000),
+        times: integer(step.times, 'times', 1, capacityLimit('mockStepTimes')),
         statusCode,
         delayMs:
           step.delayMs === null
             ? null
-            : integer(step.delayMs, 'delay', 0, 60000),
+            : integer(step.delayMs, 'delay', 0, capacityLimit('mockStepDelayMs')),
         headers,
         body,
         ...(file ? { file } : {}),
@@ -603,17 +605,17 @@ export function parseForward(input: unknown): ForwardConfig {
     removeHeaders: list(raw.removeHeaders ?? [], 'removed headers', 50).map(
       (v) => string(v, 'removed header', 100).toLowerCase(),
     ),
-    timeoutMs: integer(raw.timeoutMs ?? 30000, 'upstream timeout', 100, 120000),
+    timeoutMs: integer(raw.timeoutMs ?? Math.min(capacityLimit('mockDefaultUpstreamMs'), capacityLimit('mockUpstreamTimeoutMs')), 'upstream timeout', 1, capacityLimit('mockUpstreamTimeoutMs')),
     preserveQuery: raw.preserveQuery !== false,
   };
 }
 export function parseWebSocket(input: unknown): WebSocketConfig {
   const raw = object(input ?? {}, 'WebSocket');
   const messages = (v: unknown) =>
-    list(v ?? [], 'WebSocket messages', 50).map((v): WebSocketMessage => {
-      if (typeof v === 'string') return string(v, 'WebSocket message', 65536);
+    list(v ?? [], 'WebSocket messages', capacityLimit('mockSocketMessages')).map((v): WebSocketMessage => {
+      if (typeof v === 'string') return string(v, 'WebSocket message', capacityLimit('mockSocketReplyKiB') * KIB);
       const raw = object(v, 'binary message');
-      const data = string(raw.data, 'binary message data', 87384);
+      const data = string(raw.data, 'binary message data', 4 * Math.ceil(capacityLimit('mockSocketReplyKiB') * KIB / 3));
       if (
         raw.type !== 'binary' ||
         (data.indexOf('{{') < 0 &&
@@ -638,7 +640,7 @@ export function parseWebSocket(input: unknown): WebSocketConfig {
   return {
     messages: messages(raw.messages),
     closeCode,
-    matchers: list(raw.matchers ?? [], 'WebSocket matchers', 50).map((v) => {
+    matchers: list(raw.matchers ?? [], 'WebSocket matchers', capacityLimit('mockSocketMessages')).map((v) => {
       const row = object(v, 'WebSocket matcher');
       if (
         !['equals', 'contains', 'regex', 'any'].includes(row.operator as string)

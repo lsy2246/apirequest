@@ -1,3 +1,4 @@
+import { workbenchLimit } from "./service-capacity"
 import { readCaptureBody } from "./capture-body"
 import { z } from "zod"
 import { AssertionSchema, CaseSchema } from "./request-case"
@@ -15,7 +16,7 @@ const scheduleRule = z
     z
       .object({
         type: z.literal("interval"),
-        minutes: z.number().int().positive().max(10080),
+        minutes: z.number().int().positive().refine((n) => n <= workbenchLimit("scheduleIntervalMinutes")),
       })
       .strict(),
     z
@@ -43,7 +44,7 @@ export const mcpResourceSchemas = {
       name: name.optional(),
       kind: z.enum(["single", "collection"]).optional(),
       isActive: flag,
-      rules: z.array(z.unknown()).max(200).optional(),
+      rules: z.array(z.unknown()).refine((rules) => rules.length <= workbenchLimit("mockRuleCount")).optional(),
     })
     .strict(),
   capture_settings: z
@@ -70,12 +71,12 @@ export const mcpResourceSchemas = {
             })
             .strict()
         )
-        .max(24),
+        .refine((rules) => rules.length <= workbenchLimit("captureRuleCount")),
     })
     .strict(),
   request_cases: z
     .object({
-      cases: CaseSchema.array().max(200).optional(),
+      cases: CaseSchema.array().refine((cases) => cases.length <= workbenchLimit("mcpCaseCount")).optional(),
       changes: z
         .array(
           z.discriminatedUnion("operation", [
@@ -97,7 +98,7 @@ export const mcpResourceSchemas = {
           ])
         )
         .min(1)
-        .max(200)
+        .refine((changes) => changes.length <= workbenchLimit("mcpCaseCount"))
         .optional(),
     })
     .strict()
@@ -110,8 +111,8 @@ export const mcpResourceSchemas = {
     .object({
       enabled: flag,
       autoCleanup: flag,
-      retentionDays: z.number().int().min(1).max(3650).optional(),
-      excludedRequestIds: id.array().max(500).optional(),
+      retentionDays: z.number().int().min(1).refine((n) => n <= workbenchLimit("historyRetentionDays")).optional(),
+      excludedRequestIds: id.array().refine((ids) => ids.length <= workbenchLimit("historyExcludedRequests")).optional(),
     })
     .strict(),
   notification_channel: z
@@ -425,26 +426,15 @@ export type McpTokenSummary = {
   copyable?: boolean
 }
 
-export function parseMcpToken(input: unknown, available: readonly string[]) {
-  const token = z
-    .object({
-      name,
-      permissions: z
-        .array(
-          z
-            .object({
-              resource: z.string(),
-              access: z.enum(["read", "write"]),
-            })
-            .strict()
-        )
-        .min(1)
-        .max(available.length),
-    })
-    .strict()
-    .parse(input)
+const permissionList = (available: readonly string[]) =>
+  z.array(z.object({
+    resource: z.string(),
+    access: z.enum(["read", "write"]),
+  }).strict()).min(1).max(available.length)
+
+function validatePermissions(permissions: McpPermission[], available: readonly string[]) {
   const selected = new Set<string>()
-  for (const { resource, access } of token.permissions) {
+  for (const { resource, access } of permissions) {
     if (
       !available.includes(resource) ||
       selected.has(resource) ||
@@ -455,7 +445,18 @@ export function parseMcpToken(input: unknown, available: readonly string[]) {
       throw new Error("Invalid resource permission")
     selected.add(resource)
   }
+}
+
+export function parseMcpToken(input: unknown, available: readonly string[]) {
+  const token = z.object({ name, permissions: permissionList(available) }).strict().parse(input)
+  validatePermissions(token.permissions, available)
   return token
+}
+
+export function parseMcpPermissions(input: unknown, available: readonly string[]) {
+  const { permissions } = z.object({ permissions: permissionList(available) }).strict().parse(input)
+  validatePermissions(permissions, available)
+  return permissions
 }
 
 export function mcpHasPermission(
@@ -540,6 +541,6 @@ export function prepareMcpCases(before: unknown, patch: unknown) {
       )
     }
   }
-  if (cases.size > 200) throw new Error("Too many cases in one request")
+  if (cases.size > workbenchLimit("mcpCaseCount")) throw new Error("Too many cases in one request")
   return [...cases.values()]
 }

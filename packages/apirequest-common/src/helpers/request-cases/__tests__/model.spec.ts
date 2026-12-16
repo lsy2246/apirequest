@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest"
-import { getDefaultRESTRequest } from "@apirequest/data"
+import { describe, expect, it, vi } from "vitest"
+import { getDefaultRESTRequest, scheduleDeadline, runWithCaseDeadline } from "@apirequest/data"
 import {
   buildCaseRequest,
   CaseMapSchema,
@@ -32,9 +32,32 @@ describe("request case model", () => {
     const entry = newRequestCase()
     expect(entry.timeoutMs).toBeUndefined()
     expect(CaseSchema.parse({ ...entry, timeoutMs: 1234 }).timeoutMs).toBe(1234)
-    for (const timeoutMs of [0, -1, 1.5, 3600001])
+    expect(CaseSchema.parse({ ...entry, timeoutMs: 3600001 }).timeoutMs).toBe(3600001)
+    for (const timeoutMs of [0, -1, 1.5, Infinity, NaN])
       expect(CaseSchema.safeParse({ ...entry, timeoutMs }).success).toBe(false)
   })
+  it("超过单段计时范围时继续等待，结束和取消后不留定时器", async () => {
+    vi.useFakeTimers()
+    try {
+      const expiry = vi.fn()
+      const period = 0x7fffffff
+      const cancel = scheduleDeadline(period + 10, expiry)
+      vi.advanceTimersByTime(period)
+      expect(expiry).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(10)
+      expect(expiry).toHaveBeenCalledOnce()
+      cancel()
+      const parent = new AbortController()
+      const pending = runWithCaseDeadline(period + 20, () => new Promise(() => {}), parent.signal)
+      parent.abort(new Error("主动取消"))
+      await expect(pending).rejects.toThrow("主动取消")
+      await expect(runWithCaseDeadline(period + 30, async () => 42)).resolves.toBe(42)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("migrates legacy variables/status without enabling previously skipped scripts", () => {
     const map = CaseMapSchema.parse({
       request: [

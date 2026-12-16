@@ -18,7 +18,6 @@ import { object } from './contract';
 import { workbenchEvents } from '../workbench-events';
 
 const kind = 'load_test_report';
-const pageSize = 100;
 const reportOrder = [{ createdOn: 'desc' }, { id: 'desc' }] as const;
 type Record = {
   id: string;
@@ -127,6 +126,7 @@ export class WorkbenchLoadTests implements OnModuleDestroy {
   }
 
   async list(owner: string, cursor?: unknown) {
+    const pageSize = this.capacity.current.loadReportPageSize;
     let before: { createdOn: Date; id: string } | undefined;
     if (cursor !== undefined) {
       const [time, id, ...extra] = typeof cursor === 'string' ? cursor.split('~') : [];

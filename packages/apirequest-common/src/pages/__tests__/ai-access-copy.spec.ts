@@ -52,6 +52,10 @@ beforeEach(() => {
       savedToken = { id: "test-token", name: body?.name, permissions: body?.permissions, copyable: true }
       return { token: savedToken }
     }
+    if (path === "tokens/test-token/permissions" && savedToken) {
+      savedToken = { ...savedToken, permissions: body.permissions }
+      return { token: savedToken }
+    }
     if (path === "tokens/test-token/copy")
       return {
         mcpServers: {
@@ -160,6 +164,42 @@ it.each(["read", "write"])("keeps bulk %s selections when filtering resource per
   }, expect.any(AbortSignal))
 })
 
+it("prefills current permissions and keeps edits separate until saved", async () => {
+  await mount()
+  const edit = () => button("workbench_mcp.edit_permissions").click()
+  const selected = () => Array.from(
+    target.querySelectorAll<HTMLInputElement>('#mcp-token-form input[type="checkbox"]'),
+    (item) => item.checked
+  )
+  edit()
+  await nextTick()
+  expect(selected()).toEqual([true, false, false])
+  expect(button("action.save").disabled).toBe(true)
+  button("workbench_mcp.clear_permissions").click()
+  await nextTick()
+  expect(button("action.save").disabled).toBe(true)
+  button("action.cancel").click()
+  await nextTick()
+  edit()
+  await nextTick()
+  expect(selected()).toEqual([true, false, false])
+  button("workbench_mcp.permission_write").click()
+  await nextTick()
+  expect(button("action.save").disabled).toBe(false)
+  mocks.api.mockRejectedValueOnce(new Error("Save failed"))
+  submitToken()
+  await vi.waitFor(() => expect(target.textContent).toContain("Save failed"))
+  expect(button("workbench_mcp.permission_write").getAttribute("aria-pressed")).toBe("true")
+  submitToken()
+  await vi.waitFor(() => expect(target.querySelector("#mcp-token-form")).toBeNull())
+  expect(mocks.api).toHaveBeenCalledWith("tokens/test-token/permissions", {
+    permissions: [{ resource: "collection", access: "write" }],
+  }, expect.any(AbortSignal))
+  expect(mocks.api.mock.calls.filter(([path]) => path === "tokens")).toHaveLength(1)
+  expect(target.querySelectorAll("li h3")).toHaveLength(1)
+  expect(target.textContent).toContain("workbench_mcp.permission_write")
+})
+
 it("copies the connection JSON for an already saved token", async () => {
   mocks.initialState = {
     enabled: true, approvalRequired: true, pendingCount: 0, nextPendingExpiry: null,
@@ -195,7 +235,7 @@ it("keeps other copy buttons available and preserves expanded permissions while 
   await mount(false, false)
   const [first, second] = Array.from(target.querySelectorAll("button"))
     .filter((item) => item.textContent?.trim() === "workbench_mcp.copy_json")
-  const permissions = target.querySelector("li details")!
+  const permissions = target.querySelector<HTMLDetailsElement>("li details")!
   permissions.open = true
   first.click()
   await nextTick()

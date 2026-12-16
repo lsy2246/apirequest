@@ -121,6 +121,7 @@
 </template>
 
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import {
   computed,
   nextTick,
@@ -290,7 +291,7 @@ watch([showSuggestions, scope], ([active, { parent, term }], _, onCleanup) => {
       if (!term) {
         if (!remoteFolderHasMore(id)) await ensureRemoteFolder(id)
       } else {
-        if (term.length > 100) return
+        if (term.length > serviceLimits.value.searchQueryChars) return
         const rows = await searchRemoteRequests(term)
         if (!cancelled)
           remoteMatches.value = rows.filter((row) => row.collectionID === id)
@@ -343,7 +344,7 @@ const suggestions = computed(() => {
         Number(normalizeFolderPath(b.label) === text) -
         Number(normalizeFolderPath(a.label) === text)
     )
-    .slice(0, 100)
+    .slice(0, serviceLimits.value.pathSuggestions)
 })
 
 let navigation = 0
@@ -443,6 +444,9 @@ async function navigate(
     if (target.requestIndex === undefined) {
       invokeAction("collection.reveal-folder", { path: target.directory.path })
     } else {
+      // 建议列表与输入可能在同一轮更新，取消导航后不再发起详情请求。
+      await nextTick()
+      if (run !== navigation) return
       const request = await ensureRemoteRequest(
         target.directory.folder.requests[target.requestIndex]
       )

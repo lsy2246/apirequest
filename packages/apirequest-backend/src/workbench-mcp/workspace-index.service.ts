@@ -140,7 +140,7 @@ export class WorkspaceIndexService {
   }
 
   async searchRequests(userUid: string, value: unknown) {
-    if (typeof value !== 'string' || value.length > 100)
+    if (typeof value !== 'string' || value.length > capacityLimit('searchQueryChars'))
       throw new BadRequestException('Invalid search text');
     const text = value.trim();
     if (!text) return [];

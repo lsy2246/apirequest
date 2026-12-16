@@ -63,7 +63,7 @@
             v-if="!catalogSearching && catalogTruncated"
             class="mt-2 text-sm text-secondaryLight"
           >
-            {{ t("automation_cases.refine_search") }}
+            {{ t("automation_cases.refine_search", { count: serviceLimits.caseSearchResults }) }}
           </p>
           <p
             v-if="missingSelectedCases.length"
@@ -209,7 +209,7 @@
               type="number"
               class="input w-full"
               min="1"
-              max="10080"
+              :max="serviceLimits.scheduleIntervalMinutes"
               required
             />
           </label>
@@ -270,6 +270,7 @@
 </template>
 
 <script setup lang="ts">
+import { serviceLimits } from "~/helpers/service-limits"
 import {
   computed,
   onBeforeUnmount,
@@ -508,7 +509,7 @@ watch(catalogSearch, (query, _, onCleanup) => {
   catalogBrowseError.value = ""
   catalogTruncated.value = false
   catalogSearching.value = false
-  if (!query || query.length > 100) return
+  if (!query || query.length > serviceLimits.value.searchQueryChars) return
   catalogSearching.value = true
   const searchController = new AbortController()
   const timer = setTimeout(async () => {
@@ -670,7 +671,7 @@ const draftRule = computed<AutomationScheduleRule | null>(() => {
   if (draftType.value === "interval") {
     return Number.isSafeInteger(minutes.value) &&
       minutes.value >= 1 &&
-      minutes.value <= 10080
+      minutes.value <= serviceLimits.value.scheduleIntervalMinutes
       ? { type: "interval", minutes: minutes.value }
       : (rule.value ?? null)
   }

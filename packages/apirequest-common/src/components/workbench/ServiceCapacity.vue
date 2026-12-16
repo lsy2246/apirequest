@@ -11,7 +11,11 @@
       @click="load"
     />
     <form v-if="view" class="space-y-5" @submit.prevent="save">
-      <fieldset v-for="group in groups" :key="group.title" class="space-y-2">
+      <input v-model.trim="query" type="search" aria-label="搜索容量设置"
+        class="input w-full rounded border border-divider px-3 py-2"
+        placeholder="搜索设置，如审批、用例、超时或 Mock" />
+      <p v-if="!filteredGroups.length" class="text-secondaryLight">没有匹配的设置</p>
+      <fieldset v-for="group in filteredGroups" :key="group.title" class="space-y-2">
         <legend class="mb-2 font-medium text-secondaryDark">
           {{ group.title }}
         </legend>
@@ -37,13 +41,12 @@
               class="input w-24 shrink-0"
               :aria-label="label"
               :disabled="saving || loading"
-              :max="key === 'mcpConfigMiB' ? 99 : undefined"
               required
             />
           </label>
         </div>
       </fieldset>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-divider bg-primary py-3">
         <HoppButtonPrimary
           type="submit"
           label="保存容量设置"
@@ -105,7 +108,7 @@ const groups = [
   },
   {
     title: "数据大小",
-    hint: "Web 转发会流式返回上游响应。调试页和历史记录的响应正文超过预览上限时可下载完整文件。单份 MCP 配置最高 99 MiB，受桥接接口的 100 MiB 输入容量约束。",
+    hint: "Web 转发会流式返回上游响应。调试页和历史记录的响应正文超过预览上限时可下载完整文件。配置包的导入与导出共用大小及条目设置。",
     fields: [
       ["detailBatchSize", "工作台接口详情批量大小", "条 / 批"],
       ["relayBodyMiB", "Web 转发请求正文上限", "MiB"],
@@ -134,7 +137,7 @@ const groups = [
   },
   {
     title: "工作台校验与运行",
-    hint: "压测请求数不能超过压测总尝试次数。",
+    hint: "压测达到请求目标或总尝试次数时结束。",
     fields: [
       ["mcpReasonChars", "MCP 修改理由长度", "字符"],
       ["mcpNameChars", "MCP 名称长度", "字符"],
@@ -150,7 +153,108 @@ const groups = [
       ["graphqlComplexity", "GraphQL 查询复杂度", "分"],
     ],
   },
+  {
+    title: "MCP 与审批",
+    hint: "降低审批容量不会删除历史。桥接进程在发现工具或读取帮助时刷新参数。",
+    fields: [
+      ["proposalHistoryLimit", "审批历史总数", "条"],
+      ["proposalPageSize", "审批列表每页", "条"],
+      ["proposalTtlMinutes", "待审批有效期", "分钟"],
+      ["mcpCaseCount", "MCP 单接口用例及批量变更", "条"],
+      ["mcpDeleteFolders", "删除预览包含目录数", "个"],
+      ["mcpResourceOffset", "资源列表起始偏移上限", "条"],
+      ["mcpBridgeConcurrency", "MCP 桥接并发", "个"],
+      ["mcpBridgeTimeoutMs", "MCP 桥接请求超时", "毫秒"],
+      ["captureRuleCount", "抓包规则数", "条"],
+    ],
+  },
+  {
+    title: "测试用例与定时任务",
+    hint: "用例超时留空时使用默认值，单独填写的时长优先生效。",
+    fields: [
+      ["caseDefaultTimeoutMs", "用例默认超时", "毫秒"],
+      ["caseFileMiB", "用例单个附件", "MiB"],
+      ["caseSearchResults", "用例搜索匹配数", "条"],
+      ["pathSuggestions", "路径搜索建议数", "条"],
+      ["searchQueryChars", "接口及用例搜索词长度", "字符"],
+      ["scheduleIntervalMinutes", "定时运行间隔上限", "分钟"],
+      ["scheduleVariables", "定时计划环境覆盖项", "个"],
+      ["scheduleValueChars", "定时计划单项覆盖值", "字符"],
+      ["executionScriptChars", "Web 执行脚本长度", "字符"],
+    ],
+  },
+  {
+    title: "Mock 条件与响应",
+    hint: "新建规则的默认时长以相应超时上限为准。",
+    fields: [
+      ["mockConditions", "单条规则条件数", "个"],
+      ["mockSteps", "单条规则步骤数", "个"],
+      ["mockResponseChars", "固定响应正文", "字符"],
+      ["mockSseEvents", "单次SSE事件数", "个"],
+      ["mockSseDurationMs", "SSE响应总间隔", "毫秒"],
+      ["mockStepTimes", "单步骤重复次数", "次"],
+      ["mockStepDelayMs", "步骤延迟上限", "毫秒"],
+      ["mockUpstreamTimeoutMs", "Mock 上游转发超时上限", "毫秒"],
+      ["mockDefaultUpstreamMs", "Mock 上游转发默认超时", "毫秒"],
+      ["mockScriptChars", "Mock 脚本长度", "字符"],
+      ["mockScriptTimeoutMs", "Mock 脚本超时上限", "毫秒"],
+      ["mockDefaultScriptMs", "Mock 脚本默认超时", "毫秒"],
+      ["mockScriptConcurrency", "Mock 脚本并发", "个"],
+      ["mockScriptQueue", "Mock 脚本排队数", "个"],
+    ],
+  },
+  {
+    title: "实时连接与消息",
+    fields: [
+      ["socketMessageKiB", "WebSocket 收发消息", "KiB"],
+      ["socketBufferKiB", "WebSocket 转发缓冲", "KiB"],
+      ["mockSocketMessageKiB", "Mock 接收消息", "KiB"],
+      ["mockSocketPending", "Mock 待处理消息", "条"],
+      ["mockSocketLogCount", "Mock 单连接消息记录", "条"],
+      ["mockSocketLogKiB", "Mock 消息记录单条长度", "KiB"],
+      ["mockSocketMessages", "Mock 回复消息及匹配器数量", "条"],
+      ["mockSocketReplyKiB", "Mock 单条回复", "KiB"],
+    ],
+  },
+  {
+    title: "历史、报告与同步",
+    hint: "分页与摘录只影响显示内容。保留期限仍在历史设置中选择。",
+    fields: [
+      ["historyPageSize", "历史结果每页", "条"],
+      ["historyRetentionDays", "历史保留天数上限", "天"],
+      ["historyExcludedRequests", "MCP 历史排除接口数", "个"],
+      ["historyMetadataKiB", "历史响应元数据", "KiB"],
+      ["historyDownloadMs", "历史链接文件下载超时", "毫秒"],
+      ["loadReportPageSize", "压测报告每页", "条"],
+      ["snapshotTextChars", "报告请求快照文本", "字符"],
+      ["syncPreviewCount", "云同步预览缓存数", "份"],
+      ["syncPreviewMinutes", "云同步预览有效期", "分钟"],
+    ],
+  },
+  {
+    title: "通知与失败明细",
+    fields: [
+      ["webhookTimeoutMs", "通知投递超时", "毫秒"],
+      ["webhookAttempts", "通知投递总尝试次数", "次"],
+      ["webhookFailures", "通知失败步骤数", "条"],
+      ["webhookDetails", "每步错误、断言及每条断言消息数", "条"],
+      ["feishuFailures", "飞书失败步骤和执行错误数", "条"],
+      ["feishuDetails", "飞书每步错误、断言及消息数", "条"],
+    ],
+  },
 ] as const
+
+const query = ref("")
+const filteredGroups = computed(() => {
+  const term = query.value.toLowerCase()
+  return groups.map((group) => ({
+    ...group,
+    hint: "hint" in group ? group.hint : undefined,
+    fields: [...group.fields].filter(([key, label]) =>
+      view.value?.fields[key] && (group.title + label + key).toLowerCase().includes(term)
+    ),
+  })).filter((group) => group.fields.length)
+})
 
 const view = ref<CapacityView>()
 const draft = ref<Record<string, number>>({})
