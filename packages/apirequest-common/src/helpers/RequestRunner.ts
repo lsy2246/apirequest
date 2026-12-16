@@ -75,6 +75,7 @@ import {
 import { transformInheritedCollectionVariablesToAggregateEnv } from "./utils/inheritedCollectionVarTransformer"
 import { isJSONContentType } from "./utils/contenttypes"
 import { applyScriptRequestUpdates } from "./experimental-sandbox-integration"
+import { runDispatchWithOutSyncing } from "~/lib/sync"
 import { debugEnvironmentID, requestEnvironment } from "./request-environment"
 const secretEnvironmentService = getService(SecretEnvironmentService)
 const currentEnvironmentValueService = getService(CurrentValueService)
@@ -651,6 +652,13 @@ async function executeRESTRequest(
   }
   return response
 }
+// 手动调试的任务编号和批次号仅在当前设备使用。同步去掉密钥后的变量列表
+// 会把工作台服务器上已有的密钥覆盖成空值，进而影响其他设备和定时计划。
+function writeScriptEnvironment(write: () => void) {
+  if (import.meta.env.VITE_WORKBENCH_WEB) runDispatchWithOutSyncing(write)
+  else write()
+}
+
 export function updateEnvsAfterTestScript(
   finalEnvs: TestResult["envs"],
   initialEnvironmentIndex: SelectedEnvironmentIndex,
@@ -678,10 +686,10 @@ export function updateEnvsAfterTestScript(
       undefined,
       nonSecretKeysOf(initialEnvsForComparison.global)
     )
-    setGlobalEnvVariables({
+    writeScriptEnvironment(() => setGlobalEnvVariables({
 
       variables: globalEnvVariables,
-    })
+    }))
   }
   if (selectedChanged && initialEnvironmentIndex.type === "MY_ENV") {
     const selectedEnvVariables = updateEnvironments(
@@ -695,7 +703,11 @@ export function updateEnvsAfterTestScript(
       : initialEnvironmentIndex.index
     if (index < 0) return
     const env = getEnvironment({ type: "MY_ENV", index })
-    updateEnvironment(index, { name: env.name, id: initialEnvID ?? ('id' in env ? env.id : ''), variables: selectedEnvVariables })
+    writeScriptEnvironment(() => updateEnvironment(index, {
+      name: env.name,
+      id: initialEnvID ?? ('id' in env ? env.id : ''),
+      variables: selectedEnvVariables,
+    }))
   }
 }
 const hasScopeChanges = (

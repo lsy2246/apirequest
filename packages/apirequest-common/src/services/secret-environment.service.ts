@@ -14,6 +14,13 @@ export type SecretVariable = {
   initialValue?: string
 }
 
+type WorkspaceVariable = {
+  key: string
+  secret: boolean
+  initialValue?: string
+  currentValue?: string
+}
+
 /**
  * This service is used to store and manage secret environments.
  * The secret environments are not synced with the server.
@@ -35,6 +42,13 @@ export class SecretEnvironmentService extends Service {
    * The value is the list of secret variables.
    */
   public secretEnvironments = reactive(new Map<string, SecretVariable[]>())
+
+  // 仅本地工作台接入已授权的环境定义。按需读取，不把服务器密钥复制到设备持久化表。
+  private workspaceVariables?: (id: string) => readonly WorkspaceVariable[] | undefined
+
+  public bindWorkspaceVariables(read: (id: string) => readonly WorkspaceVariable[] | undefined) {
+    this.workspaceVariables = read
+  }
 
   /**
    * Add a new secret environment.
@@ -60,7 +74,20 @@ export class SecretEnvironmentService extends Service {
    */
   public getSecretEnvironmentVariable(id: string, varIndex: number) {
     const secretVars = this.getSecretEnvironment(id)
-    return secretVars?.find((secretVar) => secretVar.varIndex === varIndex)
+    const variables = this.workspaceVariables?.(id)
+    if (!variables) return secretVars?.find((v) => v.varIndex === varIndex)
+
+    // 变量重排时不能把原位置的密钥给新变量。设备上显式清空的值也属于本地覆盖。
+    const current = variables[varIndex]
+    if (!current?.secret || !current.key) return undefined
+    const local = secretVars?.find((v) => v.key === current.key && v.varIndex === varIndex)
+    if (local) return local
+    return {
+      key: current.key,
+      varIndex,
+      value: current.currentValue ?? "",
+      initialValue: current.initialValue ?? "",
+    }
   }
 
   /**
@@ -136,6 +163,11 @@ export class SecretEnvironmentService extends Service {
    * @returns true if the key has a secret value
    */
   public hasSecretValue(id: string, key: string) {
+    const variables = this.workspaceVariables?.(id)
+    if (variables) {
+      const index = variables.findIndex((v) => v.key === key)
+      return !!this.getSecretEnvironmentVariable(id, index)?.value
+    }
     return (
       this.secretEnvironments.has(id) &&
       this.secretEnvironments
@@ -151,6 +183,11 @@ export class SecretEnvironmentService extends Service {
    * @returns true if the key has an initial value
    */
   public hasSecretInitialValue(id: string, key: string) {
+    const variables = this.workspaceVariables?.(id)
+    if (variables) {
+      const index = variables.findIndex((v) => v.key === key)
+      return !!this.getSecretEnvironmentVariable(id, index)?.initialValue
+    }
     return (
       this.secretEnvironments.has(id) &&
       this.secretEnvironments

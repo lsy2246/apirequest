@@ -11,6 +11,33 @@ describe("SecretEnvironmentService", () => {
     service = container.bind(SecretEnvironmentService)
   })
 
+  it("服务器密钥可供预览和检查器读取且不会写入本地持久化数据", () => {
+    const vars = [{ key: "A", secret: true, currentValue: "one", initialValue: "two" }]
+    service.bindWorkspaceVariables((id) => id === "mock" ? vars : undefined)
+    expect(service.hasSecretValue("mock", "A")).toBe(true)
+    expect(service.hasSecretInitialValue("mock", "A")).toBe(true)
+    expect(service.getSecretEnvironmentVariableValue("mock", 0)?.value).toBe("one")
+    expect(service.getSecretEnvironmentVariableValue("other", 0)).toBeNull()
+    vars[0].currentValue = "rotated"
+    expect(service.getSecretEnvironmentVariableValue("mock", 0)?.value).toBe("rotated")
+    expect(service.persistableSecretEnvironments.value).toEqual({})
+  })
+
+  it("全局变量支持初始值回退，显式清空优先，重排不串用旧密钥", () => {
+    const vars = [{ key: "A", secret: true, currentValue: "", initialValue: "initial" }]
+    service.bindWorkspaceVariables((id) => id === "Global" ? vars : undefined)
+    expect(service.hasSecretInitialValue("Global", "A")).toBe(true)
+    expect(service.hasSecretValue("Global", "A")).toBe(false)
+    service.addSecretEnvironment("Global", [{ key: "A", varIndex: 0, value: "", initialValue: "" }])
+    expect(service.hasSecretInitialValue("Global", "A")).toBe(false)
+    service.addSecretEnvironment("Global", [{ key: "A", varIndex: 0, value: "private" }])
+    vars[0] = { key: "B", secret: true, currentValue: "other", initialValue: "" }
+    expect(service.hasSecretValue("Global", "A")).toBe(false)
+    expect(service.getSecretEnvironmentVariableValue("Global", 0)?.value).toBe("other")
+    vars[0].secret = false
+    expect(service.getSecretEnvironmentVariableValue("Global", 0)).toBeNull()
+  })
+
   describe("addSecretEnvironment", () => {
     it("should add a new secret environment with the provided ID and secret variables", () => {
       const id = "testEnvironment"

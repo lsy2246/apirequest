@@ -10,6 +10,8 @@ import { environnmentsSyncer } from "./sync";
 
 import { Environment, GlobalEnvironment } from "@apirequest/data";
 import { platform } from "~/platform";
+import { getService } from "~/modules/dioc";
+import { SecretEnvironmentService } from "~/services/secret-environment.service";
 import { runDispatchWithOutSyncing } from "..";
 import { createUserGlobalEnvironment, getGlobalEnvironments, getUserEnvironments, runUserEnvironmentCreatedSubscription, runUserEnvironmentDeletedSubscription, runUserEnvironmentUpdatedSubscription } from "./api";
 
@@ -17,6 +19,15 @@ function initEnvironmentsSync() {
   const authEvents$ = platform.auth.getAuthEventsStream()
   const currentUser$ = platform.auth.getCurrentUserStream()
   const isLocal = platform.auth.localSessionState?.value === "ready"
+  if (isLocal) {
+    // 预览、检查器及执行器共用当前工作台的变量，订阅刷新或切换环境后不沿用旧快照。
+    getService(SecretEnvironmentService).bindWorkspaceVariables((id) => {
+      const state = environmentsStore.value
+      return id === "Global"
+        ? state.globals.variables
+        : state.environments.find((env) => env.id === id)?.variables
+    })
+  }
   let initialLoad: Promise<void> | undefined
 
   environnmentsSyncer.startStoreSync()
