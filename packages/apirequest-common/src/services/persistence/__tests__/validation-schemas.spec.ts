@@ -1,6 +1,54 @@
 import { describe, expect, it } from "vitest"
+import { getDefaultRESTRequest } from "@apirequest/data"
 
 import { WORKSPACE_TABS_STATE_SCHEMA } from "../validation-schemas"
+
+describe("restoring inherited authentication on saved request tabs", () => {
+  const restore = (inheritedAuth?: unknown) =>
+    WORKSPACE_TABS_STATE_SCHEMA.shape.orderedDocs.element.safeParse({
+      tabID: "saved",
+      doc: {
+        type: "request",
+        isDirty: true,
+        request: { ...getDefaultRESTRequest(), name: "Unsaved changes" },
+        inheritedProperties: {
+          auth: { parentID: "0", parentName: "Folder", inheritedAuth },
+          headers: [],
+        },
+      },
+    })
+
+  it("retains the draft and defaults only missing inherited auth to none", () => {
+    expect(restore()).toMatchObject({
+      success: true,
+      data: {
+        doc: {
+          isDirty: true,
+          request: { name: "Unsaved changes" },
+          inheritedProperties: {
+            auth: {
+              parentName: "Folder",
+              inheritedAuth: { authType: "none", authActive: true },
+            },
+          },
+        },
+      },
+    })
+  })
+
+  it("preserves valid credentials and still rejects malformed auth", () => {
+    const inheritedAuth = {
+      authType: "bearer",
+      authActive: true,
+      token: "fixture",
+    }
+    expect(restore(inheritedAuth)).toMatchObject({
+      success: true,
+      data: { doc: { inheritedProperties: { auth: { inheritedAuth } } } },
+    })
+    expect(restore({ authType: "invalid" }).success).toBe(false)
+  })
+})
 
 const originalRequest = {
   name: "Stamped GQL",

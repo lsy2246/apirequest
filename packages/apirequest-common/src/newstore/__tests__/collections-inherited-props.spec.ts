@@ -53,6 +53,33 @@ test("starts without a collection until the user creates one", async () => {
   expect(restCollectionStore.value.state).toEqual([])
 })
 
+test("missing folder auth preserves the parent setting or the root default", async () => {
+  const {
+    cascadeParentCollectionForProperties,
+    setRESTCollections,
+    restCollectionStore,
+  } = await import("../collections")
+  const original = restCollectionStore.value.state
+  const child = { ...node("child", "Child", []), auth: undefined }
+  const auth = { authType: "bearer", authActive: true, token: "fixture" }
+  const root = { ...node("root", "Root", [], [child]), auth }
+  try {
+    setRESTCollections([root, child] as any)
+    expect(cascadeParentCollectionForProperties("0/0", "rest").auth).toEqual({
+      parentID: "0",
+      parentName: "Root",
+      inheritedAuth: auth,
+    })
+    expect(cascadeParentCollectionForProperties("1", "graphql").auth).toEqual({
+      parentID: "1",
+      parentName: "Child",
+      inheritedAuth: { authType: "none", authActive: true },
+    })
+  } finally {
+    setRESTCollections(original)
+  }
+})
+
 describe("getRESTCollectionInheritedProps — collection variable values", () => {
   test("resolves every ancestor level's CURRENT value, not just the top one", async () => {
     const { getRESTCollectionInheritedProps } = await import("../collections")

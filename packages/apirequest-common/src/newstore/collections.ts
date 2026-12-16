@@ -1,4 +1,4 @@
-import { generateUniqueRefId, HoppCollection, HoppCollectionVariable, HoppGQLAuth, HoppGQLRequest, HoppRESTAuth, HoppRESTHeaders, HoppRESTRequest, makeCollection, GQLHeader } from "@apirequest/data";
+import { generateUniqueRefId, HoppCollection, HoppCollectionVariable, HoppGQLRequest, HoppRESTAuth, HoppRESTHeaders, HoppRESTRequest, makeCollection, GQLHeader } from "@apirequest/data";
 import { cloneDeep } from "lodash-es";
 import { assertCollectionLoaded, assertCollectionRequestLoaded } from "~/helpers/collection-summary";
 import { hasActualScript } from "@apirequest/js-sandbox/scripting";
@@ -110,28 +110,20 @@ export function cascadeParentCollectionForProperties(
       console.error("Parent folder not found for path:", path)
       return { auth, headers, variables, scripts }
     }
-    const parentFolderAuth = parentFolder.auth as HoppRESTAuth | HoppGQLAuth
+    const parentFolderAuth = parentFolder.auth
     const parentFolderHeaders = parentFolder.headers as
       HoppRESTHeaders | GQLHeader[]
     const parentFolderVariables =
       parentFolder.variables as HoppCollectionVariable[]
-    // check if the parent folder has authType 'inherit' and if it is the root folder
-    if (
-      parentFolderAuth?.authType === "inherit" &&
-      [...path.slice(0, i + 1)].length === 1
-    ) {
+    // A folder without an auth setting inherits the nearest configured ancestor.
+    if (parentFolderAuth && parentFolderAuth.authType !== "inherit") {
       auth = {
-        parentID: [...path.slice(0, i + 1)].join("/"),
-        parentName: parentFolder.name,
-        inheritedAuth: auth.inheritedAuth,
-      }
-    }
-    if (parentFolderAuth?.authType !== "inherit") {
-      auth = {
-        parentID: [...path.slice(0, i + 1)].join("/"),
+        parentID: path.slice(0, i + 1).join("/"),
         parentName: parentFolder.name,
         inheritedAuth: parentFolderAuth,
       }
+    } else if (i === 0) {
+      auth = { ...auth, parentID: String(path[0]), parentName: parentFolder.name }
     }
     // Update headers, overwriting duplicates by key
     if (parentFolderHeaders) {

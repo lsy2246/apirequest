@@ -186,7 +186,10 @@ const HoppInheritedPropertySchema = z
     auth: z.object({
       parentID: z.string(),
       parentName: z.string(),
-      inheritedAuth: z.union([HoppRESTAuth, HoppGQLAuth]),
+      inheritedAuth: z.union([HoppRESTAuth, HoppGQLAuth]).default({
+        authType: "none",
+        authActive: true,
+      }),
     }),
     headers: z.array(
       z.object({
