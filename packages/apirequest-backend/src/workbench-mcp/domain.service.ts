@@ -1,4 +1,3 @@
-import { capacityLimit } from 'src/capacity/capacity.service';
 import { requestPayload } from 'src/request-payload';
 import { workbenchEvents } from '../workbench-events';
 import {
@@ -158,6 +157,7 @@ export class McpDomainService {
     if (change.entity !== 'collection' || change.operation !== 'delete')
       return target;
     const ids = [change.id];
+    const seen = new Set(ids);
     let level = [change.id];
     const children = [];
     while (level.length) {
@@ -165,13 +165,13 @@ export class McpDomainService {
         where: { userUid: uid, parentID: { in: level } },
         orderBy: { id: 'asc' },
       });
-      if (ids.length + rows.length > capacityLimit('mcpDeleteFolders'))
-        throw new BadRequestException(
-          'Collection tree is too large for one change',
-        );
-      children.push(...rows.map((row) => this.clean(row)));
+      for (const row of rows) children.push(this.clean(row));
       level = rows.map((row) => row.id);
-      ids.push(...level);
+      for (const id of level) {
+        if (seen.has(id)) throw new BadRequestException('Invalid collection tree');
+        seen.add(id);
+        ids.push(id);
+      }
     }
     const requests = await this.prisma.userRequest.findMany({
       where: { userUid: uid, collectionID: { in: ids } },

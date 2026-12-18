@@ -21,6 +21,22 @@ pnpm --filter @apirequest/selfhost-web run dev
 
 The web client uses the backend URL configured in the environment. The command-line runner requires an explicit server URL for remote resources. No public cloud server is selected automatically.
 
+### LAN backend releases
+
+Build the workspace first. For a release that ships `backend/dist/src` with a shared third-party dependency installation, stage the workspace packages into a fresh backend directory before archiving it.
+
+```sh
+node scripts/stage-workbench-runtime.mjs "$RELEASE/backend"
+```
+
+On the test host, install the backend dependencies and the runner's third-party dependencies. Keep `data`, `runner` and `js-sandbox` together under this release's `backend/dist/node_modules/@apirequest`. A runner symlink into a previous release makes Node resolve imports there. Exclude `@apirequest` when reusing the runner's third-party dependency links.
+
+Before switching `current`, run the check with the service's Node executable and require a successful exit. It exercises the built automation worker against a loopback SSE fixture without writing any plans or reports.
+
+```sh
+node "$RELEASE/backend/scripts/check-workbench-runtime.mjs" "$RELEASE/backend"
+```
+
 The application uses API Request package names, data scopes and export metadata directly. This source does not add migration or fallback aliases for the previous project identifiers.
 
 ## Publication history and notifications

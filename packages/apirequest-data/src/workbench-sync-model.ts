@@ -17,7 +17,7 @@ export const EntrySchema = z
   .object({
     id: z.string().min(1).max(512),
     kind: z.enum(kinds),
-    name: z.string().max(1000),
+    name: z.string(),
     parent: z.string().optional(),
     dependencies: z.array(z.string()).default([]),
     data: z.record(z.unknown()),
@@ -30,7 +30,7 @@ export const PackageSchema = z
   .object({
     format: z.literal("apirequest.config"),
     createdAt: z.string().datetime(),
-    entries: z.array(EntrySchema).refine((entries) => entries.length <= workbenchLimit("workspaceImportEntries")),
+    entries: z.array(EntrySchema),
   })
   .strict()
   .superRefine((pack, ctx) => {

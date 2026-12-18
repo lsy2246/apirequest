@@ -147,7 +147,7 @@ export function selectPublicationRequests<T extends SourceFolder>(
 }
 export const publicationInput = z.object({
   options: publicationOptions.optional(),
-  title: z.string().trim().min(1).max(300),
+  title: z.string().trim().min(1),
   requestIDs: z.array(z.string().min(1).max(200)).min(1),
   environmentID: z.string().min(1).max(200).nullable().optional(),
   variableSettings: z

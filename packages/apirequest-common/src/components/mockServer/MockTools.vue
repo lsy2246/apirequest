@@ -53,6 +53,22 @@
         </details>
         <section v-if="mode === 'logs'" class="space-y-3">
           <template v-if="!detail">
+            <details class="log-panel">
+              <summary>{{ t("mock_tools.assert_requests") }}</summary>
+              <div class="mt-3 space-y-2">
+                <label class="block">{{ t("mock_tools.assert_count") }}
+                  <input v-model.number="expectedCount" type="number" min="0" required class="mock-field ml-2 w-24" />
+                </label>
+                <label class="block">{{ t("mock_tools.assert_filters") }}
+                  <textarea v-model="filters" class="mock-field mt-1 w-full font-mono" rows="3"
+                    placeholder='{"method":"POST","path":"/orders","batchId":"A","body":{"id":1}}' />
+                </label>
+                <HoppButtonPrimary :disabled="busy" :label="t('mock_tools.assert_requests')" @click="checkRequests" />
+                <p v-if="assertionResult" role="status" :class="assertionResult.passed ? 'text-green-600' : 'text-red-500'">
+                  {{ t(assertionResult.passed ? "mock_tools.assert_pass" : "mock_tools.assert_fail", assertionResult) }}
+                </p>
+              </div>
+            </details>
             <div class="flex flex-wrap items-center gap-2">
               <input
                 v-model="search"
@@ -246,6 +262,10 @@
                 />
               </div>
             </details>
+            <details v-if="detail.mockMatch?.metrics" class="log-panel">
+              <summary>{{ t("workbench_capture.timing") }}</summary>
+              <LogPayload class="mt-3" :value="detail.mockMatch.metrics" />
+            </details>
             <details v-if="detail.mockMatch?.trace" open class="log-panel">
               <summary>{{ t("mock_tools.trace") }}</summary>
               <MatchTrace class="mt-3" :trace="detail.mockMatch.trace" />
@@ -332,7 +352,7 @@ const t = useI18n(),
   fallback = ref(false),
   recording = ref(false),
   forward = ref(defaultForward()),
-  logPage = ref<MockLogPage>(firstPage?.data),
+  logPage = ref<MockLogPage | undefined>(firstPage?.data),
   pageIndex = ref(0),
   initialLoading = ref(!!firstPage && !firstPage.data),
   refreshing = ref(false),
@@ -341,6 +361,21 @@ const t = useI18n(),
   detail = ref<MockLogDetail>(),
   replayed = ref<MockHTTPResponse>(),
   clearConfirm = ref(false)
+const expectedCount = ref(1)
+const filters = ref("")
+const assertionResult = ref<{ passed: boolean; expected: number; actual: number }>()
+function checkRequests() {
+  void run(async () => {
+    assertionResult.value = undefined
+    const { assertMockRequests } = await import("@apirequest/data")
+    const input = JSON.parse(filters.value.trim() || "{}")
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error(t("mock_tools.assert_filters"))
+    assertionResult.value = await assertMockRequests(
+      { ...input, id: props.server.id, count: expectedCount.value },
+      (offset, limit) => mockRuleAPI(props.server.id + "/logs?skip=" + offset + "&take=" + limit)
+    )
+  })
+}
 let logListChanged = false
 const filtered = computed(() =>
   (logPage.value?.entries ?? []).filter((v) =>

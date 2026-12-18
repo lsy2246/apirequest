@@ -1,4 +1,4 @@
-import type { McpTokenSummary, Publication } from "@apirequest/data"
+import type { McpPrompt, McpTokenSummary, Publication } from "@apirequest/data"
 import type { AutomationSchedule, McpProposalPage, SavedWorkbenchPlan } from "./workbench-mcp"
 import type { RuleServer } from "./mockServer/rules"
 import type { queryWebHistory } from "./workbench-history-results"
@@ -13,6 +13,7 @@ export type AIAccessState = {
   enabled: boolean
   tokens?: McpTokenSummary[]
   approvalRequired: boolean
+  customPrompt?: McpPrompt
   pendingCount: number
   nextPendingExpiry: number | null
   guide: { entities?: string[] }

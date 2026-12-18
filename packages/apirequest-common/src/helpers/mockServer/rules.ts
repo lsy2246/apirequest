@@ -40,6 +40,7 @@ export type MockRule = {
   pathMode?: "template" | "exact" | "glob" | "regex"
   priority?: number
   expiresAt?: string | null
+  taskKey?: string
   scenario?: { name: string; requiredState: string; nextState: string }
   conditions: {
     source: "query" | "header" | "body" | "cookie"
@@ -82,6 +83,8 @@ export type MockRule = {
     template?: boolean
     forward?: MockForward
     websocket?: MockWebSocket
+    eventDelaysMs?: number[]
+    disconnectAfterBytes?: number
     intervalMs: number
     disconnectAfter: boolean
     statusCode: number
@@ -144,6 +147,7 @@ export type MockRuleLog = {
     step?: number
     action?: MockRule["steps"][number]["action"]
     trace?: MockTrace[]
+    metrics?: Record<string, number | boolean>
     upstream?: string
     recorded?: boolean
     requestTruncated?: boolean

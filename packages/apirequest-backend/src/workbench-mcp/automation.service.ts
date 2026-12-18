@@ -16,6 +16,7 @@ import { Worker } from 'node:worker_threads';
 import * as E from 'fp-ts/Either';
 import {
   getAutomationConfig,
+  validScheduleInterval,
   Environment,
   EnvironmentVariable,
   GlobalEnvironment,
@@ -64,6 +65,7 @@ const scheduleKind = 'automation_schedule';
 const queuedRunKind = 'automation_run_queued';
 const acceptedRunKind = 'automation_run';
 type ManualRun = {
+  environmentId?: string | null;
   id: string;
   planID: string;
   name: string;
@@ -101,9 +103,7 @@ function parseRule(value: unknown): Rule | null {
   object(value);
   if (
     value.type === 'interval' &&
-    Number.isSafeInteger(value.minutes) &&
-    Number(value.minutes) >= 1 &&
-    Number(value.minutes) <= capacityLimit('scheduleIntervalMinutes')
+    typeof value.minutes === 'number' && validScheduleInterval(value.minutes)
   ) {
     return { type: 'interval', minutes: Number(value.minutes) };
   }
@@ -227,7 +227,11 @@ export class WorkbenchAutomationService
     }
     const snapshot = execution === undefined ? undefined : this.executionSnapshot(execution);
     const plan = snapshot ? undefined : await this.domain.get('automation', planID, ownerUid);
+    const environmentId=input.environmentId;
+    if (environmentId !== undefined && environmentId !== null && (typeof environmentId!=="string" || !environmentId))
+      throw new BadRequestException("Invalid environment");
     const job: ManualRun = {
+      environmentId: environmentId as string|null|undefined,
       id,
       planID,
       name: snapshot?.collection.name ?? plan!.name,
@@ -753,7 +757,7 @@ export class WorkbenchAutomationService
 
     const overrides: Schedule['overrides'] = [];
     if (rule && input.overrides !== undefined) {
-      if (!Array.isArray(input.overrides) || input.overrides.length > capacityLimit('scheduleVariables'))
+      if (!Array.isArray(input.overrides))
         throw new BadRequestException('Invalid environment values');
       const allowed = new Map(
         variables(env?.variables).map(({ key, secret }) => [key, secret]),
@@ -763,8 +767,7 @@ export class WorkbenchAutomationService
         if (
           typeof item.key !== 'string' ||
           typeof item.secret !== 'boolean' ||
-          typeof item.value !== 'string' ||
-          item.value.length > capacityLimit('scheduleValueChars')
+          typeof item.value !== 'string'
         )
           throw new BadRequestException('Invalid environment value');
         if (allowed.get(item.key) === item.secret) {
@@ -1134,7 +1137,7 @@ export class WorkbenchAutomationService
           const settings = saved ? decode<Schedule>(saved.value) : undefined;
           schedule = {
             ...schedule,
-            environmentID: settings
+            environmentID: manual.environmentId !== undefined ? manual.environmentId : settings
               ? settings.environmentID
               : (plan.environmentID ?? null),
             overrides: settings?.overrides ?? [],
@@ -1484,6 +1487,7 @@ export class WorkbenchAutomationService
     let cancelTimer: (() => void) | undefined;
     try {
       return await new Promise((resolve, reject) => {
+        let lastCompleted = 0;
         let remaining = runBudget;
         let resumedAt = Date.now();
         let paused = false;
@@ -1536,6 +1540,13 @@ export class WorkbenchAutomationService
             data.progress.total >= data.progress.completed
           ) {
             try {
+              // A long run that keeps finishing requests is still healthy.
+              if (data.progress.completed > lastCompleted) {
+                lastCompleted = data.progress.completed;
+                remaining = runBudget;
+                cancelTimer?.();
+                if (!timerPaused) armTimer();
+              }
               await onProgress?.(data.progress);
               worker.postMessage({ action: 'ack' });
             } catch (error) {

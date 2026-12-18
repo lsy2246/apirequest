@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-const text = z.string().max(8192)
+const text = z.string()
 const errorSchema = z.object({ code: text, data: z.unknown().optional() })
 
 // Only report data is accepted here: credentials, responses and recovery
@@ -24,7 +24,7 @@ export const AutomationWebhookReportSchema = z.object({
     failedTests: z.number().int().nonnegative(),
     totalTests: z.number().int().nonnegative(),
   }),
-  errorDetails: z.array(errorSchema).max(100).optional(),
+  errorDetails: z.array(errorSchema).optional(),
   steps: z
     .array(
       z.object({
@@ -48,6 +48,5 @@ export const AutomationWebhookReportSchema = z.object({
           )
           .optional(),
       })
-    )
-    .max(100000),
+    ),
 })

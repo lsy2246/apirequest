@@ -2,6 +2,7 @@
 import base64
 from functools import cmp_to_key
 import heapq
+from itertools import islice
 import json
 import math
 from pathlib import Path
@@ -146,6 +147,34 @@ class CaptureArchiveAPI:
 
         return cmp_to_key(compare)
 
+    @staticmethod
+    def select_page(entries, key, sort, offset, limit):
+        # Bound working memory independently of the requested offset.
+        batch_size = 8192
+        if offset + limit <= batch_size:
+            return heapq.nsmallest(offset + limit, entries(), key=key)[offset:]
+        if sort.get('field', 'sequence') == 'sequence':
+            # Index lines are already in ascending sequence order.
+            count = sum(1 for _ in entries())
+            if offset >= count:
+                return []
+            if not sort.get('descending', True):
+                return list(islice(entries(), offset, offset + limit))
+            end = count - offset
+            return list(islice(entries(), max(0, end - limit), end))[::-1]
+
+        # Other sorts use the last key, including the unique sequence tie-breaker.
+        after = None
+        while True:
+            size = min(offset + limit, batch_size)
+            batch = heapq.nsmallest(size, (row for row in entries()
+                                          if after is None or key(row) > after), key=key)
+            if offset + limit <= batch_size or len(batch) < size:
+                return batch[offset:]
+            skip = min(offset, size)
+            after = key(batch[skip - 1])
+            offset -= skip
+
     def command(self, action, body):
         if action == 'archive_list':
             return sorted(self.manifests(), key=lambda item: item['date'], reverse=True)
@@ -154,9 +183,6 @@ class CaptureArchiveAPI:
                          item['id'] in ({self.capture.archive.id} if self.capture.archive else set())] if body.get('session') == '@live' else [self.session(body.get('session'))[1]]
             limit = max(1, min(500, int(body.get('limit', 200))))
             offset = max(0, int(body.get('offset', 0)))
-            # 分页不缓存全部流量；堆只保留这一页之前所需摘要，offset 有界防止恶意大分配。
-            if offset > 100000:
-                raise ValueError('invalid_target')
             key = self.query_key(body)
             total, hosts, clients, applications, methods = 0, set(), set(), set(), set()
             before = body.get('before')
@@ -165,6 +191,7 @@ class CaptureArchiveAPI:
 
             def matching_entries():
                 nonlocal total
+                count = 0
                 for manifest in manifests:
                     folder = self.root / manifest['id']
                     with (folder / 'index.jsonl').open() as source:
@@ -183,19 +210,21 @@ class CaptureArchiveAPI:
                                     values.add(entry[field])
                             if not self.matches(entry, body):
                                 continue
-                            total += 1
+                            count += 1
                             entry.update(sessionId=manifest['id'], sequence=sequence)
                             yield entry
+                # Only a full scan may publish the total. islice may end early.
+                total = count
 
-            # Bounded heap: sort the entire session without loading bodies or all summaries into memory.
-            selected = heapq.nsmallest(offset + limit, matching_entries(), key=key)[offset:offset + limit]
+            sort = body.get('sort') or {}
+            selected = self.select_page(matching_entries, key, sort, offset, limit)
             return dict(entries=selected, total=total, hosts=sorted(hosts), clients=sorted(clients), applications=sorted(applications), methods=sorted(methods),
                         boundary=before)
         if action == 'archive_create':
             id = str(uuid.uuid4())
             folder = self.root / id
             folder.mkdir(mode=0o700)
-            item = dict(id=id, name=str(body.get('name', 'HAR'))[:120], date=int(time.time() * 1000), count=0, bytes=0,
+            item = dict(id=id, name=str(body.get('name', 'HAR')), date=int(time.time() * 1000), count=0, bytes=0,
                         dropped=0, active=False)
             Archive.write_json(folder / 'session.json', item)
             (folder / 'index.jsonl').touch(mode=0o600)
@@ -203,7 +232,7 @@ class CaptureArchiveAPI:
         if action in ('archive_delete', 'archive_rename', 'archive_import'):
             folder, manifest = self.session(body.get('session'))
             if action == 'archive_rename':
-                name = str(body.get('name', '')).strip()[:120]
+                name = str(body.get('name', '')).strip()
                 if not name:
                     raise ValueError('invalid_rules')
                 # 活动会话同时更新内存与磁盘；删除、导入仍禁止触碰在写入的归档。

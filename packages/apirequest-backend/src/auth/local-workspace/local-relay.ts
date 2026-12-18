@@ -3,8 +3,8 @@ import {
   BadRequestException,
   GatewayTimeoutException,
   PayloadTooLargeException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ExecutionQueue } from 'src/capacity/execution-queue';
 import { MIB, type RelayCapacity } from 'src/capacity/capacity.service';
 import type { Response } from 'express';
 import { PassThrough, Readable } from 'node:stream';
@@ -31,7 +31,7 @@ const framingHeaders = [
   'transfer-encoding',
   'upgrade',
 ];
-let activeRequests = 0;
+const requests = new ExecutionQueue();
 
 export async function relayLocalRequest(
   input: unknown,
@@ -91,7 +91,7 @@ export async function withLocalRelayResponse<T>(
   ownOrigin?: string,
   ownCertificatePath?: string,
 ): Promise<T> {
-  const maxBytes = capacity.relayBodyMiB * MIB;
+  const maxBytes = capacity.relayBodyMiB ? capacity.relayBodyMiB * MIB : Infinity;
   const tooLarge = () => new PayloadTooLargeException({
     code: 'RELAY_BODY_TOO_LARGE',
     limitMiB: capacity.relayBodyMiB,
@@ -151,23 +151,21 @@ export async function withLocalRelayResponse<T>(
   }
   for (const name of framingHeaders) requestHeaders.delete(name);
 
-  if (activeRequests >= capacity.relayConcurrency)
-    throw new ServiceUnavailableException({
-      code: 'RELAY_CONCURRENCY_LIMIT',
-      active: activeRequests,
-      limit: capacity.relayConcurrency,
-      message: 'Local relay is busy',
-    });
-  activeRequests++;
   const cancel = new AbortController();
   const limit =
     typeof timeout === 'number' && Number.isInteger(timeout) && timeout > 0
-      ? Math.min(timeout, capacity.relayTimeoutSeconds * 1000)
+      ? Math.min(timeout, capacity.relayTimeoutSeconds * 1000 || Infinity)
       : capacity.relayTimeoutSeconds * 1000;
-  const deadline = AbortSignal.timeout(limit);
+  if (limit > 0x7fffffff) {
+    throw new BadRequestException('Request timeout exceeds the timer range');
+  }
+  const deadline = limit ? AbortSignal.timeout(limit) : undefined;
+  let release: (() => void) | undefined;
   let dispatcher: Dispatcher | undefined;
   try {
-    const signal = AbortSignal.any([cancel.signal, deadline, callerSignal]);
+    const signal = AbortSignal.any([cancel.signal, callerSignal, ...(deadline ? [deadline] : [])]);
+    release = await requests.acquire(capacity.relayConcurrency, signal);
+    signal.throwIfAborted();
     const ownCertificate =
       ownCertificatePath && target.origin === ownOrigin && target.protocol === 'https:'
         ? readFileSync(ownCertificatePath)
@@ -196,7 +194,7 @@ export async function withLocalRelayResponse<T>(
       error instanceof BadRequestException
     )
       throw error;
-    if (deadline.aborted)
+    if (deadline?.aborted)
       throw new GatewayTimeoutException('Target request timed out');
     const cause = error instanceof Error && error.cause ? error.cause : error;
     const code =
@@ -217,7 +215,7 @@ export async function withLocalRelayResponse<T>(
     });
   } finally {
     cancel.abort();
-    activeRequests--;
+    release?.();
     await dispatcher?.destroy();
   }
 }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   LoadTestRunner,
+  setLoadTestLimits,
   LoadTestServiceLimitError,
   LoadTestTimeoutError,
   validateLoadTestConfig,
@@ -185,11 +186,34 @@ describe("工作台压测执行器", () => {
     expect(ids.size).toBe(14)
   })
 
+  it("accepts explicit request and duration goals above the former defaults", () => {
+    expect(() => validateLoadTestConfig({ ...config, requests: 10001, durationSeconds: 2147484 })).not.toThrow()
+  })
+
+  it("ignores absent capacity fields and keeps the active attempt budget stable", async () => {
+    const runner = new LoadTestRunner(() => {
+      setLoadTestLimits({ attempts: 1 })
+      return { response: Promise.resolve(response(200, 1)), cancel() {} }
+    })
+    try {
+      setLoadTestLimits({ attempts: 0 })
+      setLoadTestLimits({ attempts: undefined, concurrency: undefined })
+      expect(await runner.run({ ...config, concurrency: 1, requests: 3 })).toMatchObject({
+        state: "completed", attempted: 3, completed: 3,
+      })
+      expect(await runner.run({ ...config, concurrency: 1, requests: 3 })).toMatchObject({
+        state: "limit", attempted: 1,
+      })
+    } finally {
+      setLoadTestLimits({ attempts: 0 })
+    }
+  })
+
   it.each([
     { concurrency: 0 },
     { concurrency: 33 },
-    { requests: 10001 },
-    { durationSeconds: 301 },
+    { requests: 0 },
+    { durationSeconds: Number.MAX_SAFE_INTEGER },
     { timeoutMs: NaN },
     { requests: 1.5 },
   ])("拒绝无效配置 %j", (invalid) => {

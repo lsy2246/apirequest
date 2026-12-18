@@ -500,11 +500,12 @@
         "automation",
         "load_test",
         "websocket",
+        "workspace",
       ]
       const access = await invoke("workbench_mcp_access", {
         create: {
           name: "Smoke test",
-          permissions: resources.map((resource) => ({ resource, access: "write" })),
+          permissions: resources.map((resource) => ({ resource, access: "full" })),
         },
       })
       await invoke("append_log", {
@@ -513,7 +514,7 @@
       })
       await nav("/ai-access?tab=pending")
       const approve = await until(() =>
-        named(document, ["Approve all (3)", "一键批准（3）"])
+        named(document, ["Approve all (4)", "一键批准（4）"])
       )
       const before = (await store("restCollections")).find(
         (item) => item.name === collection
@@ -532,7 +533,7 @@
       await until(async () => {
         const entries = await store("workbench-native-proposals")
         return (
-          entries?.filter((entry) => entry.status === "applied").length >= 3
+          entries?.filter((entry) => entry.status === "applied").length >= 4
         )
       })
       stage = "approving saved plans and configuration update"
@@ -544,7 +545,7 @@
         async () =>
           (await store("workbench-native-proposals"))?.filter(
             (entry) => entry.status === "applied"
-          ).length === 8
+          ).length === 9
       )
       stage = "approving deletion"
       const approveDelete = await until(() =>
@@ -555,7 +556,7 @@
         async () =>
           (await store("workbench-native-proposals"))?.filter(
             (entry) => entry.status === "applied"
-          ).length === 9
+          ).length === 10
       )
       await until(() =>
         Array.from(document.querySelectorAll("[role=status]")).some(

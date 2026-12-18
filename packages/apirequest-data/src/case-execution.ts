@@ -1,12 +1,15 @@
 // 浏览器和 Node 的单次定时器使用 32 位毫秒数。长用例按实际经过时间分段唤醒，
 // 不把运行时的单段时长当作用例上限。取消或完成时只需清理当前一段。
-export function scheduleDeadline(duration: number, expire: () => void) {
+export function scheduleDeadline(duration: number, expire: () => void, unref = false) {
   const start = Date.now()
   let timer: ReturnType<typeof setTimeout>
   const arm = () => {
     const remaining = duration - (Date.now() - start)
     if (remaining <= 0) expire()
-    else timer = setTimeout(arm, Math.min(remaining, 0x7fffffff))
+    else {
+      timer = setTimeout(arm, Math.min(remaining, 0x7fffffff))
+      if (unref && typeof timer === "object") timer.unref()
+    }
   }
   arm()
   return () => clearTimeout(timer)

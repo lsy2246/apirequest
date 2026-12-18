@@ -17,7 +17,7 @@ import {
   LOCAL_WORKSPACE_UID,
 } from 'src/auth/local-workspace/policy';
 import { ThrottlerBehindProxyGuard } from 'src/guards/throttler-behind-proxy.guard';
-import { CapacityService } from './capacity.service';
+import { CapacityRate, CapacityService } from './capacity.service';
 
 type OwnerRequest = Request & { user: { uid: string } };
 
@@ -44,6 +44,7 @@ export class CapacityController {
   }
 
   @Get()
+  @CapacityRate('workspaceReads')
   read(@Req() req: OwnerRequest) {
     this.owner(req);
     return this.capacity.view();

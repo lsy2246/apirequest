@@ -23,6 +23,12 @@ beforeAll(async () => {
       body,
     };
     received.push(snapshot);
+    if (request.url === "/events") {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("id: 1\nevent: token\ndata: {\"text\":");
+      response.end("\"你好\"}\n\ndata: [DONE]\n\n");
+      return;
+    }
     if (request.url?.startsWith("/slow")) {
       const timer = setTimeout(() => {
         response.writeHead(200, { "content-type": "application/json" });
@@ -78,6 +84,18 @@ function input(cases: RequestCase[], config: Record<string, unknown> = {}) {
   };
 }
 describe("saved cases through the background HTTP runner", () => {
+  it("checks event order and reports a failed SSE field in a background run", async () => {
+    const entry = newRequestCase();
+    entry.name = "SSE";
+    entry.overrides.endpoint = endpoint.replace("/chat", "/events");
+    entry.assertions = [
+      ["length", "2"], ["[0].json.text", "你好"], ["[1].data", "[DONE]"], ["[1].event", "token"],
+    ].map(([path, expected]) => ({ id: path, target: "sse", path, operator: "eq", expected }));
+    const result = await runWorkbenchAutomation(input([entry]));
+    expect(result.automation).toMatchObject({ passedTests: 3, failedTests: 1 });
+    expect(result.summary).toMatchObject({ completed: 1, failed: 1 });
+  });
+
   it("keeps a nested folder's shared variables out of sibling folders", async () => {
     const setup = {
       ...newRequestCase(),

@@ -228,9 +228,9 @@ const advancedSections = computed(() => {
         { id: "site", label: t("site_settings.title"), component: SiteSettings },
         { id: "notifications", label: t("automation_webhook.settings_title"), component: WebhookSettings },
         data,
-        { id: "capacity", label: "服务容量", component: ServiceCapacity },
+        { id: "capacity", label: "限制与容量", component: ServiceCapacity },
       ]
-    : [{ id: "notifications", label: t("automation_webhook.settings_title"), component: WebhookSettings }, data, { id: "capacity", label: "服务容量", component: ServiceCapacity }]
+    : [{ id: "notifications", label: t("automation_webhook.settings_title"), component: WebhookSettings }, data, { id: "capacity", label: "限制与容量", component: ServiceCapacity }]
 })
 const openedSections = ref(new Set<string>())
 function openAdvancedSection(id: string, event: Event) {

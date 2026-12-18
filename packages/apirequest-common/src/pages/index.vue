@@ -36,7 +36,8 @@
                 :is-removable="true"
                 @open-rename-modal="openReqRenameModal(tab.id)"
                 @close-tab="removeTab(tab.id)"
-                @close-other-tabs="closeOtherTabsAction(tab.id)"
+                @close-other-tabs="closeRequestTabs(tab.id)"
+                @close-all-tabs="closeRequestTabs(null)"
                 @duplicate-tab="duplicateTab(tab.id)"
                 @share-tab-request="shareTabRequest(tab.id)"
               />
@@ -49,7 +50,8 @@
                 :is-removable="true"
                 @open-rename-modal="openReqRenameModal(tab.id)"
                 @close-tab="removeTab(tab.id)"
-                @close-other-tabs="closeOtherTabsAction(tab.id)"
+                @close-other-tabs="closeRequestTabs(tab.id)"
+                @close-all-tabs="closeRequestTabs(null)"
                 @duplicate-tab="duplicateTab(tab.id)"
                 @share-tab-request="shareTabRequest(tab.id)"
               />
@@ -95,6 +97,7 @@
             <WebSocketEditor
               v-if="tab.document.type === 'websocket'"
               v-model="tab.document.request"
+              :document="tab.document"
               :active="tab.id === currentTabID"
             />
             <template v-else-if="tab.id === currentTabID">
@@ -182,11 +185,13 @@
       @hide-modal="showRenamingReqNameModal = false"
     />
     <HoppSmartConfirmModal
-      :show="confirmingCloseAllTabs"
-      :confirm="t('modal.close_unsaved_tab')"
-      :title="t('confirm.close_unsaved_tabs', { count: unsavedTabsCount })"
-      @hide-modal="confirmingCloseAllTabs = false"
-      @resolve="onResolveConfirmCloseAllTabs"
+      :show="pendingClose !== null"
+      :confirm="pendingClose?.keepTabID ? t('tab.close_others') : t('tab.close_all')"
+      :title="t('confirm.close_unsaved_tabs', { count: pendingClose?.dirtyCount ?? 0 })"
+      :yes="t('action.close')"
+      :no="t('action.cancel')"
+      @hide-modal="pendingClose = null"
+      @resolve="confirmCloseTabs"
     />
     <HoppSmartModal
       v-if="confirmingCloseForTabID !== null"
@@ -240,7 +245,7 @@ import CollectionsNewMenu from "~/components/collections/NewMenu.vue"
 import AppCollectionSidebarToggle from "~/components/app/CollectionSidebarToggle.vue"
 import AppRequestLayoutToggle from "~/components/app/RequestLayoutToggle.vue"
 import WorkbenchState from "~/components/workbench/State.vue"
-import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, computed, defineAsyncComponent, nextTick, watch } from "vue"
+import { ref, shallowRef, onMounted, onBeforeUnmount, onActivated, onDeactivated, computed, defineAsyncComponent, nextTick, watch } from "vue"
 import { generateUniqueRefId, parseRESTRequest } from "@apirequest/data"
 import { translateExtURLParams } from "~/helpers/RESTExtURLParams"
 import { useRoute, useRouter } from "vue-router"
@@ -298,11 +303,13 @@ const { isGqlWorkspaceEnabled } = useGqlWorkspaceVisibility()
 
 const savingRequest = ref(false)
 const confirmingCloseForTabID = ref<string | null>(null)
-const confirmingCloseAllTabs = ref(false)
+const pendingClose = shallowRef<{
+  ids: Set<string>
+  keepTabID: string | null
+  dirtyCount: number
+} | null>(null)
 const showRenamingReqNameModal = ref(false)
 const reqName = ref<string>("")
-const unsavedTabsCount = ref(0)
-const exceptedTabID = ref<string | null>(null)
 const renameTabID = ref<string | null>(null)
 
 const t = useI18n()
@@ -478,56 +485,40 @@ const getTabName = (tab: HoppTab<HoppTabDocument>) => {
 
 const inspectionService = useService(InspectionService)
 
+const closeAndCleanup = (tab: HoppTab<HoppTabDocument>) => {
+  if (!tabs.closeTab(tab.id)) return
+  scrollService.cleanupScrollForTab(tab.id)
+  if (tab.document.type === "gql-request") gqlTabConn.cleanupTab(tab.id)
+  inspectionService.deleteTabInspectorResult(tab.id)
+}
+
 const removeTab = (tabID: string) => {
-  if (!tabID || !tabs.getTabs().some((tab) => tab.id === tabID)) return
-  const tabState = tabs.getTabRef(tabID).value
-
-  if (tabState.document.isDirty) {
-    confirmingCloseForTabID.value = tabID
-  } else {
-    // 仅在实际关闭后清理连接与检查状态。
-    if (tabs.closeTab(tabState.id)) {
-      scrollService.cleanupScrollForTab(tabState.id)
-      if (tabState.document.type === "gql-request") {
-        gqlTabConn.cleanupTab(tabState.id)
-      }
-      inspectionService.deleteTabInspectorResult(tabState.id)
-    }
-  }
+  const tab = activeTabs.value.find((entry) => entry.id === tabID)
+  if (!tab) return
+  if (tab.document.isDirty) confirmingCloseForTabID.value = tabID
+  else closeAndCleanup(tab)
 }
 
-// Tear down GQL connections (the 7s schema-poll timer, any open subscription
-// socket, and the per-tab context maps) for every tab `closeOtherTabs` is
-// about to discard — it only removes them from the tab map, so without this
-// each dropped gql-request tab leaks its poll loop and socket. Mirrors the
-// single-tab cleanup in `removeTab`; `cleanupTab` is idempotent.
-const cleanupDiscardedTabs = (keepTabID: string) => {
-  for (const tab of tabs.getTabs()) {
-    if (tab.id === keepTabID || tab.document.type === "test-runner") continue
-    if (tab.document.type === "gql-request") {
-      gqlTabConn.cleanupTab(tab.id)
-    }
-    inspectionService.deleteTabInspectorResult(tab.id)
+const closeRequestTabs = (keepTabID: string | null) => {
+  if (keepTabID !== null && !activeTabs.value.some((tab) => tab.id === keepTabID)) return
+  const targets = activeTabs.value.filter((tab) => tab.id !== keepTabID)
+  const dirtyCount = targets.filter(({ document, protocolDrafts }) =>
+    document.isDirty || protocolDrafts?.rest?.isDirty || protocolDrafts?.gql?.isDirty
+  ).length
+  if (dirtyCount) {
+    pendingClose.value = { ids: new Set(targets.map((tab) => tab.id)), keepTabID, dirtyCount }
+    return
   }
+  targets.forEach(closeAndCleanup)
 }
 
-const closeOtherTabsAction = (tabID: string) => {
-  if (!tabID || !tabs.getTabs().some((tab) => tab.id === tabID)) return
-  const isTabDirty = tabs.getTabRef(tabID).value?.document.isDirty
-  const dirtyTabCount = tabs.getDirtyTabsCount()
-  // If current tab is dirty, so we need to subtract 1 from the dirty tab count
-  const balanceDirtyTabCount = isTabDirty ? dirtyTabCount - 1 : dirtyTabCount
-
-  // If there are dirty tabs, show the confirm modal
-  if (balanceDirtyTabCount > 0) {
-    confirmingCloseAllTabs.value = true
-    unsavedTabsCount.value = balanceDirtyTabCount
-    exceptedTabID.value = tabID
-  } else {
-    scrollService.cleanupAllScroll(tabID)
-    cleanupDiscardedTabs(tabID)
-    for (const tab of activeTabs.value)
-      if (tab.id !== tabID) tabs.closeTab(tab.id)
+const confirmCloseTabs = () => {
+  const selection = pendingClose.value
+  pendingClose.value = null
+  if (!selection) return
+  // Leave automation tabs and tabs opened after the prompt untouched.
+  for (const tab of activeTabs.value) {
+    if (selection.ids.has(tab.id)) closeAndCleanup(tab)
   }
 }
 
@@ -560,16 +551,6 @@ const duplicateTab = (tabID: string) => {
     })
     tabs.setActiveTab(newTab.id)
   }
-}
-
-const onResolveConfirmCloseAllTabs = () => {
-  if (exceptedTabID.value) {
-    scrollService.cleanupAllScroll(exceptedTabID.value)
-    cleanupDiscardedTabs(exceptedTabID.value)
-    for (const tab of activeTabs.value)
-      if (tab.id !== exceptedTabID.value) tabs.closeTab(tab.id)
-  }
-  confirmingCloseAllTabs.value = false
 }
 
 const requestToRename = computed(() => {
@@ -625,14 +606,7 @@ const renameReqName = () => {
 const onCloseConfirmSaveTab = () => {
   if (!savingRequest.value && confirmingCloseForTabID.value) {
     const tabState = tabs.getTabRef(confirmingCloseForTabID.value).value
-    // Only tear down when the tab actually closed (see removeTab)
-    if (tabs.closeTab(confirmingCloseForTabID.value)) {
-      scrollService.cleanupScrollForTab(confirmingCloseForTabID.value)
-      if (tabState?.document.type === "gql-request") {
-        gqlTabConn.cleanupTab(confirmingCloseForTabID.value)
-      }
-      inspectionService.deleteTabInspectorResult(confirmingCloseForTabID.value)
-    }
+    closeAndCleanup(tabState)
     confirmingCloseForTabID.value = null
   }
 }
@@ -669,14 +643,7 @@ const onResolveConfirmSaveTab = async () => {
 
   invokeAction("request-response.save")
 
-  // Only tear down when the tab actually closed (see removeTab)
-  if (tabs.closeTab(closingTabID)) {
-    scrollService.cleanupScrollForTab(closingTabID)
-    if (tabState.document.type === "gql-request") {
-      gqlTabConn.cleanupTab(closingTabID)
-    }
-    inspectionService.deleteTabInspectorResult(closingTabID)
-  }
+  closeAndCleanup(tabState)
   confirmingCloseForTabID.value = null
 }
 
@@ -687,14 +654,7 @@ const onSaveModalClose = () => {
   savingRequest.value = false
   if (confirmingCloseForTabID.value) {
     const tabState = tabs.getTabRef(confirmingCloseForTabID.value).value
-    // Only tear down when the tab actually closed (see removeTab)
-    if (tabs.closeTab(confirmingCloseForTabID.value)) {
-      scrollService.cleanupScrollForTab(confirmingCloseForTabID.value)
-      if (tabState?.document.type === "gql-request") {
-        gqlTabConn.cleanupTab(confirmingCloseForTabID.value)
-      }
-      inspectionService.deleteTabInspectorResult(confirmingCloseForTabID.value)
-    }
+    closeAndCleanup(tabState)
     confirmingCloseForTabID.value = null
   }
 }
@@ -759,10 +719,7 @@ defineActionHandler("tab.close-current", () => {
 })
 
 defineActionHandler("tab.close-other", () => {
-  // Route through closeOtherTabsAction so the keyboard shortcut gets the same
-  // dirty-tab confirmation (and scroll/GQL cleanup) as the tab context menu,
-  // instead of force-closing unsaved tabs.
-  closeOtherTabsAction(currentTabID.value)
+  closeRequestTabs(currentTabID.value)
 })
 
 defineActionHandler("tab.open-new", addNewTab)

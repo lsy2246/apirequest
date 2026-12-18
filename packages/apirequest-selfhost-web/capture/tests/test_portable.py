@@ -49,6 +49,18 @@ class Portable(unittest.TestCase):
         self.assertEqual(export_data(self.capture), first)
         self.assertEqual(len(list(self.capture.archive_api.manifests())), 1)
 
+    def test_deep_pages_do_not_reject_offsets_or_skip_rows(self):
+        api = self.capture.archive_api
+        import_data(self.capture, self.payload)
+        result = api.command('archive_page', dict(session='session-a', offset=100001))
+        self.assertEqual((result['entries'], result['total']), ([], 1))
+        rows = lambda: (dict(sequence=n, status=n % 2) for n in range(100010))
+        for sort in [dict(field='sequence'), dict(field='sequence', descending=False),
+                     dict(field='status', descending=False)]:
+            key = api.query_key(dict(sort=sort))
+            page = api.select_page(rows, key, sort, 100001, 3)
+            self.assertEqual(page, sorted(rows(), key=key)[100001:100004])
+
     def test_request_sequences_survive_filtering_paging_and_reopen(self):
         payload = copy.deepcopy(self.payload)
         sample = payload[0]['data']['entries'][0]

@@ -1,11 +1,10 @@
 import { Body } from '@nestjs/common';
-import { CapacityRate, CapacityService, MIB } from 'src/capacity/capacity.service';
+import { CapacityRate, CapacityService } from 'src/capacity/capacity.service';
 import { AdoptLocalCollectionsDto } from './adopt-collections.dto';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { LOCAL_WORKSPACE_UID } from './policy';
 import {
   BadRequestException,
-  PayloadTooLargeException,
   Controller,
   Post,
   Req,
@@ -23,9 +22,9 @@ import type { Request, Response } from 'express';
 import { ThrottlerBehindProxyGuard } from 'src/guards/throttler-behind-proxy.guard';
 import { assertLocalWorkspaceRequest, getLocalWorkspaceConfig } from './policy';
 import { LocalWorkspaceService } from './local-workspace.service';
-import { RELAY_CONTENT_TYPE, relayLocalRequest, withLocalRelayResponse } from './local-relay';
+import { RELAY_CONTENT_TYPE, relayLocalRequest } from './local-relay';
 import type { WorkbenchRequestInput } from '@apirequest/runner';
-import { executeScriptInWorker, prepareInWorker } from 'src/workbench-mcp/script-execution';
+import { runScriptedRequest } from './scripted-request';
 
 type HistoryInput = { protocol?: string; request?: unknown; requestID?: string };
 type ResponseMetadata = { status: number; statusText: string; headers: Record<string, string> };
@@ -79,66 +78,16 @@ export class LocalWorkspaceController {
     if (request.user.uid !== LOCAL_WORKSPACE_UID ||
       request.headers['x-workbench-local'] !== '1' || !request.is('application/json'))
       throw new ForbiddenException();
-    if (!body?.draft || !Array.isArray(body.envs?.global) || !Array.isArray(body.envs?.selected) ||
-      !Array.isArray(body.ancestorPre) || !Array.isArray(body.ancestorPost) || !Array.isArray(body.variables) ||
-      [...body.ancestorPre, ...body.ancestorPost].some((value) => typeof value !== 'string'))
-      throw new BadRequestException('Invalid scripted request');
-
     response.status(200).setHeader('Cache-Control', 'no-store');
     const cancel = new AbortController();
     const disconnect = () => cancel.abort();
     response.once('close', disconnect);
-    const started = Date.now();
-    const signal = AbortSignal.any([cancel.signal, AbortSignal.timeout(this.capacity.current.relayTimeoutSeconds * 1000)]);
     try {
-      const prepared = await prepareInWorker(body, signal, this.capacity.current.relayConcurrency);
-      if (prepared._tag === 'Left') return { scriptError: prepared.left };
-      const current = prepared.right;
-      const options = new URL(current.relay.url).origin === body.origin
-        ? body.relayOptions
-        : undefined;
-      const upstream = await withLocalRelayResponse(
-        { ...options, ...current.relay },
-        this.capacity.current, signal,
-        async (result) => {
-          const chunks: Buffer[] = [];
-          let length = 0;
-          if (result.body) for await (const chunk of result.body) {
-            length += chunk.byteLength;
-            if (length > this.capacity.current.relayBodyMiB * MIB)
-              throw new PayloadTooLargeException('Scripted response exceeds the workbench body limit');
-            chunks.push(Buffer.from(chunk));
-          }
-          return {
-            status: result.status, statusText: result.statusText,
-            headers: Object.fromEntries(result.headers), body: Buffer.concat(chunks, length),
-          };
-        },
-        config.origins[0], this.config.get<string>('APIREQUEST_TLS_CERT'),
-      );
-      const duration = Date.now() - started;
-      if (body.history) {
+      return await runScriptedRequest(body,this.capacity,this.config,cancel.signal,(upstream,duration)=>{
+        if (!body.history) return;
         const bytes = async function* () { yield upstream.body; };
         void this.archiveHistory(request.user.uid, body.history, upstream, bytes(), duration).catch(() => {});
-      }
-      const headers = Object.entries(upstream.headers).map(([key, value]) => ({ key, value }));
-      const text = upstream.body.toString('utf8');
-      let value: unknown = text;
-      if (current.post) {
-        try { value = JSON.parse(text); } catch {}
-      }
-      const tests = current.post
-        ? await executeScriptInWorker({
-            stage: 'after', script: current.post, cookies: null, envs: current.envs, request: current.request,
-            response: { status: upstream.status, statusText: upstream.statusText, headers, body: value, responseTime: duration },
-          }, signal, this.capacity.current.relayConcurrency)
-        : undefined;
-      return {
-        status: upstream.status, statusText: upstream.statusText, headers, duration,
-        body: upstream.body.toString('base64'),
-        envs: current.envs, requestVariables: current.request.requestVariables,
-        consoleEntries: current.consoleEntries, tests,
-      };
+      });
     } finally {
       response.off('close', disconnect);
     }

@@ -1,7 +1,36 @@
+import { capacityDefaults, LoadTestRunner } from '@apirequest/data';
 import { WorkbenchLoadTests } from './workbench-load-tests';
 
-jest.mock('src/utils', () => ({ decrypt: (value: string) => value }));
+jest.mock('src/utils', () => ({ decrypt: (value: string) => value, encrypt: (value: string) => value }));
 jest.mock('src/prisma/prisma.service', () => ({ PrismaService: class {} }));
+
+jest.mock('src/auth/local-workspace/policy', () => ({
+  getLocalWorkspaceConfig: () => ({ origins: ['http://127.0.0.1'] }),
+}));
+
+it('allows distinct jobs for one owner without launching the same ID twice', async () => {
+  const run = jest.spyOn(LoadTestRunner.prototype, 'run').mockImplementation(() => new Promise(() => {}));
+  const service = new WorkbenchLoadTests(
+    { workbenchConfig: { findFirst: async () => null, createMany: async () => ({ count: 1 }) } } as any,
+    { current: capacityDefaults } as any,
+    { get: () => undefined } as any,
+  );
+  const input = {
+    id: '00000000-0000-4000-8000-000000000001', name: 'test',
+    request: { method: 'GET', url: 'http://127.0.0.1' },
+    config: { mode: 'requests', concurrency: 1, requests: 1, durationSeconds: 1, timeoutMs: 100 },
+  };
+  try {
+    const first = await service.start('owner', input);
+    const second = await service.start('owner', { ...input, id: '00000000-0000-4000-8000-000000000002' });
+    expect(first.id).not.toEqual(second.id);
+    expect(await service.start('owner', input)).toEqual(first);
+    expect(run).toHaveBeenCalledTimes(2);
+  } finally {
+    service.onModuleDestroy();
+    run.mockRestore();
+  }
+});
 
 it('paginates past 100 load reports even when their creation times are the same', async () => {
   const createdOn = new Date('2026-11-13T00:00:00.000Z');

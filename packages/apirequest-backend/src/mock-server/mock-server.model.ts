@@ -1,14 +1,11 @@
 import { Field, ID, ObjectType, ArgsType, InputType, registerEnumType } from '@nestjs/graphql';
-import { IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { IsBoolean, IsEnum, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { OffsetPaginationArgs } from 'src/types/input-types.args';
 import { WorkspaceType } from 'src/types/WorkspaceTypes';
 
-// Regex pattern for mock server name validation
-// Allows letters, numbers, spaces, dots, brackets, underscores, and hyphens
-const MOCK_SERVER_NAME_PATTERN = /^[a-zA-Z0-9 .()[\]{}<>_-]+$/;
-const MOCK_SERVER_NAME_ERROR_MESSAGE =
-  'Name can only contain letters, numbers, spaces, dots, brackets, underscores, and hyphens';
+// 展示名称与访问地址分离。名称需要可见内容，不能含控制字符。
+const MOCK_SERVER_NAME_PATTERN = /^(?=.*\S)[^\u0000-\u001f\u007f]+$/u;
 
 @ObjectType()
 export class MockServer {
@@ -105,11 +102,7 @@ export class CreateMockServerInput {
     description: 'Name of the mock server',
   })
   @IsString()
-  @MinLength(1)
-  @MaxLength(255)
-  @Matches(MOCK_SERVER_NAME_PATTERN, {
-    message: MOCK_SERVER_NAME_ERROR_MESSAGE,
-  })
+  @Matches(MOCK_SERVER_NAME_PATTERN)
   name: string;
 
   @IsString()
@@ -183,11 +176,7 @@ export class UpdateMockServerInput {
   })
   @IsString()
   @IsOptional()
-  @MinLength(1)
-  @MaxLength(255)
-  @Matches(MOCK_SERVER_NAME_PATTERN, {
-    message: MOCK_SERVER_NAME_ERROR_MESSAGE,
-  })
+  @Matches(MOCK_SERVER_NAME_PATTERN)
   name?: string;
 
   @Field({

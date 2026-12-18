@@ -64,7 +64,7 @@ it("allows the report request to start without blocking the plan snapshot", asyn
   await expect(reports).resolves.toEqual([{ id: "report" }])
 })
 
-it.each([undefined, "configs"])("prepares only the AI connection state for tab %s", async (tab) => {
+it.each([undefined, "configs", "prompt"])("prepares only the AI connection state for tab %s", async (tab) => {
   const { prepareWorkbenchPage, takeWorkbenchPageData } = await import("../workbench-page-data")
   const state = {
     enabled: true, approvalRequired: false, pendingCount: 2,

@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use regex::Regex;
 use std::collections::HashMap;
 
-const MAX_RULE_FILE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_RULE_FILE_BYTES: usize = 20 * 1024 * 1024;
 const REGEX_INPUT_LIMIT_KIB: usize = 64;
 pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
@@ -55,9 +55,9 @@ pub fn forward(value: &Value) -> CommandResult<Value> {
         result["removeHeaders"] = json!([])
     }
     check(
-        result["removeHeaders"].as_array().is_some_and(|a| {
-            a.len() <= 50 && a.iter().all(|v| v.as_str().is_some_and(|s| s.len() <= 100))
-        }),
+        result["removeHeaders"]
+            .as_array()
+            .is_some_and(|a| a.iter().all(|v| v.as_str().is_some_and(|s| s.len() <= 100))),
         "removed headers",
     )?;
     if result["timeoutMs"].is_null() {
@@ -131,7 +131,6 @@ pub fn options(value: &Value) -> CommandResult<Value> {
 }
 pub fn parse_rules(input: &Value) -> CommandResult<Value> {
     let rows = input.as_array().ok_or_else(|| bad("rules"))?;
-    check(rows.len() <= 1000, "rule count")?;
     let mut ids = std::collections::HashSet::new();
     let mut file_bytes = 0;
     let mut rules = Vec::new();
@@ -144,7 +143,7 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
                 && ids.insert(id),
             "rule ID",
         )?;
-        bounded(&rule, "name", 100)?;
+        check(rule["name"].is_string(), "name")?;
         let path = bounded(&rule, "path", 1000)?;
         if rule["pathMode"].is_null() {
             rule["pathMode"] = json!("template")
@@ -197,15 +196,28 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
         if !text(&rule, "expiresAt").is_empty() {
             OffsetDateTime::parse(text(&rule, "expiresAt"), &Rfc3339).map_err(|_| bad("expiry"))?;
         }
+        if !rule["taskKey"].is_null() {
+            let key = bounded(&rule, "taskKey", 128)?;
+            check(
+                key.is_empty()
+                    || Regex::new(r"^(path|headers|query|body)\.[a-zA-Z0-9_.-]+$")
+                        .unwrap()
+                        .is_match(&key),
+                "task key",
+            )?;
+        }
         if !text(&rule["scenario"], "name").is_empty() {
-            bounded(&rule["scenario"], "name", 100)?;
-            bounded(&rule["scenario"], "requiredState", 100)?;
-            bounded(&rule["scenario"], "nextState", 100)?;
+            check(
+                !text(&rule["scenario"], "name").starts_with("@scope:"),
+                "scenario name",
+            )?;
+            for key in ["name", "requiredState", "nextState"] {
+                check(rule["scenario"][key].is_string(), key)?;
+            }
         }
         let conditions = rule["conditions"]
             .as_array_mut()
             .ok_or_else(|| bad("conditions"))?;
-        check(conditions.len() <= 20, "condition count")?;
         for condition in conditions {
             check(
                 matches!(
@@ -260,7 +272,8 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
             }
         }
         let steps = rule["steps"].as_array_mut().ok_or_else(|| bad("steps"))?;
-        check(!steps.is_empty() && steps.len() <= 30, "steps")?;
+        check(!steps.is_empty(), "steps")?;
+        let mut total_times = 0u64;
         for step in steps {
             if step["action"].is_null() {
                 step["action"] = json!("http")
@@ -279,7 +292,13 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
                 ),
                 "response action",
             )?;
-            bounded_number(step, "times", 1, 10000)?;
+            // Keep the sum exact when shared with JavaScript.
+            let times = step["times"].as_u64().ok_or_else(|| bad("times"))?;
+            check(
+                times > 0 && times <= 9_007_199_254_740_991 - total_times,
+                "times",
+            )?;
+            total_times += times;
             if !step["delayMs"].is_null() {
                 bounded_number(step, "delayMs", 0, 60000)?;
             }
@@ -313,7 +332,6 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
             headers(&step["headers"], false)?;
             if let Some(cookies) = step.get("cookies") {
                 let values = cookies.as_array().ok_or_else(|| bad("cookies"))?;
-                check(values.len() <= 50, "cookies")?;
                 for value in values {
                     let value = value.as_str().ok_or_else(|| bad("Set-Cookie"))?;
                     check(
@@ -351,7 +369,7 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
             {
                 step["body"] = json!("")
             } else {
-                bounded(step, "body", 262144)?;
+                check(step["body"].is_string(), "body")?;
             }
             if matches!(action.as_str(), "sse" | "websocket") {
                 if step["intervalMs"].is_null() {
@@ -363,10 +381,26 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
             }
             if action == "sse" {
                 let events = events(text(step, "body"));
+                let duration = if !step["eventDelaysMs"].is_null() {
+                    let delays = step["eventDelaysMs"]
+                        .as_array()
+                        .ok_or_else(|| bad("SSE delays"))?;
+                    check(
+                        delays.len() == events.len()
+                            && delays
+                                .iter()
+                                .all(|d| d.as_u64().is_some_and(|n| n <= 60000)),
+                        "SSE delays",
+                    )?;
+                    delays.iter().filter_map(Value::as_u64).sum()
+                } else {
+                    events.len().saturating_sub(1) as u64 * number(step, "intervalMs", 0)
+                };
+                if !step["disconnectAfterBytes"].is_null() {
+                    bounded_number(step, "disconnectAfterBytes", 0, 9007199254740991)?;
+                }
                 check(
-                    !events.is_empty()
-                        && events.len() <= 50
-                        && (events.len() - 1) as u64 * number(step, "intervalMs", 0) <= 60000,
+                    !events.is_empty() && duration <= 60000,
                     "SSE events or duration",
                 )?;
             }
@@ -401,7 +435,7 @@ pub fn parse_rules(input: &Value) -> CommandResult<Value> {
                     "file size",
                 )?;
                 file_bytes += data.len();
-                check(file_bytes <= 2 * MAX_RULE_FILE_BYTES, "files exceed 20 MiB")?;
+                check(file_bytes <= MAX_RULE_FILE_BYTES, "files exceed 20 MiB")?;
                 check(
                     matches!(text(file, "disposition"), "inline" | "attachment"),
                     "file disposition",
@@ -582,11 +616,11 @@ pub fn compare(actual: Option<&Value>, op: &str, expected: &str) -> bool {
         _ => false,
     }
 }
-pub fn path_params(rule: &Value, path: &str) -> Option<Value> {
+fn compile_path(rule: &Value) -> Option<Regex> {
     let pattern = text(rule, "path");
     let mode = text(rule, "pathMode");
     if mode == "regex" {
-        return safe_regex(pattern).ok()?.is_match(path).then(|| json!({}));
+        return safe_regex(pattern).ok();
     }
     if mode == "glob" {
         let pattern = pattern
@@ -599,10 +633,15 @@ pub fn path_params(rule: &Value, path: &str) -> Option<Value> {
             })
             .collect::<Vec<_>>()
             .join(".*");
-        return Regex::new(&format!("^{pattern}$"))
-            .ok()?
-            .is_match(path)
-            .then(|| json!({}));
+        return Regex::new(&format!("^{pattern}$")).ok();
+    }
+    None
+}
+fn path_params(rule: &Value, path: &str, compiled: Option<&Regex>) -> Option<Value> {
+    let pattern = text(rule, "path");
+    let mode = text(rule, "pathMode");
+    if matches!(mode, "regex" | "glob") {
+        return compiled?.is_match(path).then(|| json!({}));
     }
     if pattern == path {
         return Some(json!({}));
@@ -684,24 +723,67 @@ pub fn cookie_values(request: &Value) -> Value {
     }
     result
 }
-pub fn explain(state: &Value, request: &Value) -> Value {
+pub struct CompiledRule {
+    index: usize,
+    path: Option<Regex>,
+    patterns: Vec<Option<Regex>>,
+    total: u64,
+}
+
+pub fn compile(state: &Value) -> Vec<CompiledRule> {
     let mut rules: Vec<_> = state["rules"]
         .as_array()
         .into_iter()
         .flatten()
         .enumerate()
+        .map(|(index, rule)| CompiledRule {
+            index,
+            path: compile_path(rule),
+            patterns: rule["conditions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    if c["operator"] == "regex" {
+                        safe_regex(text(c, "value")).ok()
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
+            total: rule["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| number(s, "times", 1))
+                .sum(),
+        })
         .collect();
-    rules.sort_by_key(|(i, r)| (-r["priority"].as_i64().unwrap_or(0), *i));
-    let mut trace = Vec::new();
-    let mut selection = Value::Null;
+    rules.sort_by_key(|r| {
+        std::cmp::Reverse(state["rules"][r.index]["priority"].as_i64().unwrap_or(0))
+    });
+    rules
+}
+
+pub struct Candidate<'a> {
+    compiled: &'a CompiledRule,
+    rule: &'a Value,
+    reasons: Vec<Value>,
+    params: Option<Value>,
+    task: String,
+    hit_key: String,
+    state_key: String,
+}
+
+pub fn prepare<'a>(
+    config: &'a Value,
+    plan: &'a [CompiledRule],
+    request: &Value,
+) -> Vec<Candidate<'a>> {
     let cookies = cookie_values(request);
-    for (_, rule) in rules {
+    plan.iter().map(|compiled| {
+        let rule = &config["rules"][compiled.index];
         let mut reasons = Vec::new();
-        let name = if text(rule, "name").is_empty() {
-            text(rule, "path")
-        } else {
-            text(rule, "name")
-        };
         if rule["enabled"] != true {
             reasons.push(json!({"code":"disabled"}))
         }
@@ -720,11 +802,11 @@ pub fn explain(state: &Value, request: &Value) -> Value {
                 json!({"code":"secure","actual":request["secure"]==true,"expected":rule["secure"]}),
             );
         }
-        let params = path_params(rule, text(request, "path"));
+        let params = path_params(rule, text(request, "path"), compiled.path.as_ref());
         if params.is_none() {
             reasons.push(json!({"code":"path","actual":request["path"],"expected":rule["path"]}))
         }
-        for condition in rule["conditions"].as_array().into_iter().flatten() {
+        for (index, condition) in rule["conditions"].as_array().into_iter().flatten().enumerate() {
             let key = text(condition, "key");
             let source = text(condition, "source");
             let op = if text(condition, "operator").is_empty() {
@@ -745,7 +827,10 @@ pub fn explain(state: &Value, request: &Value) -> Value {
                 _ => request["headers"].get(key),
             };
             let matched = if op == "regex" {
-                compare_regex(actual, text(condition, "value"))
+                match (actual, compiled.patterns[index].as_ref()) {
+                    (Some(value), Some(re)) => regex_condition(value, re),
+                    _ => Some(false),
+                }
             } else if advanced::structural(op) {
                 Some(advanced::matches_structure(condition, actual.unwrap_or(&Value::Null)))
             } else {
@@ -762,8 +847,101 @@ pub fn explain(state: &Value, request: &Value) -> Value {
             }
         }
         let scenario = text(&rule["scenario"], "name");
+        let batch = text(&request["headers"], "x-batch-id");
+        let key = text(rule, "taskKey");
+        let path_values = params.as_ref().unwrap_or(&Value::Null);
+        let task = if key.is_empty() {
+            request["headers"]
+                .get("x-task-id")
+                .or_else(|| path_values.get("taskId"))
+        } else if let Some(path) = key.strip_prefix("path.") {
+            field(path_values, path)
+        } else {
+            field(request, key)
+        };
+        let task = task
+            .filter(|v| v.is_string() || v.is_number())
+            .map(display)
+            .unwrap_or_default();
+        let scoped = !batch.is_empty() || !task.is_empty();
+        let hit_key = if scoped {
+            format!("{}|{}", text(rule, "id"), json!([batch, task]))
+        } else {
+            text(rule, "id").to_owned()
+        };
+        let state_key = if scoped {
+            format!("@scope:{}", json!([batch, task, scenario]))
+        } else {
+            scenario.to_owned()
+        };
+        if (!key.is_empty() && task.is_empty()) || batch.len() > 256 || task.len() > 256 {
+            reasons.push(json!({"code":"task_key","field":key}));
+        }
+        Candidate { compiled, rule, reasons, params, task, hit_key, state_key }
+    }).collect()
+}
+
+// Capture only keys used by this request. Diagnostics are built from the
+// pre-increment snapshot even when another task has already advanced.
+impl Candidate<'_> {
+    pub fn needs_snapshot(&self) -> bool {
+        self.rule["scenario"].is_object()
+            || self.rule["exhausted"] == "fallthrough"
+            || self.rule["steps"]
+                .as_array()
+                .is_some_and(|steps| steps.len() > 1)
+    }
+    pub fn eligible(&self, ws: bool) -> bool {
+        self.reasons.is_empty()
+            && self.rule["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|step| (step["action"] == "websocket") == ws)
+    }
+    pub fn guaranteed(&self) -> bool {
+        self.rule["exhausted"] != "fallthrough"
+            && text(&self.rule["scenario"], "requiredState").is_empty()
+            && self.rule["steps"].as_array().unwrap().len() == 1
+    }
+    pub fn dependencies(&self, keys: &mut std::collections::BTreeSet<String>) {
+        keys.insert(format!("hit:{}", self.hit_key));
+        if self.rule["scenario"].is_object() {
+            keys.insert(format!("state:{}", self.state_key));
+        }
+    }
+}
+
+pub fn snapshot(rows: &[&Candidate<'_>], state: &Value) -> Value {
+    let mut before = json!({"hits":{}, "states":{}});
+    for row in rows {
+        before["hits"][&row.hit_key] = state["hits"][&row.hit_key].clone();
+        if row.rule["scenario"].is_object() {
+            before["states"][&row.state_key] = state["states"][&row.state_key].clone();
+        }
+    }
+    before
+}
+
+pub fn decide<'a, 'b: 'a>(
+    rows: impl Iterator<Item = &'a Candidate<'b>>,
+    state: &Value,
+    request: &Value,
+    diagnostics: bool,
+) -> Value {
+    let mut trace = Vec::new();
+    let mut selection = Value::Null;
+    for row in rows {
+        let rule = row.rule;
+        let compiled = row.compiled;
+        let scenario = text(&rule["scenario"], "name");
+        let hit_key = &row.hit_key;
+        let state_key = &row.state_key;
+        let mut reasons = row.reasons.clone();
         if !scenario.is_empty() {
-            let actual = state["states"][scenario].as_str().unwrap_or("STARTED");
+            let actual = state["states"][state_key.as_str()]
+                .as_str()
+                .unwrap_or("STARTED");
             let expected = text(&rule["scenario"], "requiredState");
             if !expected.is_empty() && expected != actual {
                 reasons.push(
@@ -771,9 +949,9 @@ pub fn explain(state: &Value, request: &Value) -> Value {
                 )
             }
         }
-        let hit = state["hits"][text(rule, "id")].as_u64().unwrap_or(0) + 1;
+        let hit = state["hits"][hit_key.as_str()].as_u64().unwrap_or(0) + 1;
         let steps = rule["steps"].as_array().unwrap();
-        let total: u64 = steps.iter().map(|s| number(s, "times", 1)).sum();
+        let total = compiled.total;
         if rule["exhausted"] == "fallthrough" && hit > total {
             reasons.push(json!({"code":"exhausted","actual":hit-1,"expected":total}))
         }
@@ -801,24 +979,49 @@ pub fn explain(state: &Value, request: &Value) -> Value {
         let matched = reasons.is_empty();
         if matched {
             if selection.is_null() {
-                selection =
-                    json!({"rule":rule,"step":step,"stepNumber":index+1,"hit":hit,"params":params});
+                selection = json!({"rule":rule,"step":step,"stepNumber":index+1,"hit":hit,"hitKey":hit_key,"stateKey":state_key,"taskId":row.task,"params":row.params});
+                if !diagnostics {
+                    break;
+                }
             } else {
                 reasons.push(json!({"code":"shadowed","expected":selection["rule"]["id"]}))
             }
         }
-        trace.push(json!({"ruleID":rule["id"],"name":name,"matched":matched,"reasons":reasons}));
+        if diagnostics {
+            let name = if text(rule, "name").is_empty() {
+                text(rule, "path")
+            } else {
+                text(rule, "name")
+            };
+            trace
+                .push(json!({"ruleID":rule["id"],"name":name,"matched":matched,"reasons":reasons}));
+        }
     }
-    json!({"selection":selection,"trace":trace,"states":state["states"],"fallback":if selection.is_null(){state["options"]["fallback"].clone()}else{Value::Null}})
+    let mut result = json!({});
+    result["selection"] = selection;
+    result["trace"] = Value::Array(trace);
+    result
+}
+pub fn explain(state: &Value, request: &Value) -> Value {
+    let plan = compile(state);
+    let rows = prepare(state, &plan, request);
+    let mut result = decide(rows.iter(), state, request, true);
+    result["states"] = state["states"].clone();
+    if result["selection"].is_null() {
+        result["fallback"] = state["options"]["fallback"].clone();
+    } else {
+        result["fallback"] = Value::Null;
+    }
+    result
 }
 pub fn advance(state: &mut Value, selection: &Value) {
-    state["hits"][text(&selection["rule"], "id")] = selection["hit"].clone();
+    state["hits"][text(selection, "hitKey")] = selection["hit"].clone();
     let scenario = &selection["rule"]["scenario"];
     if !text(scenario, "nextState").is_empty() {
         if !state["states"].is_object() {
             state["states"] = json!({})
         }
-        state["states"][text(scenario, "name")] = scenario["nextState"].clone();
+        state["states"][text(selection, "stateKey")] = scenario["nextState"].clone();
     }
 }
 pub fn render(text_value: &str, request: &Value, params: &Value, extra: &Value) -> String {
@@ -930,7 +1133,7 @@ pub fn events(body: &str) -> Vec<String> {
         .collect()
 }
 pub fn summary(state: &Value) -> Value {
-    json!({"kind":state["kind"],"revision":state["revision"],"options":state["options"],"states":state["states"],"rules":state["rules"].as_array().into_iter().flatten().map(|r|json!({"id":r["id"],"name":r["name"],"enabled":r["enabled"],"method":r["method"],"path":r["path"],"pathMode":r["pathMode"],"secure":r["secure"],"priority":r["priority"],"expiresAt":r["expiresAt"],"scenario":r["scenario"],"exhausted":r["exhausted"],"hits":state["hits"][text(r,"id")].as_u64().unwrap_or(0),"steps":r["steps"].as_array().into_iter().flatten().map(|s|json!({"action":s["action"],"statusCode":s["statusCode"],"times":s["times"],"delayMs":s["delayMs"]})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
+    json!({"kind":state["kind"],"revision":state["revision"],"options":state["options"],"states":state["states"],"rules":state["rules"].as_array().into_iter().flatten().map(|r|json!({"id":r["id"],"name":r["name"],"enabled":r["enabled"],"method":r["method"],"path":r["path"],"pathMode":r["pathMode"],"secure":r["secure"],"priority":r["priority"],"expiresAt":r["expiresAt"],"scenario":r["scenario"],"exhausted":r["exhausted"],"hits":state["hits"].as_object().into_iter().flatten().filter(|(key,_)| key.split('|').next() == r["id"].as_str()).filter_map(|(_,v)| v.as_u64()).sum::<u64>(),"steps":r["steps"].as_array().into_iter().flatten().map(|s|json!({"action":s["action"],"statusCode":s["statusCode"],"times":s["times"],"delayMs":s["delayMs"]})).collect::<Vec<_>>()})).collect::<Vec<_>>()})
 }
 pub fn record_body(bytes: &[u8], content_type: &str) -> Value {
     match std::str::from_utf8(bytes) {

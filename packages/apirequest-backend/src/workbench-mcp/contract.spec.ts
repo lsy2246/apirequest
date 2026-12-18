@@ -47,7 +47,7 @@ describe('MCP 配置边界', () => {
         },
       }),
     ).toThrow();
-    expect(() => safeJSON({ data: 'x'.repeat(2 * 1024 * 1024) })).toThrow();
+    expect(() => safeJSON({ data: 'x'.repeat(2 * 1024 * 1024) })).not.toThrow();
   });
   test('默认请求仅保存配置，没有自动执行脚本或请求', () => {
     const rest = defaultRequest('REST', 'HTTP');

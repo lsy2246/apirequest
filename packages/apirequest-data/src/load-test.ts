@@ -1,4 +1,6 @@
 import { v4 as uuidV4 } from "uuid"
+import { scheduleDeadline } from "./case-execution"
+import { capacityDefaults } from "./service-capacity"
 export type LoadTestConfig = {
   mode: "requests" | "duration"
   concurrency: number
@@ -51,15 +53,20 @@ export type LoadTestReport = {
 }
 
 export const LOAD_TEST_LIMITS = {
-  concurrency: 32,
-  requests: 10000,
-  durationSeconds: 300,
-  timeoutMs: 120000,
-  attempts: 100000,
+  concurrency: Number(capacityDefaults.loadMaxConcurrency),
+  requests: Number(capacityDefaults.loadMaxRequests),
+  durationSeconds: Number(capacityDefaults.loadMaxDurationSeconds),
+  timeoutMs: Number(capacityDefaults.loadMaxTimeoutMs),
+  attempts: Number(capacityDefaults.loadMaxAttempts),
 }
 
 export function setLoadTestLimits(values: Partial<typeof LOAD_TEST_LIMITS>) {
-  Object.assign(LOAD_TEST_LIMITS, values)
+  for (const key of Object.keys(LOAD_TEST_LIMITS) as (keyof typeof LOAD_TEST_LIMITS)[]) {
+    const value = values[key]
+    const optional = key === "attempts" || key === "requests" || key === "durationSeconds"
+    if (value !== undefined && Number.isSafeInteger(value) && (value > 0 || (optional && value === 0)))
+      LOAD_TEST_LIMITS[key] = value
+  }
 }
 
 export function validateLoadTestConfig(config: LoadTestConfig) {
@@ -74,7 +81,8 @@ export function validateLoadTestConfig(config: LoadTestConfig) {
     if (
       !Number.isSafeInteger(config[key]) ||
       config[key] < 1 ||
-      config[key] > LOAD_TEST_LIMITS[key]
+      (key === "durationSeconds" && !Number.isSafeInteger(config[key] * 1000)) ||
+      (LOAD_TEST_LIMITS[key] > 0 && config[key] > LOAD_TEST_LIMITS[key])
     )
       throw new Error(`Invalid load test ${key}`)
   }
@@ -115,13 +123,14 @@ export class LoadTestRunner {
     if (this.running) throw new Error("Load test is already running")
     validateLoadTestConfig(input)
     const config = { ...input }
+    const maxAttempts = LOAD_TEST_LIMITS.attempts || Infinity
     this.running = true
     this.stopping = false
     this.deadlineReached = false
     this.cleanupFailed = false
     const started = performance.now()
     const latencies: number[] = []
-    let durationTimer: ReturnType<typeof setTimeout> | undefined
+    let cancelDuration: (() => void) | undefined
     const report: LoadTestReport = {
       id: uuidV4(),
       startedAt: new Date().toISOString(),
@@ -172,15 +181,15 @@ export class LoadTestRunner {
       }
     }, 250)
     if (config.mode === "duration")
-      durationTimer = setTimeout(() => {
+      cancelDuration = scheduleDeadline(config.durationSeconds * 1000, () => {
         this.deadlineReached = true
         this.stop()
-      }, config.durationSeconds * 1000)
+      })
 
     const worker = async () => {
       while (
         !this.stopping &&
-        report.attempted < LOAD_TEST_LIMITS.attempts &&
+        report.attempted < maxAttempts &&
         (config.mode === "duration" || report.attempted < config.requests)
       ) {
         const id = ++requestSequence
@@ -235,12 +244,12 @@ export class LoadTestRunner {
       report.state =
         this.stopping && !this.deadlineReached
           ? "stopped"
-          : report.attempted >= LOAD_TEST_LIMITS.attempts
+          : report.attempted >= maxAttempts && (config.mode !== "requests" || report.attempted < config.requests)
             ? "limit"
             : "completed"
     } finally {
       clearInterval(progressTimer)
-      if (durationTimer) clearTimeout(durationTimer)
+      cancelDuration?.()
       this.stop()
       // 拦截器取消接口可能异常；最多等待两秒，并在报告中明确标记未确认的取消。
       if (this.cleanup.size) {

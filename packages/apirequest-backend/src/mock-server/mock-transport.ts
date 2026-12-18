@@ -1,3 +1,4 @@
+import type {Prisma} from 'src/generated/prisma/client';
 import { capacityLimit } from 'src/capacity/capacity.service';
 import { scopedMockCookies } from './mock-actions';
 import { mockRequestHeaders } from './mock-headers';
@@ -328,10 +329,6 @@ export class MockTransportService
       return;
     }
     const server = found.right;
-    if (!server.ruleSet || server.collectionID) {
-      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-      return;
-    }
     if (!server.isActive) {
       socket.end(
         'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n',
@@ -373,12 +370,35 @@ export class MockTransportService
             .trim()
             .toLowerCase() === 'https'),
     });
-    const selected = await this.rules.match(server.id, request);
+    const started = Date.now();
+    const selected = await this.rules.match(server.id, request, server);
     if (
       !selected ||
       !('rule' in selected) ||
       selected.step.action !== 'websocket'
     ) {
+      if (selected && 'unmatched' in selected) {
+        void this.servers.incrementHitCount(server.id);
+        void this.servers.logRequest({
+          owner:
+            server.workspaceType === 'USER' ? server.workspaceID : undefined,
+          mockServerID: server.id,
+          requestMethod: 'GET',
+          requestPath: request.path,
+          requestHeaders: request.headers,
+          requestQuery: request.query as any,
+          responseStatus: 404,
+          responseHeaders: {},
+          responseTime: Date.now() - started,
+          executedAt: new Date(started),
+          mockMatch: {
+            unmatched: true,
+            action: 'websocket',
+            metrics: selected.metrics,
+            trace: selected.trace as unknown as Prisma.InputJsonValue,
+          },
+        });
+      }
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -396,7 +416,6 @@ export class MockTransportService
           delayMs: selected.step.delayMs ?? server.delayInMs,
         },
         config = step.websocket!;
-      const started = Date.now();
       const messages: any[] = [];
       let logged = false;
       const track = (direction: string, data: string, binary = false) => {
@@ -442,7 +461,9 @@ export class MockTransportService
       const log = () => {
         if (logged) return;
         logged = true;
+        void this.servers.incrementHitCount(server.id);
         void this.servers.logRequest({
+          owner: server.workspaceType === 'USER' ? server.workspaceID : undefined,
           mockServerID: server.id,
           requestMethod: 'GET',
           requestPath: request.path,
@@ -457,6 +478,9 @@ export class MockTransportService
             ruleID: selected.rule.id,
             name: selected.rule.name,
             hit: selected.hit,
+            taskId: selected.taskId,
+            trace: selected.trace as unknown as Prisma.InputJsonValue,
+            metrics: selected.metrics,
             step: selected.stepNumber,
             action: 'websocket',
           },

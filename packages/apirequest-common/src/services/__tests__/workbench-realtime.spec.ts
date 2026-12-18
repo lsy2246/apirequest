@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { ReadableStream } from "node:stream/web"
-import { subscribeWorkbench } from "../workbench-realtime.service"
+import { liveStatus, subscribeWorkbench, yieldBackendStream } from "../workbench-realtime.service"
 
 const stops: (() => void)[] = []
 afterEach(() => {
@@ -11,6 +11,86 @@ afterEach(() => {
 })
 
 describe("workbench shared transport", () => {
+  it("follows another tab without opening a stream and takes over when the lock is released", async () => {
+    const postMessage = vi.fn()
+    const close = vi.fn()
+    let message!: (data: unknown) => void
+    class Channel {
+      postMessage = postMessage
+      close = close
+      set onmessage(receive: (event: { data: unknown }) => void) {
+        message = (data) => receive({ data })
+      }
+    }
+    let takeOver!: () => Promise<void>
+    const request = vi.fn((_name, _options, run) => {
+      takeOver = run
+      return new Promise(() => {})
+    })
+    vi.stubGlobal("navigator", { onLine: true, locks: { request } })
+    vi.stubGlobal("BroadcastChannel", Channel)
+    const fetch = vi.fn(async (_url, { signal }) => ({
+      ok: true,
+      headers: new Headers({ "content-type": "text/event-stream" }),
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal.addEventListener("abort", () => controller.close())
+          controller.enqueue(new TextEncoder().encode(
+            'data: {"source":"backend","epoch":"a","seq":1,"topic":"*","kind":"resync","scopeId":"private"}\n\n'
+          ))
+        },
+      }),
+    }))
+    vi.stubGlobal("fetch", fetch)
+    const receive = vi.fn()
+    const stop = subscribeWorkbench("backend", ["ai"], receive)
+    stops.push(stop)
+    expect(request).toHaveBeenCalledOnce()
+    expect(postMessage).toHaveBeenCalledWith({ join: true })
+    message({ joined: true, status: "live" })
+    message({ joined: true, status: "live" })
+    message({ kind: "invalidate", topic: "plans" })
+    expect(receive).toHaveBeenCalledTimes(2)
+    message({ kind: "invalidate", topic: "ai" })
+    expect(receive).toHaveBeenCalledTimes(3)
+    expect(liveStatus.backend).toBe("live")
+    expect(yieldBackendStream()).toBeUndefined()
+    expect(fetch).not.toHaveBeenCalled()
+    const running = takeOver()
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(4))
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(postMessage).toHaveBeenLastCalledWith({ kind: "resync", topic: "*" })
+    message({ join: true })
+    expect(postMessage).toHaveBeenLastCalledWith({ joined: true, status: "live" })
+    stop()
+    await running
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it("yields only the backend stream and resumes only with active subscribers", () => {
+    const signals: AbortSignal[] = []
+    const fetch = vi.fn((_url: string, options: { signal: AbortSignal }) => {
+      signals.push(options.signal)
+      return new Promise(() => {})
+    })
+    vi.stubGlobal("fetch", fetch)
+    expect(yieldBackendStream()).toBeUndefined()
+    const stop = subscribeWorkbench("backend", ["capacity"], vi.fn())
+    stops.push(stop, subscribeWorkbench("capture", ["capture"], vi.fn()))
+    const resume = yieldBackendStream()!
+    expect(signals[0].aborted).toBe(true)
+    expect(signals[1].aborted).toBe(false)
+    resume()
+    resume()
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(signals[2].aborted).toBe(false)
+    const afterLeaving = yieldBackendStream()!
+    stop()
+    afterLeaving()
+    expect(signals[2].aborted).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
   it("shares one source connection and closes it after the last subscriber leaves", async () => {
     let stream!: ReadableStreamDefaultController<Uint8Array>
     let signal!: AbortSignal

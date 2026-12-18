@@ -22,7 +22,6 @@
             <input
               v-model="title"
               required
-              maxlength="300"
               class="w-full rounded border border-divider bg-primary px-3 py-2 text-secondaryDark"
             />
           </label>

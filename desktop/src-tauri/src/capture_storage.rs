@@ -112,7 +112,7 @@ pub fn handle(root: &Path, action: &str, body: &Value, active: &str) -> Reply {
         let session = uuid::Uuid::new_v4().to_string();
         let folder = sessions.join(&session);
         fs::create_dir(&folder).map_err(|_| "archive_failed")?;
-        let value = json!({"id":session,"name":body["name"].as_str().unwrap_or("HAR").chars().take(120).collect::<String>(),"date":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,"count":0,"bytes":0,"dropped":0,"active":false});
+        let value = json!({"id":session,"name":body["name"].as_str().unwrap_or("HAR"),"date":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,"count":0,"bytes":0,"dropped":0,"active":false});
         write(&folder.join("session.json"), &value)?;
         fs::write(folder.join("index.jsonl"), "").map_err(|_| "archive_failed")?;
         return Ok(value);
@@ -135,10 +135,7 @@ pub fn handle(root: &Path, action: &str, body: &Value, active: &str) -> Reply {
         let name = body["name"]
             .as_str()
             .unwrap_or("")
-            .trim()
-            .chars()
-            .take(120)
-            .collect::<String>();
+            .trim();
         if name.is_empty() {
             return Err("invalid_rules".into());
         };

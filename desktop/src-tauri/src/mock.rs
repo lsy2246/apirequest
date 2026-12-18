@@ -43,7 +43,8 @@ struct Server {
 pub struct MockService {
     workspace: Arc<Workspace>,
     port: CommandResult<u16>,
-    changes: Mutex<()>,
+    changes: std::sync::RwLock<()>,
+    plans: Mutex<std::collections::HashMap<String, Arc<rules::LiveRules>>>,
     mcp: Option<Arc<crate::mcp::McpService>>,
 }
 
@@ -98,7 +99,8 @@ impl MockService {
                 .as_ref()
                 .map(|(_, port)| *port)
                 .map_err(Clone::clone),
-            changes: Mutex::new(()),
+            changes: std::sync::RwLock::new(()),
+            plans: Mutex::new(std::collections::HashMap::new()),
             mcp,
         });
         if let Ok((listener, port)) = listener {
@@ -212,13 +214,6 @@ impl MockService {
 
         let path = format!("/{path}");
         let query = request.uri().query().unwrap_or_default().to_owned();
-        if read::<Value>(&self.workspace, "mock-rules", &server.id)
-            .ok()
-            .flatten()
-            .is_none()
-        {
-            return plain(StatusCode::NOT_FOUND, "Mock service not found");
-        }
         rules::respond(self, server, request, path, query).await
     }
 }

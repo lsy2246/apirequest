@@ -5,6 +5,34 @@
     >
       {{ t("workbench.all_reports") }}
     </h3>
+    <details v-if="finished.length >= 2" class="border-b border-divider px-5 py-3">
+      <summary class="cursor-pointer font-medium">{{ t("workbench.compare_reports") }}</summary>
+      <div class="mt-3 flex flex-wrap items-center gap-2">
+        <label v-for="side in (['base', 'current'] as const)" :key="side" class="min-w-0 flex-1">
+          {{ t("workbench.compare_" + side) }}
+          <select v-model="selection[side]" class="mt-1 w-full rounded border border-divider bg-primary p-2" :disabled="comparing" @change="comparison = undefined">
+            <option disabled value="">—</option>
+            <option v-for="run in finished" :key="run.id" :value="run.id">{{ run.name }} · {{ new Date(run.createdAt).toLocaleString() }} · {{ run.id.slice(-6) }}</option>
+          </select>
+        </label>
+        <HoppButtonSecondary class="mt-4" :label="t('workbench.compare_reports')" :disabled="comparing || !selection.base || !selection.current || selection.base === selection.current" @click="compare" />
+      </div>
+      <p v-if="compareError" class="mt-2 text-red-500" role="alert">{{ compareError }}</p>
+      <div v-if="comparison" class="mt-3 space-y-2 text-sm" role="status">
+        <p>{{ t("workbench.compare_delta", comparison.delta) }}</p>
+        <p v-if="!comparison.stepsCompared">{{ t("workbench.compare_missing") }}</p>
+        <p v-else-if="!comparison.changes.length">{{ t("workbench.compare_same") }}</p>
+        <details v-for="(change, i) in comparison.changes" :key="i" class="rounded border border-divider p-2">
+          <summary class="cursor-pointer">
+            {{ t("workbench.compare_" + change.kind) }} · {{ change.next?.name ?? change.previous?.name }}
+            · {{ change.previous?.statusCode ?? '—' }} → {{ change.next?.statusCode ?? '—' }}
+          </summary>
+          <div class="mt-2 grid grid-cols-2 gap-3">
+            <pre v-for="(step, index) in [change.previous, change.next]" :key="index" class="overflow-auto whitespace-pre-wrap break-words text-tiny">{{ step ? JSON.stringify(step, null, 2) : '—' }}</pre>
+          </div>
+        </details>
+      </div>
+    </details>
     <p v-if="storageError" role="alert" class="px-5 py-3 text-red-500">
       {{ t("workbench.report_save_failed") }} · {{ storageError }}
     </p>
@@ -203,6 +231,7 @@ import {
   workbenchMcpAPI,
   workbenchSchedulesAvailable,
 } from "~/helpers/workbench-mcp"
+import { compareAutomationReports } from "@apirequest/data"
 import IconDownload from "~icons/lucide/download"
 import IconTrash from "~icons/lucide/trash-2"
 import IconChart from "~icons/lucide/chart-no-axes-combined"
@@ -305,17 +334,39 @@ const filtered = computed(() =>
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 )
 const controller = new AbortController()
+const finished = computed(() => filtered.value.filter(r => r.kind === "automation" && !isActive(r)))
+const selection = ref({ base: "", current: "" })
+const comparing = ref(false)
+const compareError = ref("")
+const comparison = ref<ReturnType<typeof compareAutomationReports>>()
+function reportDetail(report: WorkbenchReport) {
+  return report.backendStored && !report.steps && !report.load
+    ? workbenchMcpAPI<WorkbenchReport>(
+        `${report.kind === "load" ? "execution/load" : "automation/reports"}/${encodeURIComponent(report.id)}`,
+        undefined, controller.signal)
+    : report
+}
+async function compare() {
+  comparing.value = true
+  comparison.value = undefined
+  compareError.value = ""
+  try {
+    const [base, current] = await Promise.all([selection.value.base, selection.value.current].map(id => {
+      const report = finished.value.find(r => r.id === id)
+      if (!report) throw new Error(t("workbench.load_failed"))
+      return reportDetail(report)
+    }))
+    comparison.value = compareAutomationReports(base, current)
+  } catch (error) {
+    compareError.value = (error as Error).message
+  } finally {
+    comparing.value = false
+  }
+}
 const downloadReport = async (report: WorkbenchReport) => {
   try {
-    const detail =
-      report.backendStored && !report.steps && !report.load
-        ? await workbenchMcpAPI<WorkbenchReport>(
-            `${report.kind === "load" ? "execution/load" : "automation/reports"}/${encodeURIComponent(report.id)}`,
-            undefined,
-            controller.signal
-          )
-        : report
-    downloadWorkbenchReport(detail)
+    const detail = reportDetail(report)
+    downloadWorkbenchReport(detail instanceof Promise ? await detail : detail)
   } catch (failure) {
     if (!controller.signal.aborted) error.value = (failure as Error).message
   }

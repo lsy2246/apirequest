@@ -1,5 +1,7 @@
+import * as capture from './mcp-capture';
 import { McpResourcesService } from './mcp-resources.service';
 import { MockRuleService } from '../mock-server/mock-rule.service';
+import { packMatch } from '../mock-server/mock-log-trace';
 
 describe('MCP full resource pages', () => {
   const findFirst = jest.fn();
@@ -25,10 +27,25 @@ describe('MCP full resource pages', () => {
     null,
   );
 
+  it('advances by the actual capture page length when the engine clamps the requested size', async () => {
+    const page = jest.spyOn(capture, 'mcpCapture').mockResolvedValue({
+      entries: Array.from({ length: 500 }, (_, id) => ({ id })), total: 1500,
+    });
+    const get = jest.spyOn(service, 'get').mockResolvedValue({} as any);
+    try {
+      const result = await service.list('capture_record', 'owner', 600, 20, 'session');
+      expect(result.items).toHaveLength(500);
+      expect(result.nextOffset).toBe(520);
+    } finally {
+      page.mockRestore();
+      get.mockRestore();
+    }
+  });
+
   it('keeps complete rules, conditions and response steps in list and get', async () => {
     const ruleSet = {
       options: { cors: true },
-      hits: { rule: 1 },
+
       rules: [
         {
           path: '/orders',
@@ -39,10 +56,11 @@ describe('MCP full resource pages', () => {
         },
       ],
     };
-    const row = { id: 'mock', name: 'Test', ruleSet };
+    const row = { id: 'mock', name: 'Test', ruleSet,
+      runtime:[{kind:'hit',key:'rule',hits:1n}],stats:{hitCount:2n,lastHitAt:null}};
     findMany.mockResolvedValueOnce([row]);
     findFirst.mockResolvedValueOnce(row);
-    const expected = { id: 'mock', name: 'Test', ...ruleSet };
+    const expected = { id: 'mock', name: 'Test', ...ruleSet, hits:{rule:1},states:{},hitCount:2,lastHitAt:null };
     await expect(service.get('mock', 'mock', 'owner')).resolves.toEqual(
       expected,
     );
@@ -60,9 +78,15 @@ describe('MCP full resource pages', () => {
       responseBody: { totalTokens: 3 },
       mockMatch: { trace: ['rule'] },
     }));
+    const stored = await Promise.all(
+      records.map(async (row) => ({
+        ...row,
+        mockMatch: await packMatch(row.mockMatch),
+      })),
+    );
     findFirst.mockResolvedValue({ id: 'mock' });
     logs.mockImplementation(({ skip, take }) =>
-      records.slice(skip, skip + take),
+      stored.slice(skip, skip + take),
     );
     const first = await service.list('mock_log', 'owner', 50, 0, 'mock');
     expect(first.nextOffset).toBe(50);

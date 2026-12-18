@@ -24,7 +24,10 @@ export class WSConnection {
     this.connectionState$ = new BehaviorSubject<ConnectionState>("DISCONNECTED")
   }
 
+  readonly events:WSEvent[]=[]
   private addEvent(event: WSEvent) {
+    if(event.type==="CONNECTING") this.events.length=0
+    this.events.push(event)
     this.event$.next(event)
   }
 
@@ -103,4 +106,14 @@ export class WSConnection {
   disconnect() {
     this.socket?.close()
   }
+}
+
+const connections=new WeakMap<object,WSConnection>()
+export function socketForDocument(document:object){
+  let connection=connections.get(document)
+  if(!connection){
+    connection=new WSConnection()
+    connections.set(document,connection)
+  }
+  return connection
 }

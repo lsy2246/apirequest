@@ -179,6 +179,22 @@ const cases = [
     data: { name: "New collection" },
   },
 ]
+it("shares the saved desktop prompt with authorized connections and hides disabled text", async () => {
+  const help = () => call("workbench_help", {})
+  const original = await help()
+  expect(original.instructions).toContain("You cannot approve")
+  const text = "## 本机规范\n- 使用已有变量"
+  await nativeMcpAPI("custom-prompt", { enabled: true, text })
+  expect((await help()).instructions).toBe(original.instructions + "\n\n## Workspace owner instructions\n" + text)
+  await expect(call("custom-prompt", { enabled: false, text })).rejects.toThrow()
+  await nativeMcpAPI("custom-prompt", { enabled: false, text })
+  expect(await help()).toEqual(original)
+  expect(await nativeMcpAPI("state", undefined)).toMatchObject({ customPrompt: { enabled: false, text } })
+  await expect(nativeMcpAPI("custom-prompt", { enabled: "true", text })).rejects.toThrow()
+  await nativeMcpAPI("custom-prompt", { enabled: true, text: " \n" })
+  expect(await help()).toEqual(original)
+})
+
 describe("native approval policy", () => {
   it.each(cases)(
     "automatically applies $entity $operation when approval is off",
@@ -271,6 +287,9 @@ describe("expanded desktop MCP resources", () => {
       const skip = Number(searchParams.get("skip"))
       return logs.slice(skip, skip + Number(searchParams.get("take") ?? 26))
     })
+    expect(await call("workbench_execute", {
+      action: "mock.assert", params: { id: "mock-1", count: 60, body: "body", path: "/test", waitMs: 0 },
+    })).toMatchObject({ actual: 60, passed: true })
     const args = { entity: "mock_log", scope: "mock-1" }
     const first = await call("workbench_list", args)
     expect(first.nextOffset).toBe(50)
@@ -292,6 +311,8 @@ describe("expanded desktop MCP resources", () => {
     const item = await call("workbench_get", { ...args, id: "a" })
     expect(item.data).toMatchObject({ frames: [0, 1], responseBody: { text: "abcdef", truncated: false } })
     expect(await call("workbench_list", args)).toEqual({ items: [item], nextOffset: null })
+    fixture.capture.mockResolvedValueOnce({ entries: [{ id: "a" }], total: 10 })
+    expect((await call("workbench_list", { ...args, offset: 2 })).nextOffset).toBe(3)
   })
 
   it("returns full captured payloads and refuses execution proposals", async () => {
@@ -345,4 +366,29 @@ it("enforces desktop read scopes and revokes just the selected token's pending p
   await expect(nativeMcpAPI(`proposals/${pending.id}/decision`, { approve: true }))
     .resolves.toMatchObject({ status: "revoked", tokenName: "Desktop assistant" })
   expect(fixture.apply).not.toHaveBeenCalled()
+})
+
+it("starts recording using the capture engine recording verb",async()=>{
+  fixture.tokens[0].permissions=[{resource:"capture_settings",access:"full"}]
+  await nativeMcpAPI("approval-policy",{required:false})
+  fixture.capture.mockResolvedValue({recording:true})
+  const response=await call("workbench_execute",{action:"capture.start"})
+  expect(response.result).toMatchObject({recording:true})
+  expect(fixture.capture).toHaveBeenCalledExactlyOnceWith("/record",{recording:true})
+})
+
+it("requires execution grants and only runs an approved desktop capture command once",async()=>{
+  const command={action:"capture.record",params:{recording:false},idempotencyKey:"native-control-001"}
+  await expect(call("workbench_execute",command)).rejects.toThrow("unauthorized")
+  fixture.tokens[0].permissions=[{resource:"capture_settings",access:"full"}]
+  const actions=await call("workbench_actions",{prefix:"capture."})
+  expect(actions.map((item:{action:string})=>item.action)).toContain("capture.record")
+  fixture.capture.mockResolvedValue({recording:false})
+  const pending=await call("workbench_execute",command)
+  expect(pending.status).toBe("pending")
+  expect(fixture.capture).not.toHaveBeenCalled()
+  const result=await nativeMcpAPI("proposals/"+pending.id+"/decision",{approve:true})
+  expect(result).toMatchObject({status:"applied",result:{recording:false},tokenId:"scope-1"})
+  expect(await call("workbench_execute",command)).toEqual(result)
+  expect(fixture.capture).toHaveBeenCalledExactlyOnceWith("/record",{recording:false})
 })

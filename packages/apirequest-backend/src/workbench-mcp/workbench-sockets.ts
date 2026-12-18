@@ -25,14 +25,14 @@ export class WorkbenchSockets implements OnModuleDestroy {
     }
     if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password ||
       typeof id !== 'string' || !/^[\da-f-]{36}$/i.test(id) || this.sessions.has(id) ||
-      !Array.isArray(protocols) || protocols.length > 16 ||
+      !Array.isArray(protocols) ||
       protocols.some((value) => typeof value !== 'string' || value.length > 128)
     ) throw new BadRequestException('Invalid WebSocket connection');
     if (this.sessions.size >= this.capacity.current.relayConcurrency)
       throw new ServiceUnavailableException('Too many WebSocket sessions');
 
     const socket = new WebSocket(url, protocols, {
-      handshakeTimeout: this.capacity.current.relayTimeoutSeconds * 1000,
+      handshakeTimeout: this.capacity.current.relayTimeoutSeconds * 1000 || undefined,
       maxPayload: this.capacity.current.socketMessageKiB * 1024,
       perMessageDeflate: false,
     });

@@ -350,8 +350,9 @@ model MockServer {
   delayInMs     Int           @default(0)
   isPublic      Boolean       @default(true)
   isActive      Boolean       @default(true)
-  hitCount      Int           @default(0)
-  lastHitAt     DateTime?     @db.Timestamptz(3)
+  configVersion String        @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  runtime       MockRuntime[]
+  stats         MockServerStats?
   ruleSet       Json?
   createdOn     DateTime      @default(now()) @db.Timestamptz(3)
   updatedOn     DateTime      @updatedAt @db.Timestamptz(3)
@@ -360,6 +361,25 @@ model MockServer {
   user            User?                @relation(fields: [creatorUid], references: [uid], onDelete: SetNull)
   requestLogs     MockServerLog[]
   activityHistory MockServerActivity[]
+}
+
+model MockRuntime {
+  mockServerID String
+  kind         String
+  keyHash      String
+  key          String
+  hits         BigInt     @default(0)
+  state        String?
+  mockServer   MockServer @relation(fields: [mockServerID], references: [id], onDelete: Cascade)
+
+  @@id([mockServerID, kind, keyHash])
+}
+
+model MockServerStats {
+  mockServerID String     @id
+  hitCount     BigInt     @default(0)
+  lastHitAt    DateTime?  @db.Timestamptz(3)
+  mockServer   MockServer @relation(fields: [mockServerID], references: [id], onDelete: Cascade)
 }
 
 model MockServerLog {

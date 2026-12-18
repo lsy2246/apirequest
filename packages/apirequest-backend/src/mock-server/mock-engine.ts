@@ -64,6 +64,8 @@ export type Step = {
   template?: boolean;
   forward?: ForwardConfig;
   websocket?: WebSocketConfig;
+  eventDelaysMs?: number[];
+  disconnectAfterBytes?: number;
   intervalMs: number;
   disconnectAfter: boolean;
   times: number;
@@ -81,7 +83,10 @@ export type MockResponseFile = {
 };
 
 export const defaultMockScriptTimeout = () =>
-  Math.min(capacityLimit('mockDefaultScriptMs'), capacityLimit('mockScriptTimeoutMs'));
+  Math.min(
+    capacityLimit('mockDefaultScriptMs'),
+    capacityLimit('mockScriptTimeoutMs'),
+  );
 const mockFilesBytes = () => capacityLimit('mockFilesMiB') * MIB;
 export type Rule = {
   id: string;
@@ -93,6 +98,7 @@ export type Rule = {
   pathMode?: 'template' | 'exact' | 'glob' | 'regex';
   priority?: number;
   expiresAt?: string | null;
+  taskKey?: string;
   scenario?: { name: string; requiredState: string; nextState: string };
   conditions: Condition[];
   steps: Step[];
@@ -110,6 +116,11 @@ export type RuleSet = {
 // 列表只返回匹配和响应摘要，避免批量加载每条规则的完整响应正文。
 export function summarizeMockRules(value: unknown) {
   const state = value as RuleSet | null;
+  const counts = new Map<string, number>();
+  for (const [key, n] of Object.entries(state?.hits ?? {})) {
+    const id = key.split('|', 1)[0];
+    counts.set(id, (counts.get(id) ?? 0) + n);
+  }
   return {
     kind: state?.kind ?? 'collection',
     revision: state?.revision ?? 0,
@@ -141,7 +152,7 @@ export function summarizeMockRules(value: unknown) {
         path,
         enabled,
         exhausted,
-        hits: state?.hits[id] ?? 0,
+        hits: counts.get(id) ?? 0,
         steps: steps.map(({ action, statusCode, times, delayMs }) => ({
           action,
           statusCode,
@@ -171,7 +182,7 @@ function object(input: unknown, field: string): Record<string, unknown> {
     invalid(field);
   return input as Record<string, unknown>;
 }
-function string(input: unknown, field: string, max: number) {
+function string(input: unknown, field: string, max = Infinity) {
   if (typeof input !== 'string' || input.length > max) invalid(field);
   return input;
 }
@@ -185,7 +196,7 @@ function integer(input: unknown, field: string, min: number, max: number) {
     invalid(field);
   return input;
 }
-function list(input: unknown, field: string, max: number): unknown[] {
+function list(input: unknown, field: string, max = Infinity): unknown[] {
   if (!Array.isArray(input) || input.length > max) invalid(field);
   return input;
 }
@@ -193,12 +204,12 @@ function list(input: unknown, field: string, max: number): unknown[] {
 export function parseMockRules(input: unknown): Rule[] {
   const ids = new Set<string>();
   let fileBytes = 0;
-  const rules = list(input, 'rules', capacityLimit('mockRuleCount')).map((item): Rule => {
+  const rules = list(input, 'rules').map((item): Rule => {
     const rule = object(item, 'rule');
     const id = string(rule.id, 'id', 64);
     if (!/^[a-z0-9-]{8,64}$/i.test(id) || ids.has(id)) invalid('id');
     ids.add(id);
-    const name = string(rule.name, 'name', 100).trim();
+    const name = string(rule.name, 'name').trim();
     const path = string(rule.path, 'path', 1000).trim();
     if (
       rule.pathMode !== 'regex' &&
@@ -215,17 +226,17 @@ export function parseMockRules(input: unknown): Rule[] {
         ? null
         : string(rule.expiresAt, 'expiry', 40);
     if (expiresAt && !Number.isFinite(Date.parse(expiresAt))) invalid('expiry');
+    const taskKey = string(rule.taskKey ?? '', 'task key', 128).trim();
+    if (taskKey && !/^(path|headers|query|body)\.[\w.-]+$/.test(taskKey))
+      invalid('task key');
     let scenario: Rule['scenario'];
     if (rule.scenario && object(rule.scenario, 'scenario').name) {
       const raw = object(rule.scenario, 'scenario');
+      if (String(raw.name).startsWith('@scope:')) invalid('scenario name');
       scenario = {
-        name: string(raw.name, 'scenario name', 100),
-        requiredState: string(
-          raw.requiredState ?? 'STARTED',
-          'required state',
-          100,
-        ),
-        nextState: string(raw.nextState ?? '', 'next state', 100),
+        name: string(raw.name, 'scenario name'),
+        requiredState: string(raw.requiredState ?? 'STARTED', 'required state'),
+        nextState: string(raw.nextState ?? '', 'next state'),
       };
     }
     const method = string(rule.method, 'method', 12).toUpperCase();
@@ -242,7 +253,7 @@ export function parseMockRules(input: unknown): Rule[] {
       exhausted !== 'fallthrough'
     )
       invalid('exhausted');
-    const conditions = list(rule.conditions, 'conditions', capacityLimit('mockConditions')).map(
+    const conditions = list(rule.conditions, 'conditions').map(
       (item): Condition => {
         const {
           source,
@@ -296,7 +307,7 @@ export function parseMockRules(input: unknown): Rule[] {
         };
       },
     );
-    const steps = list(rule.steps, 'steps', capacityLimit('mockSteps')).map((item): Step => {
+    const steps = list(rule.steps, 'steps').map((item): Step => {
       const step = object(item, 'response step');
       const action = step.action ?? 'http';
       if (
@@ -325,17 +336,42 @@ export function parseMockRules(input: unknown): Rule[] {
         action === 'callback' ||
         [204, 205, 304].includes(statusCode)
           ? ''
-          : string(step.body, 'body', capacityLimit('mockResponseChars'));
+          : string(step.body, 'body');
       const intervalMs =
         action === 'sse' || action === 'websocket'
-          ? integer(step.intervalMs ?? 0, 'SSE interval', 0, capacityLimit('mockSseDurationMs'))
+          ? integer(
+              step.intervalMs ?? 0,
+              'SSE interval',
+              0,
+              capacityLimit('mockSseDurationMs'),
+            )
           : 0;
+      let eventDelaysMs: number[] | undefined;
+      let disconnectAfterBytes: number | undefined;
       if (action === 'sse') {
         const events = sseEvents(body);
+        const limit = capacityLimit('mockSseDurationMs');
+        if (step.eventDelaysMs != null) {
+          if (
+            !Array.isArray(step.eventDelaysMs) ||
+            step.eventDelaysMs.length !== events.length
+          )
+            invalid('SSE delay count');
+          eventDelaysMs = step.eventDelaysMs.map((ms) =>
+            integer(ms, 'SSE delay', 0, limit),
+          );
+        }
+        if (step.disconnectAfterBytes != null)
+          disconnectAfterBytes = integer(
+            step.disconnectAfterBytes,
+            'SSE byte offset',
+            0,
+            Number.MAX_SAFE_INTEGER,
+          );
         if (
           !events.length ||
-          events.length > capacityLimit('mockSseEvents') ||
-          (events.length - 1) * intervalMs > capacityLimit('mockSseDurationMs')
+          (eventDelaysMs?.reduce((a, b) => a + b, 0) ??
+            (events.length - 1) * intervalMs) > limit
         )
           invalid('SSE events or duration');
       }
@@ -358,11 +394,10 @@ export function parseMockRules(input: unknown): Rule[] {
       const headerCookies = Object.entries(object(step.headers, 'headers'))
         .filter(([key]) => key.toLowerCase() === 'set-cookie')
         .flatMap(([, v]) => (Array.isArray(v) ? v : [v]));
-      const cookies = list(
-        [...headerCookies, ...list(step.cookies ?? [], 'cookies', 50)],
-        'cookies',
-        50,
-      ).map((v) => {
+      const cookies = [
+        ...headerCookies,
+        ...list(step.cookies ?? [], 'cookies'),
+      ].map((v) => {
         const cookie = string(v, 'Set-Cookie', 8192);
         if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+=/.test(cookie))
           invalid('cookie name');
@@ -406,7 +441,8 @@ export function parseMockRules(input: unknown): Rule[] {
         )
           invalid('file data');
         fileBytes += bytes.length;
-        if (fileBytes > mockFilesBytes()) invalid('files exceed configured limit');
+        if (fileBytes > mockFilesBytes())
+          invalid('files exceed configured limit');
         const disposition = raw.disposition;
         if (disposition !== 'inline' && disposition !== 'attachment')
           invalid('file disposition');
@@ -425,7 +461,8 @@ export function parseMockRules(input: unknown): Rule[] {
                   capacityLimit('mockScriptChars'),
                 ),
                 timeoutMs: integer(
-                  object(step.script, 'script').timeoutMs ?? defaultMockScriptTimeout(),
+                  object(step.script, 'script').timeoutMs ??
+                    defaultMockScriptTimeout(),
                   'script timeout',
                   1,
                   capacityLimit('mockScriptTimeoutMs'),
@@ -449,21 +486,30 @@ export function parseMockRules(input: unknown): Rule[] {
           ? { websocket: parseWebSocket(step.websocket) }
           : {}),
         intervalMs,
+        ...(eventDelaysMs ? { eventDelaysMs } : {}),
+        ...(disconnectAfterBytes != null ? { disconnectAfterBytes } : {}),
         disconnectAfter:
           (action === 'sse' || action === 'websocket') &&
           step.disconnectAfter === true,
-        times: integer(step.times, 'times', 1, capacityLimit('mockStepTimes')),
+        times: integer(step.times, 'times', 1, Number.MAX_SAFE_INTEGER),
         statusCode,
         delayMs:
           step.delayMs === null
             ? null
-            : integer(step.delayMs, 'delay', 0, capacityLimit('mockStepDelayMs')),
+            : integer(
+                step.delayMs,
+                'delay',
+                0,
+                capacityLimit('mockStepDelayMs'),
+              ),
         headers,
         body,
         ...(file ? { file } : {}),
       };
     });
     if (!steps.length) invalid('steps');
+    if (!Number.isSafeInteger(steps.reduce((sum, step) => sum + step.times, 0)))
+      invalid('times');
     return {
       id,
       name,
@@ -474,6 +520,7 @@ export function parseMockRules(input: unknown): Rule[] {
       pathMode: pathMode as Rule['pathMode'],
       priority,
       expiresAt,
+      ...(taskKey ? { taskKey } : {}),
       ...(scenario ? { scenario } : {}),
       conditions,
       steps,
@@ -488,7 +535,10 @@ export function parseMockRules(input: unknown): Rule[] {
       ...(file ? { file: { ...file, data: '' } } : {}),
     })),
   }));
-  if (Buffer.byteLength(JSON.stringify(metadata)) > capacityLimit('mockRulesMiB') * MIB)
+  if (
+    Buffer.byteLength(JSON.stringify(metadata)) >
+    capacityLimit('mockRulesMiB') * MIB
+  )
     invalid('rules exceed configured limit');
   return rules;
 }
@@ -602,20 +652,42 @@ export function parseForward(input: unknown): ForwardConfig {
     path,
     method,
     headers,
-    removeHeaders: list(raw.removeHeaders ?? [], 'removed headers', 50).map(
-      (v) => string(v, 'removed header', 100).toLowerCase(),
+    removeHeaders: list(raw.removeHeaders ?? [], 'removed headers').map((v) =>
+      string(v, 'removed header', 100).toLowerCase(),
     ),
-    timeoutMs: integer(raw.timeoutMs ?? Math.min(capacityLimit('mockDefaultUpstreamMs'), capacityLimit('mockUpstreamTimeoutMs')), 'upstream timeout', 1, capacityLimit('mockUpstreamTimeoutMs')),
+    timeoutMs: integer(
+      raw.timeoutMs ??
+        Math.min(
+          capacityLimit('mockDefaultUpstreamMs'),
+          capacityLimit('mockUpstreamTimeoutMs'),
+        ),
+      'upstream timeout',
+      1,
+      capacityLimit('mockUpstreamTimeoutMs'),
+    ),
     preserveQuery: raw.preserveQuery !== false,
   };
 }
 export function parseWebSocket(input: unknown): WebSocketConfig {
   const raw = object(input ?? {}, 'WebSocket');
   const messages = (v: unknown) =>
-    list(v ?? [], 'WebSocket messages', capacityLimit('mockSocketMessages')).map((v): WebSocketMessage => {
-      if (typeof v === 'string') return string(v, 'WebSocket message', capacityLimit('mockSocketReplyKiB') * KIB);
+    list(
+      v ?? [],
+      'WebSocket messages',
+      capacityLimit('mockSocketMessages'),
+    ).map((v): WebSocketMessage => {
+      if (typeof v === 'string')
+        return string(
+          v,
+          'WebSocket message',
+          capacityLimit('mockSocketReplyKiB') * KIB,
+        );
       const raw = object(v, 'binary message');
-      const data = string(raw.data, 'binary message data', 4 * Math.ceil(capacityLimit('mockSocketReplyKiB') * KIB / 3));
+      const data = string(
+        raw.data,
+        'binary message data',
+        4 * Math.ceil((capacityLimit('mockSocketReplyKiB') * KIB) / 3),
+      );
       if (
         raw.type !== 'binary' ||
         (data.indexOf('{{') < 0 &&
@@ -640,7 +712,11 @@ export function parseWebSocket(input: unknown): WebSocketConfig {
   return {
     messages: messages(raw.messages),
     closeCode,
-    matchers: list(raw.matchers ?? [], 'WebSocket matchers', capacityLimit('mockSocketMessages')).map((v) => {
+    matchers: list(
+      raw.matchers ?? [],
+      'WebSocket matchers',
+      capacityLimit('mockSocketMessages'),
+    ).map((v) => {
       const row = object(v, 'WebSocket matcher');
       if (
         !['equals', 'contains', 'regex', 'any'].includes(row.operator as string)
@@ -728,11 +804,13 @@ export function compareMockValue(
   if (operator === 'exists') return actual !== undefined;
   if (operator === 'absent') return actual === undefined;
   if (operator === 'regex')
-    return regexCondition(
-      actual,
-      safeRegex(expected),
-      capacityLimit('mockRegexInputKiB') * KIB,
-    ) === true;
+    return (
+      regexCondition(
+        actual,
+        safeRegex(expected),
+        capacityLimit('mockRegexInputKiB') * KIB,
+      ) === true
+    );
   if (operator === 'not_equals')
     return (
       actual !== undefined && !compareMockValue(actual, 'equals', expected)
@@ -770,12 +848,8 @@ export function compareMockValue(
       return false;
   }
 }
-export function pathParams(
-  rule: Rule,
-  path: string,
-): Record<string, string> | null {
-  if (rule.pathMode === 'regex')
-    return safeRegex(rule.path).test(path) ? {} : null;
+function pathRegex(rule: Rule) {
+  if (rule.pathMode === 'regex') return safeRegex(rule.path);
   if (rule.pathMode === 'glob') {
     const pattern = rule.path
       .split('**')
@@ -786,8 +860,15 @@ export function pathParams(
           .join('[^/]*'),
       )
       .join('.*');
-    return new RegExp(`^${pattern}$`, 'u').test(path) ? {} : null;
+    return new RegExp(`^${pattern}$`, 'u');
   }
+}
+export function pathParams(
+  rule: Rule,
+  path: string,
+  pattern = pathRegex(rule),
+): Record<string, string> | null {
+  if (pattern) return pattern.test(path) ? {} : null;
   if (rule.path === path) return {};
   if (rule.pathMode === 'exact') return null;
   const parts = rule.path.split('/'),
@@ -871,27 +952,58 @@ function cookies(headers: Record<string, string>) {
       }),
   );
 }
-export function explainMock(
-  state: RuleSet,
-  request: IncomingMock,
-  now = Date.now(),
-) {
-  const regexLimitKiB = capacityLimit('mockRegexInputKiB');
-  let selection: {
-    rule: Rule;
-    step: Step;
-    stepNumber: number;
-    hit: number;
-    params: Record<string, string>;
-  } | null = null;
-  const trace: MockTrace[] = [];
-  const rules = state.rules
-    .map((rule, index) => ({ rule, index }))
+export function compileMock(rules: Rule[]) {
+  const ordered = rules
+    .map((rule, index) => ({
+      rule,
+      index,
+      pattern: pathRegex(rule),
+      conditions: rule.conditions.map((c) =>
+        c.operator === 'regex' ? safeRegex(c.value) : undefined,
+      ),
+      total: rule.steps.reduce((sum, step) => sum + step.times, 0),
+      sequential: rule.steps.length > 1 || rule.exhausted === 'fallthrough',
+      traceNeedsHit:
+        rule.exhausted === 'fallthrough' ||
+        rule.steps.some(
+          (s) =>
+            (s.action === 'websocket') !==
+            (rule.steps[0].action === 'websocket'),
+        ),
+    }))
     .sort(
       (a, b) =>
         (b.rule.priority ?? 0) - (a.rule.priority ?? 0) || a.index - b.index,
     );
-  for (const { rule } of rules) {
+  const diagnosticRanks: number[] = [];
+  const routes = new Map<string, number[]>();
+  ordered.forEach(({ rule, pattern, traceNeedsHit }, rank) => {
+    if (rule.scenario?.requiredState || traceNeedsHit)
+      diagnosticRanks.push(rank);
+    if (!rule.enabled) return;
+    const dynamic =
+      pattern || (rule.pathMode !== 'exact' && /\/:[^/]/.test(rule.path));
+    const route = rule.method + (dynamic ? '' : rule.path);
+    const bucket = routes.get(route) ?? [];
+    bucket.push(rank);
+    routes.set(route, bucket);
+  });
+  return { ordered, routes, diagnosticRanks };
+}
+
+export type MockPlan = ReturnType<typeof compileMock>;
+export type Progress = Pick<RuleSet, 'hits' | 'states'>;
+
+export function prepareMock(
+  plan: MockPlan,
+  request: IncomingMock,
+  now = Date.now(),
+) {
+  const regexLimitKiB = capacityLimit('mockRegexInputKiB');
+  const batch = request.headers['x-batch-id'] ?? '';
+  let parsedCookies: ReturnType<typeof cookies> | undefined;
+  function evaluate(entry: MockPlan['ordered'][number]) {
+    const { rule, total, sequential } = entry;
     const reasons: MockTrace['reasons'] = [];
     if (!rule.enabled) reasons.push({ code: 'disabled' });
     if (rule.expiresAt && Date.parse(rule.expiresAt) <= now)
@@ -911,35 +1023,40 @@ export function explainMock(
         actual: request.secure === true,
         expected: rule.secure,
       });
-    const params = pathParams(rule, request.path);
+    const params = pathParams(rule, request.path, entry.pattern);
     if (!params)
       reasons.push({ code: 'path', actual: request.path, expected: rule.path });
-    for (const condition of rule.conditions) {
+    for (const [i, condition] of rule.conditions.entries()) {
       const actual =
         condition.source === 'body'
           ? ['jsonpath', 'xpath'].includes(condition.operator ?? '')
             ? request.body
             : fieldAt(request.body, condition.key)
           : (condition.source === 'cookie'
-              ? cookies(request.headers)
+              ? (parsedCookies ??= cookies(request.headers))
               : condition.source === 'query'
                 ? request.query
                 : request.headers)[condition.key];
       const operator = condition.operator ?? 'equals';
-      const matched = operator === 'regex'
-        ? regexCondition(actual, safeRegex(condition.value), regexLimitKiB * KIB)
-        : structureOperators.includes(operator)
-          ? matchStructure(
-              operator,
-              actual,
-              condition.key,
-              condition.value,
-              condition.namespaces,
-            )
-          : compareMockValue(actual, operator, condition.value);
+      const matched =
+        operator === 'regex'
+          ? regexCondition(actual, entry.conditions[i]!, regexLimitKiB * KIB)
+          : structureOperators.includes(operator)
+            ? matchStructure(
+                operator,
+                actual,
+                condition.key,
+                condition.value,
+                condition.namespaces,
+              )
+            : compareMockValue(actual, operator, condition.value);
       const field = `${condition.source}.${condition.key} ${operator}`;
       if (matched === undefined)
-        reasons.push({ code: 'regex_input_limit', field, limitKiB: regexLimitKiB });
+        reasons.push({
+          code: 'regex_input_limit',
+          field,
+          limitKiB: regexLimitKiB,
+        });
       else if (!matched)
         reasons.push({
           code: 'condition',
@@ -948,10 +1065,93 @@ export function explainMock(
           expected: condition.value,
         });
     }
+    const task = rule.taskKey
+      ? fieldAt({ ...request, path: params }, rule.taskKey)
+      : (request.headers['x-task-id'] ?? params?.taskId ?? '');
+    const taskId =
+      typeof task === 'string' || typeof task === 'number' ? String(task) : '';
+    const scope = batch || taskId ? JSON.stringify([batch, taskId]) : '';
+    const hitKey = scope ? rule.id + '|' + scope : rule.id;
+    const scenario = rule.scenario?.name ?? '';
+    const stateKey = scope
+      ? '@scope:' + JSON.stringify([batch, taskId, scenario])
+      : scenario;
+    if (
+      (rule.taskKey && !taskId) ||
+      Buffer.byteLength(batch) > 256 ||
+      Buffer.byteLength(taskId) > 256
+    )
+      reasons.push({ code: 'task_key', field: rule.taskKey });
+    return {
+      rule,
+      total,
+      sequential,
+      reasons,
+      params,
+      hitKey,
+      stateKey,
+      taskId,
+    };
+  }
+
+  type Evaluated = ReturnType<typeof evaluate>;
+  const evaluated = new Map<number, Evaluated>();
+  function at(rank: number) {
+    if (!evaluated.has(rank)) evaluated.set(rank, evaluate(plan.ordered[rank]));
+    return evaluated.get(rank)!;
+  }
+  // Merge up to four pre-sorted buckets without re-sorting candidates.
+  const buckets: { ranks: number[]; offset: number }[] = [];
+  for (const method of new Set([request.method, 'ANY'])) {
+    for (const key of [method + request.path, method]) {
+      const ranks = plan.routes.get(key);
+      if (ranks) buckets.push({ ranks, offset: 0 });
+    }
+  }
+  const candidates: Evaluated[] = [];
+  while (buckets.length) {
+    let first = 0;
+    for (let i = 1; i < buckets.length; i++) {
+      if (
+        buckets[i].ranks[buckets[i].offset] <
+        buckets[first].ranks[buckets[first].offset]
+      )
+        first = i;
+    }
+    const bucket = buckets[first];
+    const rank = bucket.ranks[bucket.offset++];
+    if (bucket.offset === bucket.ranks.length) buckets.splice(first, 1);
+    const entry = at(rank);
+    if (entry.reasons.length) continue;
+    const { rule, sequential } = entry;
+    if (
+      !rule.steps.some(
+        (step) =>
+          (step.action === 'websocket') === (request.protocol === 'websocket'),
+      )
+    )
+      continue;
+    candidates.push(entry);
+    if (!sequential && !rule.scenario?.requiredState) break;
+  }
+
+  // Only step exhaustion, mixed protocols and scenarios need a runtime snapshot
+  // to explain a shadowed or rejected rule. Ordinary counters do not affect trace.
+  const diagnosticKeys = new Set<string>();
+  for (const rank of plan.diagnosticRanks) {
+    const { rule, traceNeedsHit } = plan.ordered[rank];
+    if (rule.scenario?.requiredState)
+      diagnosticKeys.add('state:' + at(rank).stateKey);
+    if (traceNeedsHit) diagnosticKeys.add('hit:' + at(rank).hitKey);
+  }
+
+  function decide(entry: Evaluated, state: Progress) {
+    const { rule, total, params, hitKey, stateKey, taskId } = entry;
+    const reasons = [...entry.reasons];
     if (rule.scenario) {
       const actual =
-        state.states && Object.hasOwn(state.states, rule.scenario.name)
-          ? state.states[rule.scenario.name]
+        state.states && Object.hasOwn(state.states, stateKey)
+          ? state.states[stateKey]
           : 'STARTED';
       if (rule.scenario.requiredState && actual !== rule.scenario.requiredState)
         reasons.push({
@@ -961,8 +1161,8 @@ export function explainMock(
           expected: rule.scenario.requiredState,
         });
     }
-    const hit = (state.hits[rule.id] ?? 0) + 1;
-    const total = rule.steps.reduce((sum, step) => sum + step.times, 0);
+    const hit = (state.hits[hitKey] ?? 0) + 1;
+
     if (rule.exhausted === 'fallthrough' && hit > total)
       reasons.push({ code: 'exhausted', actual: hit - 1, expected: total });
     let remaining =
@@ -981,31 +1181,53 @@ export function explainMock(
         code: 'protocol',
         expected: step.action === 'websocket' ? 'websocket' : 'http',
       });
-    const matched = reasons.length === 0;
-    if (matched && !selection)
-      selection = { rule, step, stepNumber: index + 1, hit, params: params! };
-    else if (matched)
-      reasons.push({ code: 'shadowed', expected: selection?.rule.id });
-    trace.push({
-      ruleID: rule.id,
-      name: rule.name || rule.path,
-      matched,
-      reasons,
+    const selection = reasons.length
+      ? null
+      : {
+          rule,
+          step,
+          stepNumber: index + 1,
+          hit,
+          hitKey,
+          stateKey,
+          taskId,
+          params: params!,
+        };
+    return { selection, reasons };
+  }
+  function select(state: Progress) {
+    for (const entry of candidates) {
+      const result = decide(entry, state);
+      if (result.selection) return result.selection;
+    }
+    return null;
+  }
+  function trace(state: Progress): MockTrace[] {
+    let winner: string | undefined;
+    return plan.ordered.map(({ rule }, rank) => {
+      const { selection, reasons } = decide(at(rank), state);
+      if (selection && winner)
+        reasons.push({ code: 'shadowed', expected: winner });
+      if (selection && !winner) winner = rule.id;
+      return {
+        ruleID: rule.id,
+        name: rule.name || rule.path,
+        matched: !!selection,
+        reasons,
+      };
     });
   }
-  return { selection, trace };
+  return { candidates, diagnosticKeys, select, trace };
 }
-export function selectMockStep(state: RuleSet, request: IncomingMock) {
-  return explainMock(state, request).selection;
-}
-export function advanceMock(
+
+export type PreparedMock = ReturnType<typeof prepareMock>;
+export function explainMock(
   state: RuleSet,
-  selection: NonNullable<ReturnType<typeof selectMockStep>>,
+  request: IncomingMock,
+  now = Date.now(),
 ) {
-  state.hits[selection.rule.id] = selection.hit;
-  if (selection.rule.scenario?.nextState)
-    (state.states ??= {})[selection.rule.scenario.name] =
-      selection.rule.scenario.nextState;
+  const prepared = prepareMock(compileMock(state.rules), request, now);
+  return { selection: prepared.select(state), trace: prepared.trace(state) };
 }
 export function renderMockText(
   text: string,

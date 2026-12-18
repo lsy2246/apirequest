@@ -80,8 +80,8 @@ const dbMockServer: dbMockServer = {
   delayInMs: 0,
   isPublic: true,
   isActive: true,
-  hitCount: 0,
-  lastHitAt: null,
+  configVersion: 'test',
+  ruleSet:null,
   createdOn: currentTime,
   updatedOn: currentTime,
   deletedAt: null,
@@ -329,8 +329,9 @@ describe('MockServerService', () => {
         where: {
           subdomain: { equals: dbMockServer.subdomain, mode: 'insensitive' },
           isActive: true,
-          deletedAt: null,
+          deletedAt: null,collectionID:'',ruleSet:expect.anything(),
         },
+        select:expect.objectContaining({configVersion:true,workspaceID:true}),
       });
     });
 
@@ -894,6 +895,7 @@ describe('MockServerService', () => {
       await mockServerService.logRequest(logParams);
 
       expect(mockPrisma.mockServerLog.create).toHaveBeenCalledWith({
+        select:{id:true},
         data: {
           mockServerID: logParams.mockServerID,
           requestMethod: logParams.requestMethod,
@@ -1048,28 +1050,25 @@ describe('MockServerService', () => {
   });
 
   describe('incrementHitCount', () => {
-    test('should increment hit count and update last hit timestamp', async () => {
-      mockPrisma.mockServer.update.mockResolvedValue({
-        ...dbMockServer,
-        hitCount: 1,
-        lastHitAt: currentTime,
-      });
-
-      await mockServerService.incrementHitCount(dbMockServer.id);
-
-      expect(mockPrisma.mockServer.update).toHaveBeenCalledWith({
-        where: { id: dbMockServer.id },
-        data: {
-          hitCount: { increment: 1 },
-          lastHitAt: expect.any(Date),
-        },
-      });
+    test('aggregates concurrent responses without touching the configuration', async () => {
+      mockPrisma.$executeRaw.mockResolvedValue(1);
+      await Promise.all(
+        Array.from({ length: 100 }, () =>
+          mockServerService.incrementHitCount(dbMockServer.id),
+        ),
+      );
+      expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.$executeRaw).toHaveBeenCalledWith(
+        expect.anything(),
+        dbMockServer.id,
+        100,
+        expect.any(Date),
+      );
+      expect(mockPrisma.mockServer.update).not.toHaveBeenCalled();
     });
 
-    test('should handle errors gracefully', async () => {
-      mockPrisma.mockServer.update.mockRejectedValue(new Error('DB Error'));
-
-      // Should not throw
+    test('isolates analytics failures from requests', async () => {
+      mockPrisma.$executeRaw.mockRejectedValue(new Error('DB Error'));
       await expect(
         mockServerService.incrementHitCount(dbMockServer.id),
       ).resolves.not.toThrow();

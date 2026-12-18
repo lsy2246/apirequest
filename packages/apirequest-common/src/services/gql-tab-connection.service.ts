@@ -50,6 +50,7 @@ import { getEffectiveHoppGQLRequest } from "~/helpers/utils/EffectiveURL"
 import { getAggregateEnvsWithCurrentValue } from "~/newstore/environments"
 import { transformInheritedCollectionVariablesToAggregateEnv } from "~/helpers/utils/inheritedCollectionVarTransformer"
 import {
+  type RequestExecutionScope,
   captureInitialEnvironmentState,
   emptyInitialEnvironmentState,
   combineEnvVariables,
@@ -132,9 +133,11 @@ export type ConnectionRequestOptions = {
    */
   inheritedVariables?: HoppInheritedProperty["variables"]
   // Embeds: empty env set for templating/auth/scripts, no store writeback
+  scope?:RequestExecutionScope
   isolatedEnvs?: boolean
 }
 export type RunQueryOptions = {
+  onTests?:(tests:HoppTestResult|null)=>void
   name?: string
   url: string
   request: HoppGQLRequest
@@ -158,6 +161,7 @@ export type RunQueryOptions = {
   operationName: string | undefined
   operationType: OperationType
   // Embeds: empty env set for templating/auth/scripts, no store writeback
+  scope?:RequestExecutionScope
   isolatedEnvs?: boolean
 }
 type WSGraphQLProtocol = "graphql-transport-ws"
@@ -181,6 +185,8 @@ type ConnectionError = {
   component?: Component
 }
 type TabConnectionContext = {
+  cancelRequest?:()=>void
+  cancelSchema?:()=>void
   state: ConnectionState
   schema: GraphQLSchema | null
   error: ConnectionError | null
@@ -591,6 +597,9 @@ export class GQLTabConnectionService extends Service {
    */
   public disconnectTab(tabId: string) {
     const ctx = this.getOrCreateContext(tabId)
+    ctx.cancelRequest?.()
+    ctx.cancelSchema?.()
+    ctx.cancelRequest=ctx.cancelSchema=undefined
     // Release resources unconditionally, before the already-disconnected
     // short-circuit below. The poll timer and any open subscription socket must
     // be torn down on every disconnect regardless of state — a subscription can
@@ -665,7 +674,8 @@ export class GQLTabConnectionService extends Service {
       // fallback — a variable with only an initial value must not template to ""
       const envVars = filterNonEmptyEnvironmentVariables([
         ...inheritedVarsEnv,
-        ...(options.isolatedEnvs ? [] : getAggregateEnvsWithCurrentValue()),
+        ...(options.scope ? [...options.scope.environment.initialEnvs.selected,...options.scope.environment.initialEnvs.global] :
+          options.isolatedEnvs ? [] : getAggregateEnvsWithCurrentValue()),
       ] as Environment["variables"]) as Environment["variables"]
       const effective = getEffectiveHoppGQLRequest(request, envVars, {
         inheritedHeaders,
@@ -720,8 +730,10 @@ export class GQLTabConnectionService extends Service {
           ? { meta: { options: { cookies: false } } }
           : {}),
       }
-      const { response } = this.interceptorService.execute(kernelRequest)
-      const res = await response
+      const { response,cancel } = this.interceptorService.execute(kernelRequest)
+      const stop=()=>void cancel?.()
+      ctx.cancelSchema=stop
+      const res = await response.finally(()=>{if(ctx.cancelSchema===stop) ctx.cancelSchema=undefined})
       if (E.isLeft(res)) {
         // No state write here — state transitions belong to poll()'s catch /
         // disconnectTab, and poll's firstFailure toast depends on seeing the
@@ -828,6 +840,7 @@ export class GQLTabConnectionService extends Service {
    */
   public async runTabGQLOperation(tabId: string, options: RunQueryOptions) {
     const ctx = this.getOrCreateContext(tabId)
+    const setResults=options.onTests ?? ((tests:HoppTestResult|null)=>this.setTabTestResults(tabId, tests))
     const messageEvent = this.getTabMessageEvent(tabId)
     // Tear down any prior subscription before starting a new operation. Even
     // a query/mutation must not coexist with an open subscription socket on
@@ -861,6 +874,7 @@ export class GQLTabConnectionService extends Service {
             inheritedHeaders: options.inheritedHeaders,
             inheritedAuth: options.inheritedAuth,
             inheritedVariables: options.inheritedVariables,
+            scope:options.scope,
             isolatedEnvs: options.isolatedEnvs,
           },
           true
@@ -897,15 +911,15 @@ export class GQLTabConnectionService extends Service {
     // `null` = test run in flight, driving the Results pane's loading state.
     // Subscriptions never produce test results, so leave theirs untouched.
     if (operationType !== "subscription") {
-      this.setTabTestResults(tabId, null)
+      setResults(null)
     }
     // --- Pre-request script stage (v1: env vars + request headers) ---
     // The sandbox is REST-shaped, so the GQL request rides in as a synthetic
     // POST. The auto-connect above templated with pre-script-free envs —
     // scripts affect the run, not the schema connection.
-    const initialEnvState = options.isolatedEnvs
+    const initialEnvState = options.scope?.environment ?? (options.isolatedEnvs
       ? emptyInitialEnvironmentState()
-      : captureInitialEnvironmentState()
+      : captureInitialEnvironmentState())
     let sandboxEnvs = initialEnvState.initialEnvs
     let scriptedHeaders: HoppGQLRequest["headers"] | null = null
     const inheritedPreScripts = (options.inheritedScripts ?? []).map(
@@ -935,6 +949,9 @@ export class GQLTabConnectionService extends Service {
           auth: original.auth.authType === "inherit" ? inheritedAuth ?? original.auth : original.auth,
           headers: [...inheritedHeaders, ...original.headers],
         }
+        const abort=new AbortController()
+        const stop=()=>abort.abort()
+        ctx.cancelRequest=stop
         const result = await executeBackendRequest({
           draft, operationName, envs: initialEnvState.initialEnvs,
           ancestorPre: inheritedPreScripts, ancestorPost: inheritedTestScripts,
@@ -942,24 +959,26 @@ export class GQLTabConnectionService extends Service {
           history: !options.isolatedEnvs && settingsStore.value.RECORD_HISTORY && isHistoryStoreEnabled.value
             ? { protocol: "GQL", request: original, requestID: request.id ?? request._ref_id }
             : undefined,
-        })
+        },abort.signal).finally(()=>{if(ctx.cancelRequest===stop) ctx.cancelRequest=undefined})
         if ("scriptError" in result) {
           messageEvent.value = { type: "error", operationType, error: { type: "script_error", message: result.scriptError } }
-          this.setTabTestResults(tabId, emptyTestResults(true))
+          setResults(emptyTestResults(true))
           return { testResults: emptyTestResults(true), preScriptFailed: true }
         }
         const relay = backendRelayResponse(result)
         const parsed = await GQLResponse.toResponse(relay, options)
         if (parsed.type === "error") throw new Error(parsed.error.message)
         const tested = executionTests(result)
+        options.scope?.onUpdate(tested.envs)
         if (!options.isolatedEnvs && hasEnvironmentChanges(initialEnvState.initialEnvsForComparison, tested.envs))
           updateEnvsAfterTestScript(tested.envs, initialEnvState.initialEnvironmentIndex, initialEnvState.initialEnvName,
             initialEnvState.initialEnvsForComparison, initialEnvState.initialEnvID)
         const testResults = {
           ...translateToSandboxTestResults(tested, initialEnvState.initialGlobalEnvs, initialEnvState.initialSelectedEnvs),
           scriptError: result.tests?._tag === "Left",
+          scriptErrorDetails: result.tests?._tag === "Left" ? result.tests.left : undefined,
         }
-        this.setTabTestResults(tabId, testResults)
+        setResults(testResults)
         messageEvent.value = {
           ...parsed,
           document: { type: "success", statusCode: relay.status, statusText: relay.statusText,
@@ -967,7 +986,7 @@ export class GQLTabConnectionService extends Service {
         }
         return { data: parsed.data, testResults }
       } catch (error) {
-        this.setTabTestResults(tabId, emptyTestResults(true))
+        setResults(emptyTestResults(true))
         messageEvent.value = {
           type: "error", operationType,
           error: { type: "network_error", message: (error as Error).message },
@@ -999,7 +1018,7 @@ export class GQLTabConnectionService extends Service {
             message: `Pre-request script failed: ${preResult.left}`,
           },
         }
-        this.setTabTestResults(tabId, emptyTestResults(true))
+        setResults(emptyTestResults(true))
         return { testResults: emptyTestResults(true), preScriptFailed: true }
       }
       preScriptConsoleEntries = preResult.right.consoleEntries ?? []
@@ -1166,9 +1185,11 @@ export class GQLTabConnectionService extends Service {
           requestID: request.id ?? request._ref_id,
         }
       }
-      const { response } = this.interceptorService.execute(kernelRequest)
+      const { response,cancel } = this.interceptorService.execute(kernelRequest)
+      const stop=()=>void cancel?.()
+      ctx.cancelRequest=stop
       const timeStart = Date.now()
-      const result = await response
+      const result = await response.finally(()=>{if(ctx.cancelRequest===stop) ctx.cancelRequest=undefined})
       if (E.isLeft(result)) {
         if (
           runIsCurrent() &&
@@ -1278,6 +1299,7 @@ export class GQLTabConnectionService extends Service {
             initialEnvState.initialGlobalEnvs,
             initialEnvState.initialSelectedEnvs
           )
+          options.scope?.onUpdate(testResult.right.envs)
           // Skipped for isolated runs
           if (
             !options.isolatedEnvs &&
@@ -1300,7 +1322,7 @@ export class GQLTabConnectionService extends Service {
       } catch (_scriptError) {
         testResults = emptyTestResults(true)
       }
-      this.setTabTestResults(tabId, testResults)
+      setResults(testResults)
       return { data: parsedResponse.data, testResults }
     } catch (error: any) {
       // Route error to the captured tab's message event
@@ -1316,7 +1338,7 @@ export class GQLTabConnectionService extends Service {
       // Terminate the loading sentinel — the run died before the test stage
       // could produce anything, and the response pane stays hidden while
       // `testResults` is null
-      this.setTabTestResults(tabId, emptyTestResults(false))
+      setResults(emptyTestResults(false))
       throw error
     }
   }

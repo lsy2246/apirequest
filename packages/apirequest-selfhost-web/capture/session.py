@@ -160,7 +160,7 @@ class Session:
         headers = patch.get('headers', {})
         protected = {'host', 'content-length', 'transfer-encoding', 'connection', 'upgrade',
                      'content-encoding', 'trailer', 'proxy-authorization', 'authorization', 'cookie', 'set-cookie'}
-        if not isinstance(headers, dict) or len(headers) > 32:
+        if not isinstance(headers, dict):
             raise ValueError('invalid_rules')
         for name, value in headers.items():
             if (not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,256}", name)
@@ -168,7 +168,7 @@ class Session:
                     or (value is not None and (not isinstance(value, str)
                         or len(value.encode()) > 4096 or any(ord(char) < 32 or ord(char) == 127 for char in value)))):
                 raise ValueError('invalid_rules')
-        if 'body' in patch and (not isinstance(patch['body'], str) or len(patch['body'].encode()) > 512 * 1024):
+        if 'body' in patch and not isinstance(patch['body'], str):
             raise ValueError('invalid_rules')
         if 'status' in patch and (phase != 'response' or type(patch['status']) is not int
                                   or not 200 <= patch['status'] <= 599 or patch['status'] in (204, 205, 304)):
@@ -197,7 +197,7 @@ class Session:
         if set(body) - {'rules'}:
             raise ValueError('invalid_rules')
         rules = body.get('rules', [])
-        if not isinstance(rules, list) or len(rules) > 24:
+        if not isinstance(rules, list):
             raise ValueError('invalid_rules')
         sanitized = []
         for rule in rules:
@@ -208,7 +208,7 @@ class Session:
             if (action not in ('pause_request', 'pause_response', 'rewrite', 'local', 'network')
                     or not isinstance(match, str) or not 1 <= len(match) <= 1024
                     or not isinstance(method, str) or (method and not re.fullmatch('[A-Za-z-]{1,16}', method))
-                    or not isinstance(value, str) or len(value.encode()) > 32768):
+                    or not isinstance(value, str)):
                 raise ValueError('invalid_rules')
             status, delay, loss = rule.get('status', 200), rule.get('delayMs', 0), rule.get('loss', 0)
             content_type = rule.get('contentType', 'application/json')
@@ -227,7 +227,7 @@ class Session:
                     _ = parts.port
                 except ValueError:
                     raise ValueError('invalid_rules') from None
-            if not isinstance(rule.get('enabled', True), bool) or not isinstance(rule.get('name', ''), str) or len(rule.get('name', '')) > 120:
+            if not isinstance(rule.get('enabled', True), bool) or not isinstance(rule.get('name', ''), str):
                 raise ValueError('invalid_rules')
             if set(rule) - {'action', 'match', 'method', 'value', 'enabled', 'name', 'status', 'delayMs', 'loss', 'contentType'}:
                 raise ValueError('invalid_rules')

@@ -4,7 +4,8 @@ import { parseWorkbenchEvent, readWorkbenchEvents, type WorkbenchEvent } from "~
 export type LiveSource = "capture" | "backend"
 type Status = "connecting" | "live" | "reconnecting" | "offline"
 type Subscriber = { source: LiveSource; topics: string[]; receive: () => void }
-type Connection = { controller: AbortController; close?: () => void }
+type Connection = { controller: AbortController; close?: () => void; following?: boolean }
+type Invalidation = Pick<WorkbenchEvent, "kind" | "topic">
 const subscribers = new Set<Subscriber>()
 const connections = new Map<string, Connection>()
 let pageSuspended = false
@@ -16,7 +17,7 @@ const native = () =>
 export const liveSourceKey = (source: LiveSource) =>
   native() ? "desktop" : source
 
-function deliver(source: string, event: WorkbenchEvent) {
+function deliver(source: string, event: Invalidation) {
   for (const subscriber of subscribers) {
     if (liveSourceKey(subscriber.source) !== source) continue
     if (event.kind === "resync" || subscriber.topics.includes(event.topic))
@@ -40,6 +41,19 @@ function stop(key: string) {
   connection.controller.abort()
   connection.close?.()
   liveStatus[key] = "offline"
+}
+
+// On HTTP/1.1, long-lived streams in several tabs can occupy every connection
+// to the origin. A waiting write can release this tab's slot until it settles.
+export function yieldBackendStream() {
+  const connection = connections.get("backend")
+  if (!connection || connection.following) return
+  stop("backend")
+  return () => {
+    // Reconnecting starts with a resync, including changes during the write.
+    if ([...subscribers].some(({ source }) => source === "backend"))
+      connect("backend", "backend")
+  }
 }
 
 function connect(key: string, source: LiveSource) {
@@ -66,20 +80,22 @@ function connect(key: string, source: LiveSource) {
         if (signal.aborted) return close()
         connection.close = close
         liveStatus[key] = "live"
-        deliver(key, {
-          source: key,
-          epoch: "",
-          seq: 0,
-          topic: "*",
-          kind: "resync",
-        })
+        deliver(key, { topic: "*", kind: "resync" })
       })
       .catch(() => {
         if (!signal.aborted) liveStatus[key] = "offline"
       })
     return
   }
-  void (async () => {
+  // Keep one HTTP stream per source across tabs. Only invalidation topics
+  // cross the channel. Each subscriber reads its own authoritative data.
+  let channel: BroadcastChannel | undefined
+  const setStatus = (status: Status) => {
+    liveStatus[key] = status
+    channel?.postMessage({ status })
+  }
+  const run = async () => {
+    connection.following = false
     let attempts = 0
     while (!signal.aborted) {
       try {
@@ -111,7 +127,7 @@ function connect(key: string, source: LiveSource) {
           if (!ready) {
             ready = true
             attempts = 0
-            liveStatus[key] = "live"
+            setStatus("live")
           }
           if (
             event.epoch === epoch &&
@@ -120,16 +136,18 @@ function connect(key: string, source: LiveSource) {
           )
             return
           // A source epoch change or missed invalidation requires a complete reread.
-          if (epoch && (epoch !== event.epoch || event.seq > seq + 1))
-            deliver(key, { ...event, kind: "resync" })
-          else deliver(key, event)
+          const kind = epoch && (epoch !== event.epoch || event.seq > seq + 1)
+            ? "resync" : event.kind
+          const change = { kind, topic: event.topic } satisfies Invalidation
+          channel?.postMessage(change)
+          deliver(key, change)
           epoch = event.epoch
           seq = event.seq
         })
         if (!signal.aborted) throw new Error("stream_closed")
       } catch {
         if (signal.aborted) break
-        liveStatus[key] = "reconnecting"
+        setStatus("reconnecting")
         const delay =
           Math.min(30000, 1000 * 2 ** Math.min(attempts++, 5)) +
           Math.random() * 300
@@ -144,7 +162,40 @@ function connect(key: string, source: LiveSource) {
         })
       }
     }
-  })()
+  }
+  if (!navigator.locks || typeof BroadcastChannel === "undefined") {
+    void run()
+    return
+  }
+  const name = `apirequest:events:${source}:${import.meta.env.VITE_BACKEND_API_URL}`
+  const shared = new BroadcastChannel(name)
+  channel = shared
+  connection.following = true
+  connection.close = () => shared.close()
+  shared.onmessage = ({ data }) => {
+    if (signal.aborted || !data) return
+    if (!connection.following) {
+      if (data.join) shared.postMessage({ joined: true, status: liveStatus[key] })
+      return
+    }
+    // A restored tab may have missed changes while the owner stayed connected.
+    // Only the joining tab needs a snapshot, not every existing follower.
+    const resync = data.joined && data.status === "live" && liveStatus[key] === "connecting"
+    if (data.status === "live" || data.status === "reconnecting" || data.status === "connecting")
+      liveStatus[key] = data.status
+    if (resync) deliver(key, { kind: "resync", topic: "*" })
+    if ((data.kind === "resync" || data.kind === "invalidate") && typeof data.topic === "string")
+      deliver(key, data)
+  }
+  shared.postMessage({ join: true })
+  // Holding the lock for the stream's lifetime gives the next open tab
+  // ownership on pagehide, disconnect or close. Reconnection starts with resync.
+  void navigator.locks.request(name, { signal }, run).catch(() => {
+    if (signal.aborted) return
+    shared.close()
+    channel = undefined
+    void run()
+  })
 }
 
 export function subscribeWorkbench(

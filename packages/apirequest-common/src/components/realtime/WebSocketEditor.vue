@@ -197,9 +197,9 @@ import { useI18n } from "@composables/i18n";
 import { useStreamSubscriber, useReadonlyStream } from "@composables/stream";
 import { useToast } from "@composables/toast";
 import { useColorMode } from "@composables/theming";
-import { WSConnection } from "@helpers/realtime/WSConnection";
+import { socketForDocument, type WSEvent } from "@helpers/realtime/WSConnection";
 
-defineProps({ active: { type: Boolean, default: true } })
+const props=defineProps({ document:{type:Object,required:true}, active: { type: Boolean, default: true } })
 const request = defineModel<HoppWSRequest>({ required: true })
 const t = useI18n()
 const toast = useToast()
@@ -240,7 +240,7 @@ const isUrlValid = computed(() => {
 })
 
 // 每个标签持有自己的连接和消息记录，关掉标签时释放连接。
-const socket = new WSConnection()
+const socket = socketForDocument(props.document)
 const connectionState = useReadonlyStream(
   socket.connectionState$,
   "DISCONNECTED"
@@ -252,7 +252,7 @@ const appendLog = (line: HoppRealtimeLogLine) => {
 onUnmounted(() => socket.disconnect())
 onDeactivated(() => socket.disconnect())
 
-subscribeToStream(socket.event$, (event) => {
+function displayEvent(event:WSEvent,live=true) {
   switch (event?.type) {
     case "CONNECTING":
     case "CONNECTED":
@@ -269,7 +269,7 @@ subscribeToStream(socket.event$, (event) => {
           ts: event.type === "CONNECTED" ? event.time : undefined,
         },
       ]
-      if (event.type === "CONNECTED")
+      if (live && event.type === "CONNECTED")
         toast.success(t("state.connected").toString())
       break
 
@@ -301,10 +301,12 @@ subscribeToStream(socket.event$, (event) => {
         color: "#ff5555",
         ts: event.time,
       })
-      toast.error(t("state.disconnected").toString())
+      if(live) toast.error(t("state.disconnected").toString())
       break
   }
-})
+}
+for(const event of socket.events) displayEvent(event,false)
+subscribeToStream(socket.event$,event=>displayEvent(event))
 
 function toggleConnection() {
   if (connectionState.value === "DISCONNECTED") {

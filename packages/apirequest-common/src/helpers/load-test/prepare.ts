@@ -10,16 +10,21 @@ import type { HoppInheritedProperty } from "~/helpers/types/HoppInheritedPropert
 import { RESTRequest } from "~/helpers/kernel/rest/request";
 import { getEffectiveRESTRequest } from "~/helpers/utils/EffectiveURL";
 import { getEffectiveVariablesForRequest, filterNonEmptyEnvironmentVariables } from "~/helpers/utils/environments";
-import { getAggregateEnvsWithCurrentValue } from "~/newstore/environments";
+import { requestEnvironment } from "../request-environment"
+import { environmentsStore, getAggregateEnvsWithCurrentValue } from "~/newstore/environments";
 import { LoadTestRunner, LoadTestServiceLimitError, LoadTestTimeoutError } from "./runner";
 
 export async function prepareLoadTest(
   request: HoppRESTRequest,
   inherited: HoppInheritedProperty | undefined,
-  interceptor: KernelInterceptorService
+  interceptor: KernelInterceptorService,
+  environmentID?: string
 ) {
   // 冻结本次压测的请求头和环境；运行时编辑原请求不影响已确认的目标。
   const snapshot = cloneDeep(request)
+  const environment = environmentID === undefined ? undefined
+    : requestEnvironment(environmentID, environmentsStore.value.environments)
+  if (environmentID && !environment?.id) throw new Error("Load environment not found")
   snapshot.headers = [
     ...(inherited?.headers.map((item) => ({ ...item.inheritedHeader })) ?? []),
     ...snapshot.headers,
@@ -28,7 +33,7 @@ export async function prepareLoadTest(
     getEffectiveVariablesForRequest(
       snapshot.requestVariables,
       inherited?.variables,
-      getAggregateEnvsWithCurrentValue()
+      getAggregateEnvsWithCurrentValue(environment)
     )
   )
   const effective = await getEffectiveRESTRequest(
@@ -64,6 +69,7 @@ export async function prepareLoadTest(
       cancel: execution.cancel,
       response: execution.response.then((result) => {
         if (E.isLeft(result)) {
+          if (result.left === "cancellation") throw new Error("Load test cancelled")
           const error = result.left.error
           if (error.kind === "timeout")
             throw new LoadTestTimeoutError("Request timed out")

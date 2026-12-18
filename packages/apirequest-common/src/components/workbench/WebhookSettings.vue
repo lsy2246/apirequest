@@ -106,7 +106,6 @@
             ><input
               v-model.trim="draft.name"
               class="input w-full"
-              maxlength="100"
               required
           /></label>
           <label class="block space-y-2"

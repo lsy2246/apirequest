@@ -1,0 +1,481 @@
+[
+  {
+    "name": "workbench_help",
+    "description": "Read domain fields, examples and approval workflow. Call this before managing the workbench.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "workbench_list",
+    "description": "List full saved records and stable IDs. Use a smaller limit for large payloads. Follow nextOffset for pagination.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "collection",
+            "request",
+            "environment",
+            "documentation",
+            "automation",
+            "load_test",
+            "websocket",
+            "mock",
+            "mock_log",
+            "capture_settings",
+            "capture_rules",
+            "capture_session",
+            "capture_record",
+            "request_cases",
+            "automation_schedule",
+            "automation_report",
+            "load_report",
+            "history",
+            "history_settings",
+            "notification_channel",
+            "site_settings",
+            "service_capacity",
+            "data_catalog"
+          ],
+          "description": "collection includes folders (parentID). request supports REST and GQL. documentation is a published doc. automation/load_test/websocket are saved configurations."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Parent Mock ID for mock_log, or capture session ID for capture_record."
+        },
+        "chunk": {
+          "type": "object",
+          "description": "Optional for reads. Concatenate json strings using nextOffset and the first revision, then parse JSON.",
+          "additionalProperties": false,
+          "required": [
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "entity"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "workbench_get",
+    "description": "Read a configuration by ID, including request headers/body/auth/scripts, folder properties or saved plan settings. Returns a revision and all available fields.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "collection",
+            "request",
+            "environment",
+            "documentation",
+            "automation",
+            "load_test",
+            "websocket",
+            "mock",
+            "mock_log",
+            "capture_settings",
+            "capture_rules",
+            "capture_session",
+            "capture_record",
+            "request_cases",
+            "automation_schedule",
+            "automation_report",
+            "load_report",
+            "history",
+            "history_settings",
+            "notification_channel",
+            "site_settings",
+            "service_capacity",
+            "data_catalog"
+          ],
+          "description": "collection includes folders (parentID). request supports REST and GQL. documentation is a published doc. automation/load_test/websocket are saved configurations."
+        },
+        "id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Parent Mock ID for mock_log, or capture session ID for capture_record."
+        },
+        "chunk": {
+          "type": "object",
+          "description": "Optional for reads. Concatenate json strings using nextOffset and the first revision, then parse JSON.",
+          "additionalProperties": false,
+          "required": [
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "entity",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "workbench_propose_change",
+    "description": "Submit one create/update/delete and inspect the returned status. The owner must approve pending changes. All authorized writes follow the owner approval policy. For update, data is a partial object patch; objects merge and arrays replace. Get field schemas/examples from workbench_help. Reuse the same idempotencyKey only when retrying exactly the same proposal.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "enum": [
+            "collection",
+            "request",
+            "environment",
+            "documentation",
+            "automation",
+            "load_test",
+            "websocket",
+            "mock",
+            "mock_log",
+            "capture_settings",
+            "capture_rules",
+            "capture_session",
+            "capture_record",
+            "request_cases",
+            "automation_schedule",
+            "automation_report",
+            "load_report",
+            "history",
+            "history_settings",
+            "notification_channel",
+            "site_settings",
+            "service_capacity",
+            "data_catalog"
+          ],
+          "description": "collection includes folders (parentID). request supports REST and GQL. documentation is a published doc. automation/load_test/websocket are saved configurations."
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "create",
+            "update",
+            "delete"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "description": "Required for update/delete, from list/get. Omit for create."
+        },
+        "data": {
+          "type": "object",
+          "description": "Entity fields from workbench_help. Omit for delete. Supply only changed fields on update."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable purpose for the approval preview."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "pattern": "^[\\w.-]{8,128}$",
+          "description": "Unique operation identifier, e.g. a UUID. Reuse for transport retries only."
+        }
+      },
+      "required": [
+        "entity",
+        "operation",
+        "reason",
+        "idempotencyKey"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "workbench_change_status",
+    "description": "Check a proposal after user review. Only applied means successful. pending needs user review; conflict needs a new read/proposal. applying means completion is uncertain: inspect actual data, never blindly retry.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "proposalID": {
+          "type": "string"
+        },
+        "chunk": {
+          "type": "object",
+          "description": "Optional for reads. Concatenate json strings using nextOffset and the first revision, then parse JSON.",
+          "additionalProperties": false,
+          "required": [
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "proposalID"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "workbench_actions",
+    "description": "Discover authorized actions, parameter schemas, required grants and supported platforms. Filter by action prefix.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string"
+        },
+        "chunk": {
+          "type": "object",
+          "description": "Optional for reads. Concatenate json strings using nextOffset and the first revision, then parse JSON.",
+          "additionalProperties": false,
+          "required": [
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "workbench_state",
+    "description": "Inspect the current workbench. Use sessionId to choose a browser when multiple sessions are connected.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "workbench_execute",
+    "description": "Use request.send to send a visible tab, request.run for an isolated background draft. Discover actions with workbench_actions. Reuse idempotencyKey only for exact retries. Check status and result.taskId.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "params": {
+          "type": "object"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "pattern": "^[\\w.-]{8,128}$"
+        },
+        "chunk": {
+          "type": "object",
+          "description": "Optional for reads. Concatenate json strings using nextOffset and the first revision, then parse JSON.",
+          "additionalProperties": false,
+          "required": [
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false
+    }
+  },
+  {
+    "name": "workbench_task",
+    "description": "Get the live result of an authorized task by taskId.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chunk": {
+          "type": "object",
+          "description": "Optional for reads. Concatenate json strings using nextOffset and the first revision, then parse JSON.",
+          "additionalProperties": false,
+          "required": [
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "revision": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "workbench_cancel",
+    "description": "Request cancellation of an authorized running task.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "pattern": "^[\\w.-]{8,128}$"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false
+    }
+  }
+]

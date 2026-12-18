@@ -413,9 +413,14 @@ export const runPostRequestScript = (
   )
 }
 /** Runs and settles a REST request on its originating document. */
+export type RequestExecutionScope = {
+  environment: InitialEnvironmentState
+  onUpdate: (envs: TestResult["envs"]) => void
+}
+
 export async function runRESTRequest(
   document: HoppRequestDocument,
-  { isolatedEnvs }: { isolatedEnvs?: boolean } = {}
+  { isolatedEnvs, scope }: { isolatedEnvs?: boolean; scope?: RequestExecutionScope } = {}
 ) {
   if (document.cancelFunction) return
 
@@ -435,7 +440,7 @@ export async function runRESTRequest(
   document.testResults = null
 
   try {
-    const response = await executeRESTRequest(document, abort.signal, isolatedEnvs)
+    const response = await executeRESTRequest(document, abort.signal, isolatedEnvs, scope)
     if (abort.signal.aborted) return
     document.response = response
     document.testResults ??= {
@@ -457,7 +462,8 @@ export async function runRESTRequest(
 async function executeRESTRequest(
   document: HoppRequestDocument,
   signal: AbortSignal,
-  isolatedEnvs = false
+  isolatedEnvs = false,
+  scope?: RequestExecutionScope
 ): Promise<HoppRESTResponse> {
   const { request, inheritedProperties } = document
   const inheritedHeaders = inheritedProperties?.headers
@@ -472,9 +478,9 @@ async function executeRESTRequest(
     headers: requestHeaders,
   }
   const inheritedScripts = inheritedProperties?.scripts ?? []
-  const environment = isolatedEnvs
+  const environment = scope?.environment ?? (isolatedEnvs
     ? emptyInitialEnvironmentState()
-    : captureInitialEnvironmentState(debugEnvironmentID(request))
+    : captureInitialEnvironmentState(debugEnvironmentID(request)))
   const {
     initialGlobalEnvs,
     initialEnvID,
@@ -508,7 +514,8 @@ async function executeRESTRequest(
       return { type: "script_fail", error: new Error(response.scriptError) }
     }
     const tests = executionTests(response)
-    if (!isolatedEnvs && hasEnvironmentChanges(initialEnvsForComparison, tests.envs)) {
+    if (scope) scope.onUpdate(tests.envs)
+    else if (!isolatedEnvs && hasEnvironmentChanges(initialEnvsForComparison, tests.envs)) {
       updateEnvsAfterTestScript(tests.envs, initialEnvironmentIndex, initialEnvName,
         initialEnvsForComparison, initialEnvID)
     }
@@ -518,6 +525,7 @@ async function executeRESTRequest(
     document.testResults = {
       ...translateToSandboxTestResults(tests, initialGlobalEnvs, initialSelectedEnvs),
       scriptError: response.tests?._tag === "Left",
+      scriptErrorDetails: response.tests?._tag === "Left" ? response.tests.left : undefined,
     }
     return {
       type: "success", req: snapshot, headers: response.headers, body: bytes.buffer,
@@ -626,7 +634,7 @@ async function executeRESTRequest(
   signal.throwIfAborted()
   if (E.isLeft(postRequestScriptResult)) {
     console.error("[Post-Request Script Error]", postRequestScriptResult.left)
-    document.testResults = { ...emptyRunnerTestResult(), scriptError: true }
+    document.testResults = { ...emptyRunnerTestResult(), scriptError: true, scriptErrorDetails: postRequestScriptResult.left }
     return response
   }
 
@@ -642,7 +650,8 @@ async function executeRESTRequest(
     initialGlobalEnvs,
     initialSelectedEnvs
   )
-  if (!isolatedEnvs && hasEnvironmentChanges(initialEnvsForComparison, tests.envs)) {
+  if (scope) scope.onUpdate(tests.envs)
+  else if (!isolatedEnvs && hasEnvironmentChanges(initialEnvsForComparison, tests.envs)) {
     updateEnvsAfterTestScript(tests.envs, initialEnvironmentIndex, initialEnvName,
       initialEnvsForComparison, initialEnvID)
   }

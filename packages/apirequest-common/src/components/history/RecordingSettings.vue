@@ -23,14 +23,12 @@ import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import { useI18n } from "~/composables/i18n"
 import { useSetting } from "~/composables/settings"
 import { useToast } from "~/composables/toast"
-import { historyResultAPI } from "~/helpers/workbench-history-results"
-import { refreshWebHistory } from "~/helpers/refresh-history"
+import { setHistoryRecording } from "~/helpers/workbench-history-recording"
 import {
   isHistoryStoreEnabled,
   isFetchingHistoryStoreStatus,
   hasErrorFetchingHistoryStoreStatus,
 } from "~/lib/sync/history/status"
-import { platform } from "~/platform"
 
 const t = useI18n()
 const toast = useToast()
@@ -41,17 +39,7 @@ async function setRecording(enabled: boolean) {
   if (busy.value) return
   busy.value = true
   try {
-    if (
-      !import.meta.env.VITE_WORKBENCH_NATIVE &&
-      enabled &&
-      !isHistoryStoreEnabled.value &&
-      !platform.localDesktop
-    ) {
-      await historyResultAPI("recording/enable", { method: "POST" })
-      isHistoryStoreEnabled.value = true
-      await refreshWebHistory?.()
-    }
-    recordHistory.value = enabled
+    await setHistoryRecording(enabled, value=>{recordHistory.value=value})
   } catch {
     toast.error(t("history.record_failed"))
   } finally {

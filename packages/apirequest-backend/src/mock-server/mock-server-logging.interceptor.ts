@@ -71,6 +71,7 @@ export class MockServerLoggingInterceptor implements NestInterceptor {
       };
       void this.mockServerService.logRequest({
         mockServerID: mockServerId,
+        owner: mockServer.workspaceType === 'USER' ? mockServer.workspaceID : undefined,
         requestMethod: request.method,
         requestPath: MockRequestGuard.getCleanPath(
           request.path,

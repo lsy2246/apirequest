@@ -116,11 +116,13 @@ function fixture(required?: boolean) {
     apply: jest.fn(async (_change) => ({ id: 'workspace' })),
     list: jest.fn(),
   };
+  const executor = { execute:jest.fn(async (_uid,call,_session)=>({ action:call.action,params:call.params, taskId:'job-one' })) };
   const service = new WorkbenchMcpService(
     prisma as any,
     domain as any,
     config as any,
     resources as any,
+    executor as any,
   );
   const propose = (change: (typeof cases)[number], key = 'approval-test-key') =>
     service.propose(
@@ -128,25 +130,55 @@ function fixture(required?: boolean) {
       uid,
       epoch,
     );
-  return { service, domain, rows, propose, prisma, resources };
+  return { service, domain, rows, propose, prisma, resources, executor, config };
 }
 
-describe('workbench approval policy', () => {
-  it.each([true, false])('第 10000 条可保存，满额后只允许幂等回读（审批开关 %s）', async (required) => {
-    const { propose, prisma, domain } = fixture(required);
-    const count = prisma.workbenchConfig.count;
-    count.mockResolvedValueOnce(9_999).mockResolvedValue(10_000);
-    const last = await propose(cases[4]);
-    expect(last.status).toBe(required ? 'pending' : 'applied');
-    await expect(propose(cases[4], 'new-at-capacity')).rejects.toThrow(
-      'Approval history is full',
-    );
-    await expect(propose(cases[4])).resolves.toEqual(last);
-    expect(count).toHaveBeenCalledTimes(2);
-    expect(count).toHaveBeenCalledWith({
-      where: { ownerUid: uid, kind: 'mcp-proposal' },
+describe('workspace MCP instructions', () => {
+  it('applies the owner prompt to every token without changing approval or permissions', async () => {
+    const { service } = fixture();
+    const help = (id = epoch) => service.tool('workbench_help', {}, { uid, epoch: id }) as Promise<any>;
+    const original = await help();
+    expect(original.instructions).toContain('cannot approve');
+    const second = await service.createToken(uid, {
+      name: 'Reader', permissions: [{ resource: 'collection', access: 'read' }],
     });
-    expect(domain.execute).toHaveBeenCalledTimes(required ? 0 : 1);
+    const text = '  - 使用中文  \n  - 复用已有环境变量';
+    await service.setCustomPrompt(uid, { enabled: true, text });
+    const first = await help();
+    expect(first.instructions.startsWith(original.instructions)).toBe(true);
+    expect(first.instructions.endsWith(text)).toBe(true);
+    expect(first.approvalRequired).toBe(true);
+    expect(await help(second.token.id)).toMatchObject({
+      instructions: first.instructions, permissions: second.token.permissions,
+    });
+    await service.setCustomPrompt(uid, { enabled: false, text });
+    expect((await service.state(uid)).customPrompt).toEqual({ enabled: false, text });
+    expect(await help()).toEqual(original);
+    await service.setCustomPrompt(uid, { enabled: true, text: '  \n' });
+    expect(await help()).toEqual(original);
+    await expect(help('revoked')).rejects.toThrow('invalid');
+  });
+  it('rejects malformed or token-specific settings and cannot edit via MCP', async () => {
+    const { service } = fixture();
+    for (const input of [{ enabled: 'false', text: 'x' }, { enabled: true, text: 1 },
+      { enabled: true, text: 'x', tokenId: epoch }])
+      await expect(service.setCustomPrompt(uid, input)).rejects.toThrow('Invalid MCP prompt');
+    await expect(service.tool('custom-prompt', { enabled: true, text: 'x' }, { uid, epoch })).rejects.toThrow();
+    expect((await service.state(uid)).customPrompt).toEqual({ enabled: false, text: '' });
+  });
+});
+
+describe('workbench approval policy', () => {
+  it.each([true, false])('历史数量不阻止新操作，幂等重试不重复执行（审批 %s）', async (required) => {
+    const { propose, prisma, domain } = fixture(required);
+    prisma.workbenchConfig.count.mockResolvedValue(10_000);
+    const first = await propose(cases[4]);
+    const next = await propose(cases[4], 'new-at-capacity');
+    expect(next.id).not.toEqual(first.id);
+    expect(next.status).toBe(required ? 'pending' : 'applied');
+    await expect(propose(cases[4])).resolves.toEqual(first);
+    expect(prisma.workbenchConfig.count).not.toHaveBeenCalled();
+    expect(domain.execute).toHaveBeenCalledTimes(required ? 0 : 2);
   });
 
   it.each(cases)(
@@ -360,6 +392,30 @@ describe('scoped tokens', () => {
     return result.mcpServers.apirequest.env.APIREQUEST_MCP_TOKEN;
   }
 
+  it('uses client paths for an explicitly enabled same-origin HTTPS deployment', async () => {
+    const { service, rows, config } = fixture(true);
+    rows.get(tokenSetID).value = '[]';
+    const values = {
+      APIREQUEST_ALLOW_LAN_ACCESS: 'true',
+      VITE_BASE_URL: 'https://192.168.1.2:3300',
+      VITE_BACKEND_GQL_URL: 'https://192.168.1.2:3300/graphql',
+      APIREQUEST_MCP_CLIENT_CA: '/client/test.crt',
+      APIREQUEST_MCP_CLIENT_NODE: '/client/node',
+      APIREQUEST_MCP_CLIENT_SCRIPT: '/client/workbench-mcp.mjs',
+    };
+    Object.assign(config, { get: (key: string) => values[key] });
+    const result = await service.createToken(uid, { name: 'Test', permissions: [{ resource: 'workspace', access: 'read' }] });
+    expect(result.mcpServers.apirequest).toMatchObject({
+      command: '/client/node',
+      args: ['/client/workbench-mcp.mjs'],
+      env: { APIREQUEST_ORIGIN: values.VITE_BASE_URL, APIREQUEST_BACKEND: values.VITE_BASE_URL, NODE_EXTRA_CA_CERTS: '/client/test.crt' },
+    });
+    values.APIREQUEST_ALLOW_LAN_ACCESS = 'false';
+    const local = await service.copyToken(uid, result.token.id);
+    expect(local.mcpServers.apirequest.env).not.toHaveProperty('NODE_EXTRA_CA_CERTS');
+    expect(local.mcpServers.apirequest.command).toBe(process.execPath);
+  });
+
   it('persists only a digest and independently revokes tokens and their pending proposals', async () => {
     const { service, rows, domain } = fixture(true);
     rows.get(tokenSetID).value = '[]';
@@ -482,5 +538,58 @@ describe('scoped tokens', () => {
     await expect(service.authorize('old-secret')).rejects.toThrow('MCP access is disabled');
     expect((await service.proposal(uid, pending.id)).status).toBe('revoked');
     expect((await service.state(uid)).tokens).toEqual([]);
+  });
+});
+
+describe('workbench execution grants', () => {
+  const auth = {uid,epoch};
+  const input = { action:'automation.run', params:{planId:'example'}, idempotencyKey:'one-run-001' };
+  it('keeps write-only tokens from discovering or invoking commands', async () => {
+    const {service,executor} = fixture(false);
+    const actions = await service.tool('workbench_actions',{prefix:'automation.'},auth) as {action:string}[];
+    expect(actions.map(item=>item.action)).toContain('automation.create');
+    expect(actions.map(item=>item.action)).not.toContain('automation.run');
+    await expect(service.tool('workbench_execute',input,auth)).rejects.toThrow('unauthorized');
+    await expect(service.tool('workbench_task',{taskId:'job-one'},auth)).rejects.toThrow('unauthorized');
+    expect(executor.execute).not.toHaveBeenCalled();
+  });
+
+  it('records direct executions once, preserving the full arguments, receipt and operation time', async () => {
+    const {service,executor} = fixture(false);
+    await service.updateTokenPermissions(uid,epoch,{permissions:[{resource:'automation',access:'execute'}]});
+    const args = {...input,params:{planId:'example',execution:{headers:{Authorization:'test-value'}}}};
+    const result = await service.tool('workbench_execute',args,auth);
+    expect(result).toMatchObject({status:'applied',automatic:true,tokenId:epoch,durationMs:expect.any(Number),
+      result:{taskId:'job-one'},change:{operation:'execute',data:{params:args.params}}});
+    await expect(service.tool('workbench_execute',args,auth)).resolves.toEqual(result);
+    expect(executor.execute).toHaveBeenCalledTimes(1);
+    await expect(service.ownerTask(uid,(result as {id:string}).id,true)).resolves.toMatchObject({action:'automation.stop',params:{id:'job-one'}});
+    await expect(service.tool('workbench_execute',input,auth)).rejects.toThrow('another change');
+    await expect(service.tool('workbench_execute',{action:'automation.delete',params:{id:'abc'}},auth)).rejects.toThrow('unauthorized');
+    await expect(service.tool('workbench_task',{taskId:'job-one'},auth)).resolves.toMatchObject({action:'automation.status'});
+  });
+
+  it('does not execute pending actions or allow a stale execution permission',async()=>{
+    const {service,executor}=fixture(true);
+    await service.updateTokenPermissions(uid,epoch,{permissions:[{resource:'automation',access:'full'}]});
+    const result=await service.tool('workbench_execute',input,auth) as {id:string;status:string};
+    expect(result.status).toBe('pending');
+    await service.updateTokenPermissions(uid,epoch,{permissions:[{resource:'automation',access:'read'}]});
+    await expect(service.decide(result.id,true,{uid} as any)).rejects.toThrow('unauthorized');
+    expect(executor.execute).not.toHaveBeenCalled();
+  });
+  it('binds aliases to one action and rejects invalid inputs and cross-module writes',async()=>{
+    const {service,executor}=fixture(false);
+    await service.updateTokenPermissions(uid,epoch,{permissions:[{resource:'workspace',access:'full'}]});
+    await expect(service.tool('workbench_state',{action:'workspace.switch'},auth)).rejects.toThrow();
+    await expect(service.tool('workbench_execute',{action:'request.send'},auth)).rejects.toThrow('unauthorized');
+    await expect(service.tool('workbench_execute',{action:'tab.update',params:{data:{}}},auth)).rejects.toThrow('unauthorized');
+    await expect(service.tool('workbench_execute',{action:'workspace.navigate',params:{url:'oops'}},auth)).rejects.toThrow();
+    await expect(service.tool('workbench_execute',{action:'tokens.create'},auth)).rejects.toThrow();
+    expect(executor.execute).not.toHaveBeenCalled();
+    await expect(service.tool('workbench_state', { workspace: 'ai' }, auth)).rejects.toThrow();
+    await expect(service.tool('workbench_execute', { action: 'workspace.switch' }, auth)).rejects.toThrow();
+    await service.tool('workbench_state', {}, auth);
+    expect(executor.execute).toHaveBeenCalledWith(uid, expect.objectContaining({action:'workspace.get'}), true);
   });
 });

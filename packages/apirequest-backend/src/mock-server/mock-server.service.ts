@@ -1,3 +1,4 @@
+import { packMatch } from './mock-log-trace';
 import { workbenchEvents } from '../workbench-events';
 import type { Rule } from './mock-engine';
 import { Injectable } from '@nestjs/common';
@@ -130,7 +131,7 @@ export class MockServerService {
   }
   /**
    * Get a mock server by subdomain (for incoming mock requests)
-   * Returns database model with collectionID for internal use
+   * Do not fetch rule bodies during authentication.
    * @param subdomain - The subdomain of the mock server
    * @param includeInactive - If true, returns mock server regardless of active status (default: false)
    */
@@ -140,10 +141,22 @@ export class MockServerService {
         subdomain: { equals: subdomain, mode: 'insensitive' },
         ...(includeInactive ? {} : { isActive: true }),
         deletedAt: null,
+        collectionID: '',
+        ruleSet: { not: Prisma.DbNull },
+      },
+      select: {
+        id: true,
+        collectionID: true,
+        subdomain: true,
+        workspaceID: true,
+        workspaceType: true,
+        isPublic: true,
+        isActive: true,
+        delayInMs: true,
+        configVersion: true,
       },
     });
     if (!mockServer) return E.left(MOCK_SERVER_NOT_FOUND);
-    // Return database model directly (includes collectionID)
     return E.right(mockServer);
   }
   /**
@@ -320,7 +333,6 @@ export class MockServerService {
                           },
                         ]
                       : []),
-                  hits: {},
                 },
               }
             : {}),
@@ -427,6 +439,7 @@ export class MockServerService {
    * Log a mock server request and response
    */
   async logRequest(params: {
+    owner?: string;
     mockServerID: string;
     requestMethod: string;
     requestPath: string;
@@ -444,6 +457,7 @@ export class MockServerService {
   }): Promise<void> {
     try {
       await this.prisma.mockServerLog.create({
+        select: { id: true },
         data: {
           mockServerID: params.mockServerID,
           requestMethod: params.requestMethod,
@@ -456,21 +470,14 @@ export class MockServerService {
           responseBody: params.responseBody ?? null,
           ...(params.executedAt ? { executedAt: params.executedAt } : {}),
           responseTime: params.responseTime,
-          ...(params.mockMatch ? { mockMatch: params.mockMatch } : {}),
+          ...(params.mockMatch
+            ? { mockMatch: await packMatch(params.mockMatch) }
+            : {}),
           ipAddress: params.ipAddress || null,
           userAgent: params.userAgent || null,
         },
       });
-      const server = await this.prisma.mockServer.findUnique({
-        where: { id: params.mockServerID },
-        select: { workspaceID: true, workspaceType: true },
-      });
-      if (server?.workspaceType === 'USER')
-        workbenchEvents.publish(
-          server.workspaceID,
-          'mock',
-          params.mockServerID,
-        );
+      if (params.owner) this.notify(params.owner, params.mockServerID);
     } catch (error) {
       console.error('Error logging request:', error);
       // Don't throw error - analytics shouldn't break the main flow
@@ -566,24 +573,49 @@ export class MockServerService {
       return E.left(MOCK_SERVER_LOG_DELETION_FAILED);
     }
   }
-  /**
-   * Increment hit count and update last hit timestamp for a mock server
-   */
-  async incrementHitCount(mockServerID: string): Promise<void> {
-    try {
-      const server = await this.prisma.mockServer.update({
-        where: { id: mockServerID },
-        data: {
-          hitCount: { increment: 1 },
-          lastHitAt: new Date(),
-        },
-      });
-      if (server.workspaceType === 'USER')
-        workbenchEvents.publish(server.workspaceID, 'mock', mockServerID);
-    } catch (error) {
-      console.error('Error incrementing hit count:', error);
-      // Don't throw error - analytics shouldn't break the main flow
+  private notifications = new Map<string, NodeJS.Timeout>();
+  private notify(owner: string, id: string) {
+    if (this.notifications.has(id)) return;
+    this.notifications.set(
+      id,
+      setTimeout(() => {
+        this.notifications.delete(id);
+        workbenchEvents.publish(owner, 'mock', id);
+      }, 100).unref(),
+    );
+  }
+
+  // Separate from rule ordinals. Keep counting responses (including misses
+  // and errors) even when logging a response body fails.
+  private counts = new Map<
+    string,
+    { n: number; at: Date; done: Promise<void> }
+  >();
+  incrementHitCount(id: string): Promise<void> {
+    const pending = this.counts.get(id);
+    if (pending) {
+      pending.n++;
+      pending.at = new Date();
+      return pending.done;
     }
+    const entry = { n: 1, at: new Date(), done: Promise.resolve() };
+    this.counts.set(id, entry);
+    entry.done = new Promise<void>((resolve) => setImmediate(resolve)).then(
+      async () => {
+        this.counts.delete(id);
+        try {
+          await this.prisma.$executeRaw`
+          INSERT INTO "MockServerStats" ("mockServerID","hitCount","lastHitAt")
+          VALUES (${id},${entry.n},${entry.at})
+          ON CONFLICT ("mockServerID") DO UPDATE SET
+            "hitCount"="MockServerStats"."hitCount"+EXCLUDED."hitCount",
+            "lastHitAt"=GREATEST("MockServerStats"."lastHitAt",EXCLUDED."lastHitAt")`;
+        } catch (error) {
+          console.error('Error incrementing hit count:', error);
+        }
+      },
+    );
+    return entry.done;
   }
   /**
    * Handle mock request - find matching request in collection and return response

@@ -117,8 +117,11 @@ def exercise_mcp(root, target, stopped):
             assert error.code == status
         else:
             raise AssertionError("MCP accepted an unauthorized connection")
-    assert rpc("initialize")["result"]["protocolVersion"] == "2025-11-25"
-    assert len(rpc("tools/list")["result"]["tools"]) == 5
+    initialized = rpc("initialize")["result"]
+    assert initialized["protocolVersion"] == "2025-11-25"
+    assert initialized["instructions"] == tool("workbench_help", {})["instructions"]
+    assert "cannot approve" in initialized["instructions"]
+    assert {"workbench_actions", "workbench_execute", "workbench_get"} <= {tool["name"] for tool in rpc("tools/list")["result"]["tools"]}
     assert rpc("tools/call", {"name": "approve", "arguments": {}})["error"]["code"] == -32602
     collections = tool("workbench_list", {"entity": "collection"})["items"]
     collection_id = collections[0]["id"]
@@ -136,17 +139,40 @@ def exercise_mcp(root, target, stopped):
         assert proposal["status"] == "pending"
         assert tool("workbench_propose_change", arguments)["id"] == proposal["id"]
         proposals.append(proposal["id"])
+    original = tool("workbench_state", {})["activeTabId"]
+    opened = tool("workbench_execute", {
+        "action": "request.run",
+        "params": {
+            "draft": {"endpoint": target, "method": "GET", "name": "MCP background",
+                      "testScript": "hopp.env.set('localLogin','native-isolated')"},
+            "envs": {"global": [], "selected": []},
+        },
+        "idempotencyKey": "native-smoke-background",
+    })
+    proposals.append(opened["id"])
     resolved = wait(lambda: statuses(tool, proposals))
+    task_id = resolved[3]["result"]["taskId"]
+
+    def done():
+        job = tool("workbench_task", {"taskId": task_id})
+        return job if job["status"] != "running" else None
+
+    job = wait(done)
+    assert job["status"] == "completed", str(job.get("error"))
+    assert job["result"]["response"]["statusCode"] == 422
+    assert "native-isolated" in json.dumps(job["result"]["envs"])
+    assert "native-isolated" not in json.dumps(tool("workbench_execute", {"action": "environment.current"}))
+    assert tool("workbench_state", {})["activeTabId"] == original
     result_id = resolved[0]["result"]["id"]
     created = tool("workbench_get", {"entity": "request", "id": result_id})
-    assert "test-secret" not in json.dumps(created)
+    assert "Bearer test-secret" in json.dumps(created)
     docs = url.removesuffix("/mcp") + "/docs/" + resolved[2]["result"]["id"]
     with urlopen(docs, timeout=5) as response:
         assert "MCP documentation" in response.read().decode()
     environment_id = resolved[1]["result"]["id"]
     environment = tool("workbench_get", {"entity": "environment", "id": environment_id})
     assert environment["data"]["variables"][0]["secret"] is True
-    assert "environment-test-secret" not in json.dumps(environment)
+    assert "environment-test-secret" in json.dumps(environment)
     follow_up = [
         ("collection", "create", None, {"name": "MCP folder", "parentID": collection_id}),
         ("automation", "create", None, {"name": "MCP automation", "collectionID": collection_id, "config": {"iterations": 2}}),
@@ -171,7 +197,7 @@ def exercise_mcp(root, target, stopped):
     assert tool("workbench_get", {"entity": "websocket", "id": socket_id})
     wait(lambda: statuses(tool, [deletion["id"]]))
     assert tool("workbench_list", {"entity": "websocket"})["items"] == []
-    print("Native MCP: all 7 configuration domains, approvals, redaction and local documentation passed")
+    print("Native MCP: all 7 configuration domains, approvals, raw values and local documentation passed")
 
 
 def statuses(tool, ids):

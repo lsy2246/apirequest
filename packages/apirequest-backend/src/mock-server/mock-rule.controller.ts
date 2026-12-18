@@ -1,3 +1,4 @@
+import { runtimeSelect, withProgress } from './mock-runtime';
 import {
   BadRequestException,
   Body,
@@ -77,12 +78,13 @@ export class MockRuleController {
         name: true,
         isActive: true,
         ruleSet: true,
+        runtime: { select: runtimeSelect },
       },
       orderBy: { createdOn: 'asc' },
     });
-    return servers.map(({ subdomain, ruleSet, ...server }) => ({
+    return servers.map(({ subdomain, ruleSet, runtime, ...server }) => ({
       ...server,
-      ...summarizeMockRules(ruleSet),
+      ...summarizeMockRules(withProgress(ruleSet, runtime)),
       url: `${base}/mock/${subdomain}`,
     }));
   }
@@ -94,9 +96,9 @@ export class MockRuleController {
   ) {
     this.owner(req);
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
-    if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name))
+    if (!name || /[\u0000-\u001f\u007f]/.test(name))
       throw new BadRequestException(
-        'Mock service name must contain 1 to 100 characters',
+        'Mock service name must be nonempty and free of control characters',
       );
     const kind = body.kind ?? 'collection';
     if (kind !== 'single' && kind !== 'collection')
@@ -182,7 +184,12 @@ export class MockRuleController {
     @Req() req: OwnerRequest,
     @Param('id') id: string,
     @Query('skip') skip?: string,
+    @Query('take') take?: string,
   ) {
+    if (take !== undefined) return this.rules.fullLogs(
+      id, this.owner(req), Math.max(0, Number.parseInt(skip ?? '0', 10) || 0),
+      Math.min(101, Math.max(1, Number.parseInt(take, 10) || 1)),
+    );
     return this.rules.logs(
       id,
       this.owner(req),

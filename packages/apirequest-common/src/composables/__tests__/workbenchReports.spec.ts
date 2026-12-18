@@ -38,7 +38,7 @@ beforeEach(() => {
   )
 })
 describe("durable automation reports", () => {
-  it("redacts environment values in existing and newly saved reports", async () => {
+  it("preserves original environment values on load and save for authorized report reads", async () => {
     const disk = new Map<string, WorkbenchReport>()
     const sensitive = report("1")
     sensitive.steps![0].testResults = {
@@ -76,18 +76,18 @@ describe("durable automation reports", () => {
         .additions[0]
     ).toMatchObject({
       key: "admin_token",
-      currentValue: "••••••",
-      initialValue: "••••••",
+      currentValue: "private-current-value",
+      initialValue: "private-initial-value",
     })
     expect(
       disk.get("1")?.steps![0].testResults?.envDiff.selected.additions[0]
         .currentValue
-    ).toBe("••••••")
+    ).toBe("private-current-value")
     await storage.add({ ...sensitive, id: "2" })
     expect(
       disk.get("2")?.steps![0].testResults?.envDiff.selected.additions[0]
         .currentValue
-    ).toBe("••••••")
+    ).toBe("private-current-value")
     expect(
       sensitive.steps![0].testResults?.envDiff.selected.additions[0]
         .currentValue

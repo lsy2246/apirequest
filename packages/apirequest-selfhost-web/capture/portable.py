@@ -54,7 +54,7 @@ def export_data(capture):
 
 
 def import_data(capture, items, dry_run=False):
-    if not isinstance(items, list) or len(items) > 20000 or len(json.dumps(items).encode()) > LIMIT:
+    if not isinstance(items, list) or len(json.dumps(items).encode()) > LIMIT:
         raise ValueError('invalid_target')
     rules = None
     sessions, seen = [], set()
@@ -99,7 +99,7 @@ def import_data(capture, items, dry_run=False):
             entry.update(paused=None, replayable=False, _indexed=True)
             entry.pop('sessionId', None)
             entries.append((entry, files))
-        sessions.append((dict(id=id, name=session['name'][:120], date=session.get('date', 0),
+        sessions.append((dict(id=id, name=session['name'], date=session.get('date', 0),
                               dropped=session.get('dropped', 0), active=False, count=len(entries),
                               bytes=sum(len(body) for _, files in entries for body in files.values())), entries))
     if dry_run:

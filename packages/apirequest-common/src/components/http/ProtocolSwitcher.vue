@@ -121,7 +121,6 @@
 </template>
 
 <script setup lang="ts">
-import { serviceLimits } from "~/helpers/service-limits"
 import {
   computed,
   nextTick,
@@ -291,7 +290,6 @@ watch([showSuggestions, scope], ([active, { parent, term }], _, onCleanup) => {
       if (!term) {
         if (!remoteFolderHasMore(id)) await ensureRemoteFolder(id)
       } else {
-        if (term.length > serviceLimits.value.searchQueryChars) return
         const rows = await searchRemoteRequests(term)
         if (!cancelled)
           remoteMatches.value = rows.filter((row) => row.collectionID === id)
@@ -344,7 +342,6 @@ const suggestions = computed(() => {
         Number(normalizeFolderPath(b.label) === text) -
         Number(normalizeFolderPath(a.label) === text)
     )
-    .slice(0, serviceLimits.value.pathSuggestions)
 })
 
 let navigation = 0

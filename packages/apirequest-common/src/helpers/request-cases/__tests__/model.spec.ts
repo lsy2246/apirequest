@@ -28,6 +28,16 @@ const response = {
 }
 
 describe("request case model", () => {
+  it("checks ordered SSE fields, typed data, comments, multiple lines and incomplete frames", () => {
+    const body = "\uFEFF: ping\r\nid: 12\r\nevent: token\r\ndata: {\"id\": 7,\r\ndata: \"text\":\"中\"}\r\n\r\n" +
+      "data: [DONE]\n\ndata: partial\n"
+    const fields = [["length", "2"], ["[0].event", "token"], ["[0].id", "12"], ["[0].json.id", "7"],
+      ["[0].json.text", "中"], ["[1].data", "[DONE]"], ["[1].id", "12"], ["[1].event", "message"]]
+    const results = evaluateAssertions(fields.map(([path,expected]) => assertion({ target: "sse", path, expected })), { ...response, body })
+    expect(results.filter(item => !item.passed)).toEqual([])
+    expect(evaluateAssertions([assertion({ target: "sse", path: "[1].data", expected: "partial" })],
+      { ...response, body })[0].passed).toBe(false)
+  })
   it("keeps the time limit optional and rejects invalid limits", () => {
     const entry = newRequestCase()
     expect(entry.timeoutMs).toBeUndefined()

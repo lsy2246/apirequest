@@ -1,5 +1,6 @@
 import { createServer, Server } from 'node:http';
 import express from 'express';
+import { MockServerController } from './mock-server.controller';
 import request from 'supertest';
 import { WebSocket } from 'ws';
 import { EMPTY } from 'rxjs';
@@ -23,6 +24,45 @@ const close = (server: Server) =>
     server.close(() => resolve());
   });
 describe('Mock network workflows', () => {
+  it('delays each event separately and cuts the stream inside a UTF-8 sequence', async () => {
+    const app = express();
+    const step = { action: 'sse', statusCode: 200, headers: {}, delayMs: 0, intervalMs: 5000,
+      eventDelaysMs: [0, 45], disconnectAfterBytes: 16, body: 'data: a\n\ndata: 中' };
+    const writtenAt: number[] = [];
+    const controller = new MockServerController({} as any, {
+      match: async () => ({ rule: { id: 'rule-stop' }, step, params: {} }),
+    } as any);
+    app.use((req, res) => {
+      Object.assign(req, { mockServerId: 'mock1', mockServer: { ruleSet: {}, subdomain: 'mock1' } });
+      const write = res.write.bind(res);
+      res.write = ((...args: any[]) => {
+        writtenAt.push(performance.now());
+        return write(...args);
+      }) as typeof res.write;
+      void controller.handleMockRequest(req, res);
+    });
+    const server = createServer(app);
+    const port = await listen(server);
+    try {
+      const response = await fetch('http://127.0.0.1:' + port + '/mock/mock1/events', {signal: AbortSignal.timeout(2500)});
+      const reader = response.body!.getReader();
+      const chunks: Buffer[] = [];
+      const consume = async () => {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return;
+          chunks.push(Buffer.from(value));
+        }
+      };
+      await expect(consume()).rejects.toThrow();
+      expect(Buffer.concat(chunks)).toEqual(Buffer.from('data: a\n\ndata: 中').subarray(0, 16));
+      // TCP can coalesce writes. Measure frame timing at the server.
+      expect(writtenAt).toHaveLength(2);
+      expect(writtenAt[1] - writtenAt[0]).toBeGreaterThanOrEqual(40);
+    } finally {
+      await close(server);
+    }
+  });
   it('forwards raw bytes, repeated query values and overrides without leaking hop headers', async () => {
     let received: any;
     const upstream = createServer((req, res) => {
@@ -299,6 +339,7 @@ describe('Mock network workflows', () => {
             },
           }),
           logRequest: recorded,
+          incrementHitCount:jest.fn(),
         } as any,
         {} as any,
         {

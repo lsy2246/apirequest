@@ -191,15 +191,10 @@ export class AutomationWebhookService {
     const before = channels.find((channel) => channel.id === id);
     if (id && !before)
       throw new NotFoundException('Notification channel not found');
-    if (!id && channels.length >= capacityLimit('notificationChannels'))
-      throw new BadRequestException(
-        `At most ${capacityLimit('notificationChannels')} notification channels are allowed`,
-      );
     const merged = { ...before, ...input };
     if (
       typeof merged.name !== 'string' ||
-      !merged.name.trim() ||
-      merged.name.trim().length > 100
+      !merged.name.trim()
     )
       throw new BadRequestException('Invalid notification channel name');
     if (merged.format !== 'json' && merged.format !== 'feishu')
@@ -437,8 +432,7 @@ export class AutomationWebhookService {
       input.webhook,
     );
     const parsed = AutomationWebhookReportSchema.safeParse(input.report);
-    if (!parsed.success || !options.success || !options.data?.enabled ||
-      (options.data.channelIDs?.length ?? 0) > capacityLimit('notificationChannels'))
+    if (!parsed.success || !options.success || !options.data?.enabled)
       throw new BadRequestException('Invalid completed automation report');
     const report = parsed.data;
     const existing = await this.prisma.workbenchConfig.findFirst({

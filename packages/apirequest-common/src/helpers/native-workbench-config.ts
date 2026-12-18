@@ -45,6 +45,7 @@ import { getDefaultRESTRequest } from "~/helpers/rest/default"
 import { restCollectionStore, setRESTCollections } from "~/newstore/collections"
 import {
   deleteEnvironment,
+  setGlobalEnvVariables,
   environmentsStore,
   updateEnvironment,
   appendEnvironments,
@@ -72,7 +73,7 @@ type Change = {
 }
 type WorkbenchRequest = HoppRESTRequest | HoppGQLRequest
 
-const text = z.string().trim().min(1).max(300)
+const text = z.string().trim().min(1)
 const reference = z.string().min(1).max(256)
 const variable = z
   .object({
@@ -90,7 +91,11 @@ const header = z
     description: z.string().default(""),
   })
   .strict()
-const count = (min: number, max: number) => z.number().int().min(min).max(max)
+const count = (key: keyof typeof LOAD_TEST_LIMITS) =>
+  z.number().int().positive().safe().refine(n =>
+    (key !== "durationSeconds" || Number.isSafeInteger(n * 1000)) &&
+    (!LOAD_TEST_LIMITS[key] || n <= LOAD_TEST_LIMITS[key])
+  )
 const shape = {
   collection: z
     .object({
@@ -98,6 +103,10 @@ const shape = {
       parentID: reference.optional(),
       description: z.string().nullable().optional(),
       headers: z.array(header).optional(),
+      variables:z.array(variable).optional(),
+      auth:z.record(z.unknown()).optional(),
+      preRequestScript:z.string().optional(),
+      testScript:z.string().optional(),
     })
     .strict(),
   request: z
@@ -117,13 +126,19 @@ const shape = {
       body: z.unknown().optional(),
       auth: z.unknown().optional(),
       params: z.array(header).optional(),
+      requestVariables:z.array(z.unknown()).optional(),
+      responses:z.record(z.unknown()).optional(),
+      designEnvironmentID:z.string().nullable().optional(),
+      designVariables:z.array(z.unknown()).optional(),
+      curlOptions:z.record(z.unknown()).optional(),
+      queryEncoding:z.unknown().optional(),
       preRequestScript: z.string().optional(),
       testScript: z.string().optional(),
       description: z.string().nullable().optional(),
     })
     .strict(),
   environment: z
-    .object({ name: text, variables: z.array(variable).max(500).optional() })
+    .object({ name: text, variables: z.array(variable).optional() })
     .strict(),
   documentation: z
     .object({
@@ -149,10 +164,10 @@ const shape = {
       config: z
         .object({
           mode: z.enum(["requests", "duration"]),
-          concurrency: count(1, LOAD_TEST_LIMITS.concurrency),
-          requests: count(1, LOAD_TEST_LIMITS.requests),
-          durationSeconds: count(1, LOAD_TEST_LIMITS.durationSeconds),
-          timeoutMs: count(1, LOAD_TEST_LIMITS.timeoutMs),
+          concurrency: count("concurrency"),
+          requests: count("requests"),
+          durationSeconds: count("durationSeconds"),
+          timeoutMs: count("timeoutMs"),
         })
         .partial()
         .strict()
@@ -166,7 +181,7 @@ const shape = {
         .string()
         .url()
         .regex(/^wss?:\/\//i),
-      protocols: z.array(z.string()).max(50).optional(),
+      protocols: z.array(z.string()).optional(),
     })
     .strict(),
 }
@@ -303,7 +318,7 @@ export const nativeGuide = {
   fieldGuide: {
     request: "Full saved REST or GraphQL request, including headers, params, requestVariables, body, scripts, responses with originalRequest, designEnvironmentID, designVariables, curlOptions, queryEncoding and GraphQL auth.",
     collection: "Directory properties, variables, headers, scripts and immediate children. Request content requires request access.",
-    environment: "Variables include initialValue, currentValue and secret. Global is read-only.",
+    environment: "Variables include initialValue, currentValue and secret. Global accepts variable updates.",
     documentation: "Saved document, publicationHTML, publication, options and revision contents when published.",
   },
   fields: Object.fromEntries(
@@ -409,6 +424,13 @@ function requestValue(
 export async function prepareChange(change: Change, before?: Config): Promise<Config | undefined> {
   if (change.operation !== "create" && !before)
     throw new Error("Configuration does not exist")
+  if (change.entity==="environment" && change.id==="Global") {
+    const patch=z.object({variables:z.array(z.unknown())}).strict().parse(change.data)
+    if (change.operation!=="update")
+      throw new Error("Global only accepts variable updates")
+    const environment=Environment.parse({id:"Global",name:"Global",variables:patch.variables})
+    return {...environment,isGlobal:true}
+  }
   if (change.operation === "delete") return undefined
   if (change.entity === "documentation" && before?.publication)
     throw new Error("Use Documentation Management to update the published scope")
@@ -783,7 +805,10 @@ export async function applyConfig(
       })
       if (!parsed.success) throw new Error("Invalid environment fields")
       if (after.variables) populateLocalStoresFromVariables(id, variables)
-      if (index === -1) appendEnvironments([parsed.data])
+      if (id === "Global") {
+        setGlobalEnvVariables({variables:parsed.data.variables})
+        await writeLocal(STORE_KEYS.GLOBAL_ENV, environmentsStore.value.globals)
+      } else if (index === -1) appendEnvironments([parsed.data])
       else updateEnvironment(index, parsed.data)
     }
     await Promise.all([

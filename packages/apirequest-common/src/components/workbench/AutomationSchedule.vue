@@ -60,12 +60,6 @@
             {{ catalogBrowseError }}
           </p>
           <p
-            v-if="!catalogSearching && catalogTruncated"
-            class="mt-2 text-sm text-secondaryLight"
-          >
-            {{ t("automation_cases.refine_search", { count: serviceLimits.caseSearchResults }) }}
-          </p>
-          <p
             v-if="missingSelectedCases.length"
             role="alert"
             class="mt-2 text-sm text-red-500"
@@ -116,7 +110,7 @@
                   type="number"
                   class="input w-full"
                   min="1"
-                  :max="automationLimits.iterations"
+                  :max="automationLimits.iterations || undefined"
                   step="1"
                   required
                 />
@@ -209,7 +203,6 @@
               type="number"
               class="input w-full"
               min="1"
-              :max="serviceLimits.scheduleIntervalMinutes"
               required
             />
           </label>
@@ -295,6 +288,7 @@ import {
 } from "~/helpers/request-cases/automation"
 import {
   AutomationConfigSchema,
+  validScheduleInterval,
   getAutomationConfig,
   type HoppCollection,
 } from "@apirequest/data"
@@ -334,7 +328,10 @@ const emit = defineEmits<{ (e: "close"): void; (e: "saved"): void }>()
 const plan = shallowRef(props.plan)
 const t = useI18n()
 const schedulingAvailable = workbenchSchedulesAvailable()
-const automationLimits = ref({ iterations: 1000, delay: 60000 })
+const automationLimits = ref({
+  iterations: serviceLimits.value.automationMaxIterations,
+  delay: serviceLimits.value.automationMaxDelaySeconds * 1000,
+})
 onMounted(() => {
   if (!schedulingAvailable) return
   void readServiceCapacity()
@@ -362,7 +359,6 @@ const catalogError = ref("")
 const catalogBrowseError = ref("")
 const catalogSearch = ref("")
 const catalogSearching = ref(false)
-const catalogTruncated = ref(false)
 const loadedFolders = shallowRef(new Set<string>())
 const loadedRequests = shallowRef(new Set<string>())
 const loadingFolders = ref(new Set<string>())
@@ -507,19 +503,17 @@ async function selectCaseGroup(group: AutomationCaseGroup) {
 }
 watch(catalogSearch, (query, _, onCleanup) => {
   catalogBrowseError.value = ""
-  catalogTruncated.value = false
   catalogSearching.value = false
-  if (!query || query.length > serviceLimits.value.searchQueryChars) return
+  if (!query) return
   catalogSearching.value = true
   const searchController = new AbortController()
   const timer = setTimeout(async () => {
     try {
-      const result = await readCatalog(
+      await readCatalog(
         [],
         { type: "search", query },
         searchController.signal
       )
-      if (result) catalogTruncated.value = result.truncated === true
     } catch (cause) {
       if (!searchController.signal.aborted)
         catalogBrowseError.value = (cause as Error).message
@@ -669,9 +663,7 @@ const timezone = ref(
 )
 const draftRule = computed<AutomationScheduleRule | null>(() => {
   if (draftType.value === "interval") {
-    return Number.isSafeInteger(minutes.value) &&
-      minutes.value >= 1 &&
-      minutes.value <= serviceLimits.value.scheduleIntervalMinutes
+    return validScheduleInterval(minutes.value)
       ? { type: "interval", minutes: minutes.value }
       : (rule.value ?? null)
   }

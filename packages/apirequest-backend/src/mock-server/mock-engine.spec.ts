@@ -1,17 +1,30 @@
+import { validateSync } from 'class-validator';
+import { CreateMockServerInput, UpdateMockServerInput } from './mock-server.model';
 import { ConfigService } from '@nestjs/config';
 import { CapacityService } from 'src/capacity/capacity.service';
 import { mockRequestHeaders } from './mock-headers';
 import { gzipSync } from 'node:zlib';
 import {
+  compileMock,
+  prepareMock,
   parseMockRules,
   normalizeIncoming,
   explainMock,
-  advanceMock,
+  type Progress,
   renderStep,
   ruleFromLog,
   parseOptions,
   compareMockValue,
 } from './mock-engine';
+function applyTestSelection(
+  state: Progress,
+  selected: NonNullable<ReturnType<typeof explainMock>['selection']>,
+) {
+  state.hits[selected.hitKey] = selected.hit;
+  const next = selected.rule.scenario?.nextState;
+  if (next) (state.states ??= {})[selected.stateKey] = next;
+}
+
 const make = (id = 'rule-0001', patch: any = {}) => ({
   id,
   name: id,
@@ -33,6 +46,39 @@ const make = (id = 'rule-0001', patch: any = {}) => ({
   ],
   ...patch,
 });
+it('accepts long multilingual Mock display names on create and update', () => {
+  for (const Input of [CreateMockServerInput, UpdateMockServerInput]) {
+    const invalid = (name: string) =>
+      validateSync(Object.assign(new Input(), { name })).some((issue) => issue.property === 'name');
+    expect(invalid('个人接口 / 🧪'.repeat(100))).toBe(false);
+    expect(invalid('  ')).toBe(true);
+    expect(invalid('line\nbreak')).toBe(true);
+  }
+});
+it('supports more than 50 SSE events and 10000 repeats without losing integer precision', () => {
+  const rule = make('rule-long', {
+    scenario: { name: '场景'.repeat(150), requiredState: 'STARTED', nextState: '完成'.repeat(150) },
+  });
+  const step = rule.steps[0];
+  step.action = 'sse';
+  step.times = 10001;
+  step.body = 'data: test\n\n'.repeat(51);
+  expect(parseMockRules([rule])[0].steps[0].times).toBe(10001);
+  step.times = 0;
+  expect(() => parseMockRules([rule])).toThrow('times');
+  step.times = Number.MAX_SAFE_INTEGER;
+  rule.steps.push({ ...step, times: 1 });
+  expect(() => parseMockRules([rule])).toThrow('times');
+});
+it('accepts long names and more than 50 cookies while validating every cookie', () => {
+  const rule = make('rule-001', { name: '名'.repeat(150) });
+  const cookies = Array.from({ length: 51 }, (_, i) => 'k' + i + '=v');
+  rule.steps[0].cookies = cookies;
+  expect(parseMockRules([rule])[0].steps[0].cookies).toHaveLength(51);
+  cookies.push('invalid');
+  expect(() => parseMockRules([rule])).toThrow();
+});
+
 const state = (rules: any[]) => ({
   revision: 0,
   rules: parseMockRules(rules),
@@ -47,6 +93,44 @@ const request = (patch: any = {}) =>
     ...patch,
   });
 describe('Mock workflows', () => {
+  it('isolates polling steps and shared scenarios by both task and test batch', () => {
+    const s = state([
+      make('rule-open', {
+        path: '/tasks/:taskId',
+        scenario: { name: 'order', requiredState: '', nextState: 'ready' },
+        steps: [202, 200].map(statusCode => ({ ...make().steps[0], statusCode })),
+      }),
+      make('rule-read', {
+        path: '/result', taskKey: 'query.job',
+        scenario: { name: 'order', requiredState: 'ready', nextState: '' },
+      }),
+    ]);
+    const call = (path: string, batch: string) => {
+      const selected = explainMock(s, request({ path, headers: { 'X-Batch-ID': batch } })).selection;
+      if (selected) applyTestSelection(s, selected);
+      return selected?.step.statusCode;
+    };
+    expect(call('/tasks/1', 'a')).toBe(202);
+    expect(call('/result?job=1', 'b')).toBeUndefined();
+    expect(call('/result?job=1', 'a')).toBe(200);
+    expect(call('/result?job=2', 'a')).toBeUndefined();
+    expect(call('/tasks/2', 'a')).toBe(202);
+    expect(call('/tasks/1', 'b')).toBe(202);
+    expect(call('/tasks/1', 'a')).toBe(200);
+    expect(call('/result', 'a')).toBeUndefined();
+  });
+
+  it('validates per-event timing, total duration and byte offset', () => {
+    const parse = (delays: number[], offset = 0) => state([make('rule-0001', {
+      steps: [{ ...make().steps[0], action: 'sse', body: 'data: a\n\ndata: 中',
+        eventDelaysMs: delays, disconnectAfterBytes: offset }],
+    })]);
+    expect(parse([0, 15], 16).rules[0].steps[0].disconnectAfterBytes).toBe(16);
+    expect(() => parse([10])).toThrow();
+    expect(() => parse([60000, 1])).toThrow();
+    expect(() => parse([-1, 0])).toThrow();
+    expect(() => parse([0, 0], -1)).toThrow();
+  });
   it('evaluates full regex inputs within 64 KiB and explains an oversized condition', () => {
     const s = state([make('rule-0001', {
       conditions: [{ source: 'body', key: 'value', operator: 'regex', value: 'A$' }],
@@ -151,7 +235,7 @@ describe('Mock workflows', () => {
     ]);
     expect(explainMock(s, request()).selection).toBeNull();
     const login = explainMock(s, request({ path: '/login' })).selection!;
-    advanceMock(s, login);
+    applyTestSelection(s, login);
     expect(explainMock(s, request()).selection?.rule.id).toBe('rule-0002');
     expect(
       explainMock(s, request({ path: '/login' })).trace[0].reasons.map(
@@ -186,7 +270,7 @@ describe('Mock workflows', () => {
     for (let i = 0; i < 6; i++) {
       const selected = explainMock(s, request()).selection!;
       statuses.push(selected.step.statusCode);
-      advanceMock(s, selected);
+      applyTestSelection(s, selected);
     }
     expect(statuses).toEqual([503, 503, 200, 503, 503, 200]);
   });
@@ -330,5 +414,58 @@ describe('Mock workflows', () => {
     expect(() =>
       ruleFromLog({ ...record, mockMatch: { bodyTruncated: true } }),
     ).toThrow();
+  });
+});
+
+describe('compiled Mock routes', () => {
+  it('merges ANY, template, exact and wildcard routes in original priority order', () => {
+    const mock = state([
+      make('template', {
+        method: 'ANY',
+        priority: 5,
+        exhausted: 'fallthrough',
+      }),
+      make('wildcard', { path: '/users/*', pathMode: 'glob', priority: 5 }),
+      make('specific', { path: '/users/10', pathMode: 'exact', priority: 5 }),
+      make('regex-any', {
+        method: 'ANY',
+        path: '^/users/10$',
+        pathMode: 'regex',
+      }),
+      make('disabled', { priority: 10, enabled: false }),
+    ]);
+    const plan = compileMock(mock.rules);
+    const first = prepareMock(plan, request());
+    expect(first.select(mock).rule.id).toBe('template');
+    applyTestSelection(mock, first.select(mock));
+    const next = prepareMock(plan, request());
+    expect(next.select(mock).rule.id).toBe('wildcard');
+    expect(next.trace(mock).map((r) => r.reasons[0]?.code)).toEqual([
+      'disabled',
+      'exhausted',
+      undefined,
+      'shadowed',
+      'shadowed',
+    ]);
+  });
+  it('defers irrelevant conditions until the full trace and keeps later scoped tasks matchable', () => {
+    const mock = state([
+      make('rule-one'),
+      make('rule-two', {
+        path: '/unused',
+        conditions: [{ source: 'body', key: 'expensive', value: 'yes' }],
+      }),
+    ]);
+    mock.hits = Object.fromEntries(
+      Array.from({ length: 4096 }, (_, i) => ['rule-one|' + i, 1]),
+    );
+    const read = jest.fn(() => 'yes');
+    const req = request({ headers: { 'x-task-id': 'new' } });
+    req.body = Object.defineProperty({}, 'expensive', { get: read });
+    const prepared = prepareMock(compileMock(mock.rules), req);
+    expect(prepared.select(mock).rule.id).toBe('rule-one');
+    expect(read).not.toHaveBeenCalled();
+    expect(prepared.trace(mock)).toHaveLength(2);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

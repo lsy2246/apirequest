@@ -49,6 +49,11 @@ export class WorkbenchCloudSync {
     return this.prisma.workbenchConfig.findFirst({ where: { ownerUid: uid, kind } });
   }
 
+  async configuration(uid:string) {
+    const row=await this.read(uid);
+    return {...(row ? decode(row.value) : {auto:false}), running:this.running};
+  }
+
   async status(uid: string) {
     const row = await this.read(uid);
     return row ? { ...info(decode(row.value)), running: this.running } : { auto: false, running: false };

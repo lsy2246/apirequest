@@ -218,7 +218,7 @@ export class WorkbenchHistoryResultsService {
     ) throw new BadRequestException('Invalid history cursor');
 
     const search = typeof options.search === 'string'
-      ? options.search.trim().toLowerCase().slice(0, 500)
+      ? options.search.trim().toLowerCase()
       : '';
     const limit = capacityLimit('historyPageSize');
     const rows = await this.prisma.$queryRaw<{

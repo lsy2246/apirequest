@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core"
 import { isEqual } from "lodash-es"
 import {
   mcpCaptureRecord,
@@ -35,6 +36,7 @@ function pathID(id?: string) {
 
 const capture = <T>(action: string, input?: object) =>
   captureWorkbenchAPI<T>(`/${action}`, input)
+const channels = () => invoke<Config[]>("workbench_notification", {operation:"channel_configs"})
 const sessions = () => capture<Config[]>("archive_list")
 const captureSession = async (scope?: string) =>
   scope ?? (await capture<{ archiveID?: string }>("status")).archiveID
@@ -70,6 +72,11 @@ export async function getNativeMcpResource(
 ): Promise<Config> {
   assertAvailable(kind)
   switch (kind) {
+    case "notification_channel": {
+      const channel = (await channels()).find(row => row.id === id)
+      if (channel) return channel
+      break
+    }
     case "mock": {
       const server = (await mockServers()).find((entry) => entry.id === id)
       if (server) return readMock(server)
@@ -157,6 +164,9 @@ export async function listNativeMcpResources(
   assertAvailable(kind)
   let rows: Row[]
   switch (kind) {
+    case "notification_channel":
+      rows = await channels()
+      break
     case "history":
       return nativeHistory({ type: "mcp_entries", limit, offset })
     case "mock": {
@@ -215,7 +225,9 @@ export async function listNativeMcpResources(
             getNativeMcpResource(kind, String(row.id), session)
           )
         ),
-        nextOffset: limit + offset < result.total ? limit + offset : null,
+        nextOffset: result.entries.length && offset + result.entries.length < result.total
+            ? offset + result.entries.length
+            : null,
       }
     }
     case "automation_report":
@@ -280,6 +292,8 @@ export async function applyNativeMcpResource(
   const { entity, id, operation } = change
   const data = after ?? { id }
   switch (entity) {
+    case "notification_channel":
+      return invoke("workbench_notification", {operation:"save",id,input:change.data})
     case "mock":
       if (operation === "create")
         return mockRuleAPI<{ id: string }>("", change.data)

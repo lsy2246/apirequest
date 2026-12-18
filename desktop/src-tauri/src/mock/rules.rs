@@ -37,18 +37,212 @@ fn entry(namespace: &str, key: &str, value: Value) -> StoreEntry {
         value,
     }
 }
+pub(super) struct LiveRules {
+    config: Value,
+    plan: Vec<CompiledRule>,
+    progress: std::sync::RwLock<Value>,
+    locks: Mutex<std::collections::HashMap<String, std::sync::Weak<Mutex<()>>>>,
+}
+
+fn progress_namespace(id: &str) -> String {
+    format!("mock-progress-{id}")
+}
+fn progress_entry(id: &str, kind: &str, key: &str, value: &Value) -> StoreEntry {
+    use sha2::{Digest, Sha256};
+    let digest = format!("{:x}", Sha256::digest(format!("{kind}:{key}").as_bytes()));
+    entry(
+        &progress_namespace(id),
+        &digest,
+        json!({"kind":kind,"key":key,"value":value}),
+    )
+}
+fn progress_rows(service: &MockService, id: &str) -> CommandResult<Vec<Value>> {
+    service
+        .workspace
+        .store_page_without("local", &progress_namespace(id), 0, i64::MAX as usize, &[])
+        .map_err(|e| e.to_string())
+}
+// Management operations already hold changes.write(). Replace config and
+// counters in one SQLite transaction, including both sides of a rule move.
 fn batch(
     service: &MockService,
-    entries: Vec<StoreEntry>,
-    remove: Vec<(String, String, String)>,
+    mut entries: Vec<StoreEntry>,
+    mut remove: Vec<(String, String, String)>,
 ) -> CommandResult<()> {
+    let mut changed: Vec<_> = remove
+        .iter()
+        .filter(|(_, ns, _)| ns == "mock-rules")
+        .map(|(_, _, key)| key.clone())
+        .collect();
+    let mut runtime = Vec::new();
+    for item in entries
+        .iter_mut()
+        .filter(|item| item.namespace == "mock-rules")
+    {
+        changed.push(item.key.clone());
+        for kind in ["hits", "states"] {
+            if let Some(values) = item.value.as_object_mut().and_then(|o| o.remove(kind)) {
+                for (key, value) in values.as_object().into_iter().flatten() {
+                    runtime.push(progress_entry(&item.key, kind, key, value));
+                }
+            }
+        }
+    }
+    if !changed.is_empty() {
+        let keep: std::collections::HashSet<_> =
+            runtime.iter().map(|r| (&r.namespace, &r.key)).collect();
+        for id in changed {
+            service.plans.lock().map_err(|e| e.to_string())?.remove(&id);
+            for row in progress_rows(service, &id)? {
+                let old = progress_entry(&id, text(&row, "kind"), text(&row, "key"), &row["value"]);
+                if !keep.contains(&(&old.namespace, &old.key)) {
+                    remove.push((old.scope, old.namespace, old.key));
+                }
+            }
+        }
+    }
+    entries.extend(runtime);
     service
         .workspace
         .store_batch(&entries, &remove)
         .map_err(|e| e.to_string())
 }
+
 fn state(service: &MockService, id: &str) -> CommandResult<Value> {
-    read::<Value>(&service.workspace, "mock-rules", id)?.ok_or("Mock service not found".into())
+    let mut state =
+        read::<Value>(&service.workspace, "mock-rules", id)?.ok_or("Mock service not found")?;
+    state["hits"] = json!({});
+    state["states"] = json!({});
+    for row in progress_rows(service, id)? {
+        state[text(&row, "kind")][text(&row, "key")] = row["value"].clone();
+    }
+    Ok(state)
+}
+
+fn live_rules(service: &MockService, id: &str) -> CommandResult<Arc<LiveRules>> {
+    if let Some(plan) = service
+        .plans
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(id)
+        .cloned()
+    {
+        return Ok(plan);
+    }
+    let mut config = state(service, id)?;
+    let plan = compile(&config);
+    let progress = std::sync::RwLock::new(
+        json!({"hits":config["hits"].take(),"states":config["states"].take()}),
+    );
+    let mut cache = service.plans.lock().map_err(|e| e.to_string())?;
+    Ok(cache
+        .entry(id.to_owned())
+        .or_insert_with(|| {
+            Arc::new(LiveRules {
+                config,
+                plan,
+                progress,
+                locks: Mutex::default(),
+            })
+        })
+        .clone())
+}
+
+fn match_live(service: &MockService, id: &str, request: &Value) -> CommandResult<(Value, Value)> {
+    let start = Instant::now();
+    let guard = service.changes.read().map_err(|e| e.to_string())?;
+    if !service
+        .servers()?
+        .iter()
+        .any(|s| s.id == id && s.is_active && s.collection_id.is_empty())
+    {
+        return Err("Mock server stopped".into());
+    }
+    let live = live_rules(service, id)?;
+    // Expensive conditions run concurrently. SQLite has a single writer.
+    let config_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let rows = prepare(&live.config, &live.plan, request);
+    let mut dependencies = std::collections::BTreeSet::new();
+    let mut candidates = Vec::new();
+    let mut keys = Vec::new();
+    let mut guaranteed = false;
+    for row in &rows {
+        if !guaranteed && row.eligible(request["protocol"] == "websocket") {
+            row.dependencies(&mut dependencies);
+            candidates.push(row);
+            keys.push(row);
+            guaranteed = row.guaranteed();
+        } else if row.needs_snapshot() {
+            keys.push(row);
+        }
+    }
+    let prepared = Instant::now();
+    let waited;
+    let (before, mut result) = {
+        // BTreeSet enforces the same lock order for overlapping scenarios.
+        // Never keep the registry or progress map locked across SQLite I/O.
+        let locks: Vec<_> = {
+            let mut registry = live.locks.lock().map_err(|e| e.to_string())?;
+            registry.retain(|_, weak| weak.strong_count() > 0);
+            dependencies
+                .into_iter()
+                .map(|key| {
+                    let weak = registry.entry(key).or_default();
+                    weak.upgrade().unwrap_or_else(|| {
+                        let lock = Arc::new(Mutex::new(()));
+                        *weak = Arc::downgrade(&lock);
+                        lock
+                    })
+                })
+                .collect()
+        };
+        let _held = locks
+            .iter()
+            .map(|lock| lock.lock().map_err(|e| e.to_string()))
+            .collect::<CommandResult<Vec<_>>>()?;
+        waited = prepared.elapsed().as_secs_f64() * 1000.0;
+        let before = {
+            let current = live.progress.read().map_err(|e| e.to_string())?;
+            snapshot(&keys, &current)
+        };
+        let result = decide(candidates.iter().copied(), &before, request, false);
+        let selection = &result["selection"];
+        if !selection.is_null() {
+            let mut writes = vec![progress_entry(
+                id,
+                "hits",
+                text(selection, "hitKey"),
+                &selection["hit"],
+            )];
+            let scenario = &selection["rule"]["scenario"];
+            if !text(scenario, "nextState").is_empty() {
+                writes.push(progress_entry(
+                    id,
+                    "states",
+                    text(selection, "stateKey"),
+                    &scenario["nextState"],
+                ));
+            }
+            service
+                .workspace
+                .store_batch(&writes, &[])
+                .map_err(|e| e.to_string())?;
+            let mut current = live.progress.write().map_err(|e| e.to_string())?;
+            advance(&mut current, selection);
+        }
+        (before, result)
+    };
+    drop(guard);
+    let trace_start = Instant::now();
+    result["trace"] = decide(rows.iter(), &before, request, true)["trace"].take();
+    result["metrics"] = json!({
+        "rules":rows.len(),"candidates":candidates.len(),"configMs":config_ms,
+        "prepareMs":prepared.duration_since(start).as_secs_f64()*1000.0-config_ms,
+        "lockWaitMs":waited,
+        "allocateMs":trace_start.duration_since(prepared).as_secs_f64()*1000.0,
+        "traceMs":trace_start.elapsed().as_secs_f64()*1000.0
+    });
+    Ok((json!({"options":live.config["options"]}), result))
 }
 fn server_view(service: &MockService, server: &Server, state: &Value) -> CommandResult<Value> {
     let mut view = summary(state);
@@ -66,7 +260,7 @@ fn namespace(id: &str) -> String {
     format!("mock-traffic-{id}")
 }
 fn record(service: &MockService, id: &str, mut log: Value) -> CommandResult<()> {
-    let _guard = service.changes.lock().map_err(|e| e.to_string())?;
+    let _guard = service.changes.read().map_err(|e| e.to_string())?;
     if !service.servers()?.iter().any(|server| server.id == id) {
         return Ok(());
     }
@@ -201,7 +395,16 @@ impl MockService {
             .split('/')
             .filter(|v| !v.is_empty())
             .collect();
-        let _lock = self.changes.lock().map_err(|e| e.to_string())?;
+        let _read = if write_request {
+            None
+        } else {
+            Some(self.changes.read().map_err(|e| e.to_string())?)
+        };
+        let _lock = if write_request {
+            Some(self.changes.write().map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
         let mut servers = self.servers()?;
         if parts.as_slice() == ["inspect"] && write_request {
             let current =
@@ -231,7 +434,7 @@ impl MockService {
                 ));
             }
             let name = text(&data, "name").trim();
-            if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
+            if name.is_empty() || name.chars().any(char::is_control) {
                 return Err(bad("name"));
             }
             let kind = if data["kind"].is_null() {
@@ -294,7 +497,8 @@ impl MockService {
             if !write_request {
                 if url.query() == Some("full") {
                     let mut full = json!(servers[index]);
-                    if let (Some(fields), Some(state)) = (full.as_object_mut(), current.as_object()) {
+                    if let (Some(fields), Some(state)) = (full.as_object_mut(), current.as_object())
+                    {
                         fields.extend(state.clone());
                     }
                     return Ok(full);
@@ -322,8 +526,10 @@ impl MockService {
                     old["enabled"] = json!(true);
                     new["enabled"] = json!(true);
                     if old == new {
-                        if let Some(hit) = current["hits"].get(text(rule, "id")) {
-                            hits[text(rule, "id")] = hit.clone()
+                        for (key, hit) in current["hits"].as_object().into_iter().flatten() {
+                            if key.split('|').next() == rule["id"].as_str() {
+                                hits[key] = hit.clone();
+                            }
                         }
                     }
                 }
@@ -354,7 +560,7 @@ impl MockService {
                 current["hits"]
                     .as_object_mut()
                     .unwrap()
-                    .remove(text(&data, "ruleID"));
+                    .retain(|key, _| key.split('|').next() != data["ruleID"].as_str());
             } else {
                 current["hits"] = json!({});
                 current["states"] = json!({})
@@ -367,7 +573,7 @@ impl MockService {
                 return Err("Mock settings changed. Refresh before saving.".into());
             }
             let name = text(&data, "name").trim();
-            if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
+            if name.is_empty() || name.chars().any(char::is_control) {
                 return Err(bad("name"));
             }
             let active = data["isActive"].as_bool().ok_or_else(|| bad("status"))?;
@@ -418,22 +624,24 @@ impl MockService {
                     .map_err(|err| err.to_string())?;
                 return Ok(Value::Array(rows));
             }
-            return Ok(json!(records(self, id, skip, 26)?
-                .iter()
-                .map(|log| json!({
-                    "id": log["id"],
-                    "requestMethod": log["requestMethod"],
-                    "requestPath": log["requestPath"],
-                    "responseStatus": log["responseStatus"],
-                    "responseTime": log["responseTime"],
-                    "executedAt": log["executedAt"],
-                    "mockMatch": {
-                        "name": log["mockMatch"]["name"],
-                        "upstream": log["mockMatch"]["upstream"],
-                        "recorded": log["mockMatch"]["recorded"],
-                    },
-                }))
-                .collect::<Vec<_>>()));
+            return Ok(json!(
+                records(self, id, skip, 26)?
+                    .iter()
+                    .map(|log| json!({
+                        "id": log["id"],
+                        "requestMethod": log["requestMethod"],
+                        "requestPath": log["requestPath"],
+                        "responseStatus": log["responseStatus"],
+                        "responseTime": log["responseTime"],
+                        "executedAt": log["executedAt"],
+                        "mockMatch": {
+                            "name": log["mockMatch"]["name"],
+                            "upstream": log["mockMatch"]["upstream"],
+                            "recorded": log["mockMatch"]["recorded"],
+                        },
+                    }))
+                    .collect::<Vec<_>>()
+            ));
         } else if action == "move" && write_request {
             if current["revision"] != data["revision"] {
                 return Err("Mock rules changed. Refresh before moving.".into());
@@ -446,7 +654,13 @@ impl MockService {
                 .position(|r| r["id"] == rule_id)
                 .ok_or("Mock rule not found")?;
             let mut rule = current["rules"][rule_index].clone();
-            let hit = current["hits"][rule_id].as_u64().unwrap_or(0);
+            let hits: Vec<_> = current["hits"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(key, _)| key.split('|').next() == Some(rule_id))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
             for step in rule["steps"].as_array_mut().unwrap() {
                 if step["delayMs"].is_null() {
                     step["delayMs"] = json!(servers[index].delay_in_ms)
@@ -472,7 +686,10 @@ impl MockService {
             }
             target_rules.push(rule.clone());
             target["rules"] = parse_rules(&target["rules"])?;
-            target["hits"][rule_id] = json!(hit);
+            for (key, value) in hits {
+                target["hits"][&key] = value;
+                current["hits"].as_object_mut().unwrap().remove(&key);
+            }
             target["revision"] = json!(number(&target, "revision", 0) + 1);
             let destination = if target_id.is_empty() {
                 let mut server = servers[index].clone();
@@ -489,7 +706,6 @@ impl MockService {
                 target_id.to_owned()
             };
             current["rules"].as_array_mut().unwrap().remove(rule_index);
-            current["hits"].as_object_mut().unwrap().remove(rule_id);
             current["revision"] = json!(number(&current, "revision", 0) + 1);
             let mut remove = Vec::new();
             if current["kind"] == "single" {
@@ -509,7 +725,7 @@ impl MockService {
         } else {
             return Err("Unknown Mock operation".into());
         }
-        write(&self.workspace, "mock-rules", id, current.clone())?;
+        batch(self, vec![entry("mock-rules", id, current.clone())], vec![])?;
         crate::realtime::notify("mock");
         Ok(current)
     }
@@ -781,23 +997,7 @@ pub(super) async fn respond(
         Ok(r) => r,
         Err(_) => return plain(StatusCode::BAD_REQUEST, "Invalid Mock request"),
     };
-    let result = (|| -> CommandResult<(Value, Value)> {
-        let _guard = service.changes.lock().map_err(|e| e.to_string())?;
-        let active = service
-            .servers()?
-            .into_iter()
-            .any(|s| s.id == server.id && s.is_active);
-        if !active {
-            return Err("Mock server stopped".into());
-        }
-        let mut state = state(service, &server.id)?;
-        let result = explain(&state, &request);
-        if !result["selection"].is_null() {
-            advance(&mut state, &result["selection"]);
-            write(&service.workspace, "mock-rules", &server.id, state.clone())?;
-        }
-        Ok((state, result))
-    })();
+    let result = match_live(service, &server.id, &request);
     let (state, result) = match result {
         Ok(value) => value,
         Err(_) => {
@@ -827,9 +1027,10 @@ pub(super) async fn respond(
     let mut meta = if selection.is_null() {
         json!({"unmatched":true})
     } else {
-        json!({"ruleID":selection["rule"]["id"],"name":selection["rule"]["name"],"hit":selection["hit"],"step":selection["stepNumber"],"action":original_action})
+        json!({"ruleID":selection["rule"]["id"],"name":selection["rule"]["name"],"hit":selection["hit"],"taskId":selection["taskId"],"step":selection["stepNumber"],"action":original_action})
     };
     meta["trace"] = result["trace"].clone();
+    meta["metrics"] = result["metrics"].clone();
     meta["rawRequestBase64"] = json!(B64.encode(&body));
     let mut log = json!({"requestMethod":method,"requestPath":path,"requestHeaders":headers,"requestBody":request["body"],"requestQuery":request["query"],"responseStatus":0,"responseHeaders":{},"responseBody":null,"responseTime":0,"executedAt":executed,"mockMatch":meta});
     let delay = step["delayMs"]
@@ -1241,32 +1442,46 @@ pub(super) async fn respond(
         log["responseHeaders"] = header_values(response.headers());
         let service = service.clone();
         tokio::spawn(async move {
-            let mut sent = String::new();
+            let mut sent = Vec::new();
             let mut incomplete = false;
+            let offset = step["disconnectAfterBytes"].as_u64();
             if method != "HEAD" {
                 for (index, event) in events(text(&step, "body")).iter().enumerate() {
-                    if index > 0 && number(&step, "intervalMs", 0) > 0 {
-                        tokio::time::sleep(Duration::from_millis(number(&step, "intervalMs", 0)))
-                            .await;
+                    if offset == Some(sent.len() as u64) {
+                        break;
                     }
-                    let data = format!("{event}\n\n");
+                    let delay = step["eventDelaysMs"][index].as_u64().unwrap_or_else(|| {
+                        if index == 0 {
+                            0
+                        } else {
+                            number(&step, "intervalMs", 0)
+                        }
+                    });
+                    if delay > 0 {
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                    }
+                    let mut data = format!("{event}\n\n").into_bytes();
+                    if let Some(n) = offset {
+                        data.truncate(n as usize - sent.len());
+                    }
                     if sender
-                        .send(Ok(Frame::data(Bytes::from(data.clone()))))
+                        .send(Ok(Frame::data(Bytes::copy_from_slice(&data))))
                         .await
                         .is_err()
                     {
                         incomplete = true;
                         break;
                     }
-                    sent.push_str(&data);
+                    sent.extend_from_slice(&data);
+                }
+                if step["disconnectAfter"] == true || offset == Some(sent.len() as u64) {
+                    incomplete = true;
+                    let _ = sender
+                        .send(Err(io::Error::other("Mock SSE disconnected")))
+                        .await;
                 }
             }
-            if step["disconnectAfter"] == true {
-                let _ = sender
-                    .send(Err(io::Error::other("Mock SSE disconnected")))
-                    .await;
-            }
-            log["responseBody"] = json!(sent);
+            log["responseBody"] = json!(String::from_utf8_lossy(&sent));
             log["mockMatch"]["bodyTruncated"] = json!(incomplete);
             log["responseTime"] = json!(started.elapsed().as_millis() as u64);
             let _ = record(&service, &server.id, log);
@@ -1362,6 +1577,64 @@ mod tests {
     }
     fn test_state(rules: Value) -> Value {
         json!({"kind":"collection","revision":0,"rules":parse_rules(&rules).unwrap(),"hits":{},"states":{},"options":{}})
+    }
+    #[test]
+    fn concurrent_fallthrough_and_reset_keep_configuration_immutable() {
+        let root = std::env::temp_dir().join(format!("apirequest-mock-runtime-{}", Uuid::new_v4()));
+        let service = MockService::start_inner(Arc::new(Workspace::open(&root).unwrap()), None);
+        let rules = json!([
+            rule("rule-once", json!({"exhausted":"fallthrough"})),
+            rule("rule-next", json!({}))
+        ]);
+        let server = service
+            .rules_command("", json!({"name":"parallel","rules":rules}), true)
+            .unwrap();
+        let id = text(&server, "id");
+        let raw = || {
+            read::<Value>(&service.workspace, "mock-rules", id)
+                .unwrap()
+                .unwrap()
+        };
+        let config = raw();
+        assert!(config.get("hits").is_none() && config.get("states").is_none());
+        let request = normalize(&json!({"path":"/users/one"})).unwrap();
+        std::thread::scope(|scope| {
+            let mut threads = Vec::new();
+            for _ in 0..20 {
+                threads.push(scope.spawn(|| match_live(&service, id, &request).unwrap().1));
+            }
+            let results: Vec<_> = threads.into_iter().map(|h| h.join().unwrap()).collect();
+            assert_eq!(
+                results
+                    .iter()
+                    .filter(|r| r["selection"]["rule"]["id"] == "rule-once")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                results
+                    .iter()
+                    .filter(|r| r["trace"][0]["reasons"][0]["code"] == "exhausted")
+                    .count(),
+                19
+            );
+        });
+        assert_eq!(raw(), config);
+        assert_eq!(state(&service, id).unwrap()["hits"]["rule-next"], 19);
+        service.plans.lock().unwrap().clear();
+        assert_eq!(
+            match_live(&service, id, &request).unwrap().1["selection"]["hit"],
+            20
+        );
+        service
+            .rules_command(&format!("{id}/reset"), json!({}), true)
+            .unwrap();
+        assert_eq!(
+            match_live(&service, id, &request).unwrap().1["selection"]["rule"]["id"],
+            "rule-once"
+        );
+        drop(service);
+        let _ = std::fs::remove_dir_all(root);
     }
     #[test]
     fn creates_configured_rules_atomically_and_previews_without_persisting() {
@@ -1578,22 +1851,25 @@ mod tests {
     }
     #[test]
     fn evaluates_only_complete_regex_inputs_within_the_byte_limit() {
-        let state = test_state(json!([
-            rule("rule-0001", json!({"conditions":[{
+        let state = test_state(json!([rule(
+            "rule-0001",
+            json!({"conditions":[{
                 "source":"body", "key":"value", "operator":"regex", "value":"A$"
-            }]}))
-        ]));
+            }]})
+        )]));
         let full = format!("{}A", "中".repeat(21_845));
         let oversized = format!("{full}B");
         let trace = |value| {
-            let request = normalize(&json!({"path":"/users/5", "body":{"value":value}}))
-                .unwrap();
+            let request = normalize(&json!({"path":"/users/5", "body":{"value":value}})).unwrap();
             explain(&state, &request)
         };
         assert_eq!(trace(full)["trace"][0]["matched"], true);
         let result = trace(oversized);
         assert_eq!(result["trace"][0]["matched"], false);
-        assert_eq!(result["trace"][0]["reasons"][0]["code"], "regex_input_limit");
+        assert_eq!(
+            result["trace"][0]["reasons"][0]["code"],
+            "regex_input_limit"
+        );
         assert_eq!(result["trace"][0]["reasons"][0]["limitKiB"], 64);
     }
 
@@ -1669,6 +1945,93 @@ mod tests {
                 .is_none()
         );
     }
+    #[test]
+    fn isolates_task_progress_and_batch_scenarios() {
+        let mut state = test_state(json!([
+            rule(
+                "rule-poll",
+                json!({"taskKey":"path.id","scenario":{"name":"login","requiredState":"","nextState":"ok"}})
+            ),
+            rule(
+                "rule-view",
+                json!({"path":"/view/:id","taskKey":"path.id","scenario":{"name":"login","requiredState":"ok","nextState":""}})
+            )
+        ]));
+        let get = |state: &Value, path: &str, batch: &str| {
+            explain(
+                state,
+                &normalize(&json!({"path":path,"headers":{"X-Batch-ID":batch}})).unwrap(),
+            )["selection"]
+                .clone()
+        };
+        let first = get(&state, "/users/1", "A");
+        advance(&mut state, &first);
+        assert_eq!(get(&state, "/users/1", "A")["hit"], 2);
+        assert_eq!(get(&state, "/users/2", "A")["hit"], 1);
+        assert_eq!(get(&state, "/users/1", "B")["hit"], 1);
+        assert!(get(&state, "/view/1", "B").is_null());
+        assert!(get(&state, "/view/2", "A").is_null());
+        assert_eq!(get(&state, "/view/1", "A")["rule"]["id"], "rule-view");
+    }
+
+    #[test]
+    fn accepts_long_mock_sequences_and_validates_repeat_counts() {
+        let mut item = rule(
+            "rule-long",
+            json!({"scenario":{
+                "name":"场景".repeat(150),"requiredState":"STARTED","nextState":"完成".repeat(150)
+            }}),
+        );
+        let step = &mut item["steps"][0];
+        step["action"] = json!("sse");
+        step["times"] = json!(10001);
+        step["body"] = json!("data: hello\n\n".repeat(51));
+        let mut rules = json!([item]);
+        assert!(parse_rules(&rules).is_ok());
+        rules[0]["steps"][0]["times"] = json!(0);
+        assert!(parse_rules(&rules).is_err());
+    }
+
+    #[tokio::test]
+    async fn partial_event_disconnect_keeps_the_exact_byte_prefix() {
+        let root = std::env::temp_dir().join(format!("apirequest-stream-{}", Uuid::new_v4()));
+        let service = MockService::start_inner(Arc::new(Workspace::open(&root).unwrap()), None);
+        let make = |delays: Value| {
+            json!([rule(
+                "rule-stop",
+                json!({"path":"/events",
+            "steps":[{"action":"sse","statusCode":200,"body":"data: a\n\ndata: 中","headers":{},"times":1,
+                "delayMs":0,"intervalMs":5000,"eventDelaysMs":delays,"disconnectAfterBytes":16}]})
+            )])
+        };
+        assert!(parse_rules(&make(json!([2]))).is_err());
+        assert!(parse_rules(&make(json!([1, 60000]))).is_err());
+        let server = service
+            .rules_command(
+                "",
+                json!({"name":"partial","kind":"single","rules":make(json!([0,40]))}),
+                true,
+            )
+            .unwrap();
+        let start = Instant::now();
+        let mut response = reqwest::get(format!("{}/events", text(&server, "url")))
+            .await
+            .unwrap();
+        let mut bytes = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => bytes.extend_from_slice(&chunk),
+                Ok(None) => panic!("expected transport error"),
+                Err(_) => break,
+            }
+        }
+        assert_eq!(bytes, "data: a\n\ndata: 中".as_bytes()[..16]);
+        assert!(start.elapsed() >= Duration::from_millis(35));
+        assert!(start.elapsed() < Duration::from_secs(4));
+        drop(service);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[tokio::test]
     async fn serves_rules_streams_websocket_and_persists_progress() {
         let root = std::env::temp_dir().join(format!("apirequest-mock-tests-{}", Uuid::new_v4()));
@@ -1820,7 +2183,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(large_response["status"], 201);
-        let large_response_body: Value = serde_json::from_str(text(&large_response, "body")).unwrap();
+        let large_response_body: Value =
+            serde_json::from_str(text(&large_response, "body")).unwrap();
         assert!(text(&large_response_body, "body") == large_body);
         tokio::time::sleep(Duration::from_millis(10)).await;
         let records = records(&service, id, 0, 100).unwrap();

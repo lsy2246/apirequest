@@ -20,7 +20,7 @@ export function serviceLimitMessage(
     return `${label ?? "服务请求"}过于频繁。${seconds > 0 ? `请在 ${Math.ceil(seconds)} 秒后重试。` : "请稍后重试。"}`
   }
   if (data.code === "RELAY_CONCURRENCY_LIMIT")
-    return `Web 转发并发已满（${data.active}/${data.limit}）。请等待请求完成，或在服务容量中调整上限。`
+    return `Web 转发并发已满（${data.active}/${data.limit}）。请等待请求完成，或在限制与容量中调整上限。`
   if (
     data.code === "RELAY_BODY_TOO_LARGE" ||
     data.code === "COLLECTION_IMPORT_TOO_LARGE"

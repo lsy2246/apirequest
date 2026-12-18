@@ -1,3 +1,13 @@
+import { unpackLog } from './mock-log-trace';
+import { performance } from 'node:perf_hooks';
+import {
+  advanceShared,
+  clearProgress,
+  HitAllocator,
+  runtimeSelect,
+  snapshot,
+  withProgress,
+} from './mock-runtime';
 import { resolveMockAction } from './mock-actions';
 import { workbenchEvents } from '../workbench-events';
 import {
@@ -10,25 +20,20 @@ import { isDeepStrictEqual } from 'node:util';
 import { randomBytes } from 'node:crypto';
 import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { capacityLimit } from 'src/capacity/capacity.service';
 import {
   RuleSet,
   IncomingMock,
   parseMockRules,
-  selectMockStep,
   explainMock,
   renderStep,
   parseOptions,
   normalizeIncoming,
   ruleFromLog,
-  advanceMock,
+  compileMock,
+  prepareMock,
+  MockPlan,
 } from './mock-engine';
-export {
-  parseMockRules,
-  selectMockStep,
-  sseEvents,
-  summarizeMockRules,
-} from './mock-engine';
+export { parseMockRules, sseEvents, summarizeMockRules } from './mock-engine';
 function invalid(field: string): never {
   throw new BadRequestException(`Invalid Mock rule field: ${field}`);
 }
@@ -54,7 +59,9 @@ function integer(input: unknown, field: string, min: number, max: number) {
 
 @Injectable()
 export class MockRuleService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {
+    this.allocator = new HitAllocator(prisma);
+  }
 
   async state(id: string, uid: string) {
     const row = await this.prisma.mockServer.findFirst({
@@ -65,10 +72,10 @@ export class MockRuleService {
         deletedAt: null,
         collectionID: '',
       },
-      select: { ruleSet: true },
+      select: { ruleSet: true, runtime: { select: runtimeSelect } },
     });
     if (!row?.ruleSet) throw new NotFoundException('Mock service not found');
-    return row.ruleSet as unknown as RuleSet;
+    return withProgress(row.ruleSet, row.runtime);
   }
 
   async save(id: string, uid: string, input: unknown) {
@@ -87,7 +94,13 @@ export class MockRuleService {
         FOR UPDATE
       `;
       if (!row?.ruleSet) throw new NotFoundException('Mock service not found');
-      const current = row.ruleSet;
+      const current = withProgress(
+        row.ruleSet,
+        await tx.mockRuntime.findMany({
+          where: { mockServerID: id },
+          select: runtimeSelect,
+        }),
+      );
       if (current.revision !== revision)
         throw new ConflictException(
           'Mock rules changed. Refresh before saving.',
@@ -99,35 +112,38 @@ export class MockRuleService {
       const oldRules = new Map(
         parseMockRules(current.rules).map((rule) => [rule.id, rule]),
       );
-      const hits = Object.fromEntries(
+      const retained = new Set(
         rules
-          .filter(
-            (rule) =>
-              current.hits[rule.id] &&
-              // 启停保留响应进度；匹配或响应内容变化后才重新计数。
-              isDeepStrictEqual(
-                { ...rule, enabled: true },
-                { ...oldRules.get(rule.id), enabled: true },
-              ),
+          .filter((rule) =>
+            isDeepStrictEqual(
+              { ...rule, enabled: true },
+              { ...oldRules.get(rule.id), enabled: true },
+            ),
           )
-          .map((rule) => [rule.id, current.hits[rule.id]]),
+          .map((rule) => rule.id),
       );
-      const state = {
+      const hits = Object.fromEntries(
+        Object.entries(current.hits).filter(([key]) =>
+          retained.has(key.split('|', 1)[0]),
+        ),
+      );
+      const config = {
         kind: current.kind ?? 'collection',
         revision: revision + 1,
         rules,
-        hits,
-        states: current.states ?? {},
         options:
           body.options === undefined
             ? (current.options ?? {})
             : parseOptions(body.options),
       };
+      await tx.$executeRaw`DELETE FROM "MockRuntime" WHERE "mockServerID"=${id} AND kind='hit'
+        AND NOT (split_part(key,'|',1) = ANY(${[...retained]}::text[]))`;
       await tx.mockServer.update({
         where: { id },
-        data: { ruleSet: state as unknown as Prisma.InputJsonValue },
+        data: { ruleSet: config as unknown as Prisma.InputJsonValue },
+        select: { id: true },
       });
-      return state;
+      return { ...config, hits, states: current.states ?? {} };
     });
     workbenchEvents.publish(uid, 'mock', id);
     return result;
@@ -182,12 +198,9 @@ export class MockRuleService {
         throw new ConflictException(
           'Mock rules changed. Refresh before moving.',
         );
-      if (
-        target?.ruleSet?.kind === 'single' ||
-        (target?.ruleSet?.rules.length ?? 0) >= capacityLimit('mockRuleCount')
-      )
+      if (target?.ruleSet?.kind === 'single')
         throw new BadRequestException(
-          `Choose a Mock collection with fewer than ${capacityLimit('mockRuleCount')} rules`,
+          'Choose a Mock collection as the destination',
         );
       const rule = source.ruleSet.rules.find((rule) => rule.id === ruleID);
       if (!rule) throw new NotFoundException('Mock rule not found');
@@ -195,7 +208,6 @@ export class MockRuleService {
         throw new ConflictException(
           'Mock rule already exists in the destination',
         );
-      const hits = source.ruleSet.hits[ruleID] ?? 0;
       // 将来源服务的默认延迟固化到规则，跨集合移动后保持实际响应时序。
       const movedRule = {
         ...rule,
@@ -209,7 +221,6 @@ export class MockRuleService {
       let destinationID: string;
       if (target?.ruleSet) {
         target.ruleSet.rules.push(movedRule);
-        target.ruleSet.hits[ruleID] = hits;
         target.ruleSet.revision++;
         await tx.mockServer.update({
           where: { id: target.id },
@@ -235,7 +246,6 @@ export class MockRuleService {
               kind: 'single',
               revision: 0,
               rules: [movedRule],
-              hits: { [ruleID]: hits },
             } as unknown as Prisma.InputJsonValue,
           },
         });
@@ -244,7 +254,8 @@ export class MockRuleService {
       source.ruleSet.rules = source.ruleSet.rules.filter(
         (entry) => entry.id !== ruleID,
       );
-      delete source.ruleSet.hits[ruleID];
+      await tx.$executeRaw`UPDATE "MockRuntime" SET "mockServerID"=${destinationID}
+        WHERE "mockServerID"=${id} AND kind='hit' AND split_part(key,'|',1)=${ruleID}`;
       source.ruleSet.revision++;
       await tx.mockServer.update({
         where: { id },
@@ -269,63 +280,161 @@ export class MockRuleService {
         FOR UPDATE
       `;
       if (!row?.ruleSet) throw new NotFoundException('Mock service not found');
-      const state = row.ruleSet;
-      if (ruleID) delete state.hits[ruleID];
-      else {
-        state.hits = {};
-        state.states = {};
-      }
-      await tx.mockServer.update({
-        where: { id },
-        data: { ruleSet: state as unknown as Prisma.InputJsonValue },
-      });
-      return state;
+      await clearProgress(tx, id, ruleID);
+      return withProgress(
+        row.ruleSet,
+        ruleID
+          ? await tx.mockRuntime.findMany({
+              where: { mockServerID: id },
+              select: runtimeSelect,
+            })
+          : [],
+      );
     });
     workbenchEvents.publish(uid, 'mock', id);
     return result;
   }
 
-  async match(id: string, request: IncomingMock) {
-    // 只在分配命中次数时锁住规则，等待响应延迟发生在事务提交之后。
-    let owner: string | undefined;
-    const result = await this.prisma.$transaction(async (tx) => {
-      const [row] = await tx.$queryRaw<
-        {
-          ruleSet: RuleSet | null;
-          isActive: boolean;
-          workspaceID: string;
-          workspaceType: string;
-        }[]
-      >`
-        SELECT "ruleSet", "isActive", "workspaceID", "workspaceType" FROM "MockServer" WHERE id = ${id} AND "deletedAt" IS NULL FOR UPDATE
-      `;
-      if (!row?.isActive) return { stopped: true } as const;
-      if (!row.ruleSet) return null;
-      const explained = explainMock(row.ruleSet, request);
-      const selected = explained.selection;
-      if (selected) {
-        if (row.workspaceType === 'USER') owner = row.workspaceID;
-        advanceMock(row.ruleSet, selected);
-        await tx.mockServer.update({
-          where: { id },
-          data: { ruleSet: row.ruleSet as unknown as Prisma.InputJsonValue },
-        });
-      }
-      return selected
-        ? {
-            ...selected,
-            step: renderStep(selected.step, request, selected.params),
-            trace: explained.trace,
-            options: row.ruleSet.options ?? {},
-          }
-        : {
-            unmatched: true as const,
-            trace: explained.trace,
-            options: row.ruleSet.options ?? {},
-          };
+  private readonly allocator: HitAllocator;
+  private readonly plans = new Map<
+    string,
+    {
+      version: string;
+      ready: Promise<{ plan: MockPlan; options: RuleSet['options'] } | null>;
+    }
+  >();
+
+  private configuration(id: string, version: string) {
+    const cached = this.plans.get(id);
+    if (cached?.version === version) return cached.ready;
+    const pending = this.prisma.mockServer
+      .findFirst({
+        where: {
+          id,
+          configVersion: version,
+          isActive: true,
+          deletedAt: null,
+          collectionID: '',
+        },
+        select: { ruleSet: true },
+      })
+      .then((row) => {
+        if (!row?.ruleSet) return null;
+        const config = row.ruleSet as unknown as RuleSet;
+        return {
+          plan: compileMock(config.rules),
+          options: config.options ?? {},
+        };
+      });
+    // Keep at most one compiled version of each service. Eviction only
+    // affects memory usage and never removes persisted counters or rules.
+    if (!cached && this.plans.size >= 64)
+      this.plans.delete(this.plans.keys().next().value);
+    this.plans.set(id, { version, ready: pending });
+    pending.catch(() => {
+      if (this.plans.get(id)?.ready === pending) this.plans.delete(id);
     });
-    if (owner) workbenchEvents.publish(owner, 'mock', id);
-    return result;
+    return pending;
+  }
+
+  async match(
+    id: string,
+    request: IncomingMock,
+    guard?: { configVersion: string; workspaceID: string; isPublic: boolean },
+  ) {
+    const started = performance.now();
+    const timing: Record<string, number> = {};
+    let version = guard?.configVersion;
+    for (;;) {
+      if (!version) {
+        const meta = await this.prisma.mockServer.findFirst({
+          where: {
+            id,
+            deletedAt: null,
+            collectionID: '',
+            ruleSet: { not: Prisma.AnyNull },
+          },
+          select: {
+            configVersion: true,
+            isActive: true,
+            isPublic: true,
+            workspaceID: true,
+          },
+        });
+        if (
+          !meta?.isActive ||
+          (guard &&
+            (guard.workspaceID !== meta.workspaceID ||
+              (guard.isPublic && !meta.isPublic)))
+        )
+          return { stopped: true } as const;
+        version = meta.configVersion;
+      }
+      const cached = this.plans.get(id)?.version === version;
+      const config = await this.configuration(id, version);
+      if (!config) {
+        version = undefined;
+        continue;
+      }
+      timing.configMs = performance.now() - started;
+      const { plan, options } = config;
+      const prepared = prepareMock(plan, request);
+      timing.prepareMs = performance.now() - started - timing.configMs;
+      let selected: ReturnType<typeof prepared.select>;
+      let before: Awaited<ReturnType<typeof snapshot>>;
+      const stateful = prepared.candidates.some(
+        (c) => c.sequential || !!c.rule.scenario,
+      );
+      const render = (s: NonNullable<typeof selected>) => {
+        s.step = renderStep(s.step, request, s.params);
+      };
+      const allocation = performance.now();
+      if (stateful) {
+        const result = await advanceShared(
+          this.prisma,
+          id,
+          version,
+          prepared,
+          timing,
+          render,
+        );
+        if (!result) {
+          version = undefined;
+          continue;
+        }
+        ({ selected, before } = result);
+      } else {
+        before = await snapshot(this.prisma, id, prepared.diagnosticKeys);
+        selected = prepared.select(before);
+        if (selected) {
+          render(selected);
+          const hit = await this.allocator.allocate(
+            id,
+            version,
+            selected.hitKey,
+          );
+          if (hit === null) {
+            version = undefined;
+            continue;
+          }
+          selected.hit = hit;
+        }
+      }
+      timing.allocateMs = performance.now() - allocation;
+      const traceStart = performance.now();
+      const trace = prepared.trace(before);
+      timing.traceMs = performance.now() - traceStart;
+      const metrics = {
+        ...timing,
+        cached,
+        stateful,
+        candidates: prepared.candidates.length,
+        rules: plan.ordered.length,
+      };
+      return selected
+        ? { ...selected, trace, options, metrics }
+        : { unmatched: true as const, trace, options, metrics };
+    }
   }
 
   preview(input: unknown) {
@@ -376,7 +485,11 @@ export class MockRuleService {
   private async requireRuleServer(id: string, uid: string) {
     const row = await this.prisma.mockServer.findFirst({
       where: {
-        id, workspaceID: uid, workspaceType: 'USER', deletedAt: null, collectionID: '',
+        id,
+        workspaceID: uid,
+        workspaceType: 'USER',
+        deletedAt: null,
+        collectionID: '',
         ruleSet: { not: Prisma.AnyNull },
       },
       select: { id: true },
@@ -386,12 +499,13 @@ export class MockRuleService {
 
   async fullLogs(id: string, uid: string, skip: number, take: number) {
     await this.requireRuleServer(id, uid);
-    return this.prisma.mockServerLog.findMany({
+    const rows = await this.prisma.mockServerLog.findMany({
       where: { mockServerID: id },
       orderBy: [{ executedAt: 'desc' }, { id: 'desc' }],
       skip,
       take,
     });
+    return Promise.all(rows.map(unpackLog));
   }
 
   async logs(id: string, uid: string, skip = 0) {
@@ -416,7 +530,7 @@ export class MockRuleService {
       where: { id: logID, mockServerID: id },
     });
     if (!log) throw new NotFoundException('Mock request not found');
-    return log;
+    return unpackLog(log);
   }
   async clearLogs(id: string, uid: string) {
     await this.state(id, uid);

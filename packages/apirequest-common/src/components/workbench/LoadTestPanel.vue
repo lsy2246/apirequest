@@ -26,6 +26,19 @@
         request.endpoint
       }}</span>
     </div>
+    <div v-if="requestId" class="flex flex-wrap items-end gap-3">
+      <label class="flex min-w-0 flex-1 flex-col gap-2">{{ t("workbench.load_plan") }}
+        <select v-model="planId" class="h-9 rounded border border-divider bg-primary px-2" :disabled="running || preparing || saving" @change="selectPlan">
+          <option value="">{{ t("workbench.load_draft") }}</option>
+          <option v-for="plan in plans" :key="plan.id" :value="plan.id">{{ plan.name }}</option>
+        </select>
+      </label>
+      <label class="flex min-w-0 flex-1 flex-col gap-2">{{ t("workbench.load_plan_name") }}
+        <input v-model.trim="planName" class="h-9 rounded border border-divider bg-primary px-2" />
+      </label>
+      <HoppButtonSecondary :disabled="!planName || saving || running || preparing" :label="t('workbench.save_load_plan')" @click="savePlan" />
+      <p class="w-full text-tiny text-secondaryLight">{{ t("workbench.load_plan_hint") }}</p>
+    </div>
     <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
       <label class="flex min-w-0 flex-col gap-2">
         <span>{{ t("workbench.load_mode") }}</span>
@@ -67,14 +80,14 @@
           v-model.number="config.requests"
           type="number"
           min="1"
-          :max="LOAD_TEST_LIMITS.requests"
+          :max="LOAD_TEST_LIMITS.requests || undefined"
           class="h-9 min-w-0 rounded border border-divider bg-primary px-3"
           :disabled="running" /><input
           v-else
           v-model.number="config.durationSeconds"
           type="number"
           min="1"
-          :max="LOAD_TEST_LIMITS.durationSeconds"
+          :max="LOAD_TEST_LIMITS.durationSeconds || undefined"
           class="h-9 min-w-0 rounded border border-divider bg-primary px-3"
           :disabled="running"
       /></label>
@@ -185,7 +198,8 @@ import { v4 as uuidV4 } from "uuid"
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue"
 import { useWorkbenchUpdateBlocker } from "~/helpers/workbench-update"
-import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
+import { getCurrentEnvironment } from "~/newstore/environments"
+import { listWorkbenchConfigs, workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import { useService } from "dioc/vue"
 import type { HoppRESTRequest } from "@apirequest/data"
@@ -218,6 +232,7 @@ function loadStatusLabel(status: string) {
 
 const props = defineProps<{
   request: HoppRESTRequest
+  requestId?: string
   inherited?: HoppInheritedProperty
   initialConfig?: Partial<LoadTestConfig>
 }>()
@@ -243,6 +258,44 @@ const config = reactive<LoadTestConfig>({
   timeoutMs: 10000,
   ...props.initialConfig,
 })
+type LoadPlan = { id: string; name: string; requestID: string; environmentID?: string; config: LoadTestConfig }
+const plans = ref<LoadPlan[]>([])
+const planId = ref("")
+const planName = ref(props.request.name)
+const saving = ref(false)
+const selectedPlan = computed(() => plans.value.find(row => row.id === planId.value))
+const initialConfig = { ...config }
+function selectPlan() {
+  Object.assign(config, selectedPlan.value?.config ?? initialConfig)
+  planName.value = selectedPlan.value?.name ?? props.request.name
+}
+onMounted(async () => {
+  if (!props.requestId) return
+  try {
+    const saved = await listWorkbenchConfigs<LoadPlan>("load_test", life.signal)
+    if (alive) plans.value = saved.filter(p => p.requestID === props.requestId)
+  } catch (e) {
+    if (alive) error.value = (e as Error).message
+  }
+})
+async function savePlan() {
+  if (saving.value || !props.requestId || !planName.value) return
+  saving.value = true
+  error.value = ""
+  try {
+    validateLoadTestConfig(config)
+    const saved = await workbenchMcpAPI<LoadPlan>("configs/load_test", {
+      name: planName.value, requestID: props.requestId, config: { ...config },
+      environmentID: getCurrentEnvironment().id || undefined,
+    }, life.signal)
+    plans.value.push(saved)
+    planId.value = saved.id
+  } catch (e) {
+    if (alive) error.value = (e as Error).message
+  } finally {
+    saving.value = false
+  }
+}
 const running = ref(false)
 const preparing = ref(false)
 useWorkbenchUpdateBlocker(() => running.value || preparing.value)
@@ -300,19 +353,24 @@ const prepare = async () => {
   try {
     confirmedConfig = { ...config }
     validateLoadTestConfig(confirmedConfig)
-    runName = props.request.name
+    const plan = selectedPlan.value
+    runName = plan?.name ?? props.request.name
+    const saved = plan ? await workbenchMcpAPI<{ request: HoppRESTRequest }>(
+      "configs/request/" + encodeURIComponent(plan.requestID), undefined, life.signal
+    ) : undefined
     const prepared = await prepareLoadTest(
-      cloneDeep(props.request),
+      cloneDeep(saved?.request ?? props.request),
       props.inherited,
-      interceptor
+      interceptor,
+      plan ? plan.environmentID ?? "" : undefined
     )
     if (!alive) return
     runner.value = prepared.runner
     relay.value = prepared.relay
     confirmedTarget.value = prepared.target
     confirming.value = true
-  } catch {
-    error.value = t("workbench.invalid_load_config")
+  } catch (failure) {
+    error.value = failure instanceof Error ? failure.message : t("workbench.invalid_load_config")
   } finally {
     preparing.value = false
   }

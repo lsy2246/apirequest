@@ -253,6 +253,29 @@ describe("Mock editor saving", () => {
     )
     expect(target.querySelector("#mock-rule-editor")).toBeNull()
   })
+  it("saves the task field, event timing and exact disconnect offset", async () => {
+    mocks.api.mockResolvedValue([])
+    const target = mount()
+    await settle()
+    await newMock(target)
+    const select = target.querySelector<HTMLSelectElement>('[aria-label="mock_rule.response_type"]')!
+    select.value = "sse"
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+    await settle()
+    const field = (name: string) => target.querySelector<HTMLInputElement>(`[aria-label="mock_rule.${name}"]`)!
+    await input(field("task_key"), "query.id")
+    field("event_delays").value = "10, 40"
+    field("event_delays").dispatchEvent(new Event("change"))
+    await input(field("disconnect_bytes"), "16")
+    target.querySelector<HTMLButtonElement>('button[form="mock-rule-editor"]')!.click()
+    await settle()
+    expect(mocks.api).toHaveBeenCalledWith("", expect.objectContaining({
+      rules: [expect.objectContaining({
+        taskKey: "query.id",
+        steps: [expect.objectContaining({ action: "sse", eventDelaysMs: [10, 40], disconnectAfterBytes: 16 })],
+      })],
+    }))
+  })
   it("saves script, Cookie, HTTPS and Schema settings from the editor", async () => {
     mocks.api.mockResolvedValue([])
     const target = mount()

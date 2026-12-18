@@ -21,7 +21,7 @@ const PatchSchema = z.object({
 })
 export const AssertionSchema = z.object({
   id: z.string(),
-  target: z.enum(["status", "json", "header", "body", "duration"]),
+  target: z.enum(["status", "json", "header", "body", "duration", "sse"]),
   path: z.string(),
   operator: z.enum([
     "eq",
@@ -65,7 +65,7 @@ const OverridesSchema = z.object({
   headers: z.array(PatchSchema),
   body: CaseBodySchema,
 })
-export const emptyOverrides = () => ({
+export const emptyOverrides = (): z.infer<typeof OverridesSchema> => ({
   method: "",
   endpoint: "",
   params: [],
@@ -312,7 +312,8 @@ export function expectedValue(assertion: CaseAssertion) {
       throw new Error("case_numeric_expected")
     return value
   }
-  if (assertion.target === "json") {
+  if (assertion.target === "json" || (assertion.target === "sse" &&
+    !/^(?:\[\d+\]|\d+)\.(?:event|id|data)$/.test(assertion.path.replace(/^\$\.?/, "")))) {
     try {
       return JSON.parse(assertion.expected)
     } catch {
@@ -321,10 +322,44 @@ export function expectedValue(assertion: CaseAssertion) {
   }
   return assertion.expected
 }
+/** Only a blank line dispatches an event. Keep data as text even when it is valid JSON. */
+export function parseSseEvents(body: string) {
+  const events: { event: string; id: string; data: string; json?: unknown }[] = []
+  let id = ""
+  let event = ""
+  let data: string[] = []
+  const lines = body.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)
+  lines.pop() // unfinished line, including the empty suffix after a final newline
+  for (const line of lines) {
+    if (!line) {
+      if (data.length) {
+        const value = data.join("\n")
+        const item = { event: event || "message", id, data: value }
+        try {
+          events.push({ ...item, json: JSON.parse(value) })
+        } catch {
+          events.push(item)
+        }
+      }
+      event = ""
+      data = []
+      continue
+    }
+    const colon = line.indexOf(":")
+    const key = colon < 0 ? line : line.slice(0, colon)
+    const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "")
+    if (key === "event") event = value
+    if (key === "id" && !value.includes("\0")) id = value
+    if (key === "data") data.push(value)
+  }
+  return events
+}
+
 export function evaluateAssertions(
   assertions: CaseAssertion[],
   response: CaseResponse
 ): AssertionResult[] {
+  let events: ReturnType<typeof parseSseEvents> | undefined
   let json: unknown
   let validJSON = true
   try {
@@ -337,8 +372,8 @@ export function evaluateAssertions(
       exists = true
     try {
       const expected = expectedValue(assertion)
-      if (assertion.target === "json") {
-        if (!validJSON)
+      if (assertion.target === "json" || assertion.target === "sse") {
+        if (assertion.target === "json" && !validJSON)
           return {
             assertion,
             actual: undefined,
@@ -347,7 +382,7 @@ export function evaluateAssertions(
             error: "case_invalid_json_response",
           }
         const path = assertion.path.trim().replace(/^\$\.?/, "")
-        actual = json
+        actual = assertion.target === "sse" ? (events ??= parseSseEvents(response.body)) : json
         for (const key of path ? toPath(path) : []) {
           if (
             actual === null ||

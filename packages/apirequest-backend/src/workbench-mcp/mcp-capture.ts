@@ -7,6 +7,7 @@ import { request } from 'node:http';
 import { capacityLimit, MIB } from 'src/capacity/capacity.service';
 
 export type McpCaptureAction =
+  | keyof typeof import('@apirequest/data').captureControls
   | 'status'
   | 'session_status'
   | 'archive_list'
@@ -59,7 +60,7 @@ export async function mcpCapture<T>(
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(body),
         },
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(capacityLimit('mcpBridgeTimeoutMs')),
       },
       (reply) => {
         if (reply.statusCode !== 200) {

@@ -154,13 +154,6 @@ async function load() {
     }
   } else values = await browserReports()
   const byID = new Map(validate(values).map((report) => [report.id, report]))
-  for (const [id, report] of byID) {
-    const redacted = redactReportEnvironmentValues(report)
-    if (redacted !== report) {
-      await write(redacted)
-      byID.set(id, redacted)
-    }
-  }
   // A restarted process cannot resume an old in-memory execution. Keep all recorded results.
   for (const report of byID.values())
     if (inProgress(report)) {
@@ -183,9 +176,7 @@ export function useWorkbenchReports() {
   void ready.catch(() => {})
   const currentReady = ready
   const add = async (report: WorkbenchReport) => {
-    const snapshot: WorkbenchReport = redactReportEnvironmentValues(
-      JSON.parse(JSON.stringify(report))
-    )
+    const snapshot: WorkbenchReport = JSON.parse(JSON.stringify(report))
     try {
       await currentReady
     } catch (error) {

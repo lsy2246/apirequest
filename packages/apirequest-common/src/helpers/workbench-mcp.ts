@@ -11,6 +11,8 @@ export type McpProposalSummary = {
   expiresAt: number
   automatic?: boolean
   tokenName?: string
+  tokenId?: string
+  durationMs?: number
   change: {
     entity: string
     operation: string
@@ -69,7 +71,6 @@ export type AutomationCaseCatalog = {
   cases: Record<string, RequestCaseSummary[]>
   revisions: Record<string, number>
   coverage?: { folderIDs: string[]; requestIDs: string[] }
-  truncated?: boolean
 }
 
 export function automationCatalogSelection(plan?: SavedWorkbenchPlan) {

@@ -159,6 +159,56 @@
           </ul>
         </div>
       </section>
+      <WorkbenchState
+        v-if="view === 'prompt' && loading"
+        kind="loading"
+        :title="t('state.loading')"
+      />
+      <section
+        v-if="view === 'prompt' && loaded"
+        class="mb-4 rounded-lg border border-divider bg-primary px-4 py-3"
+        aria-labelledby="mcp-prompt-heading"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="mcp-prompt-heading" class="font-medium text-secondaryDark">
+            <label for="mcp-prompt">{{ t("workbench_mcp.custom_prompt") }}</label>
+          </h2>
+          <WorkbenchToggle v-model="promptDraft.enabled" :disabled="busy">
+            {{ t("action.enable") }}
+          </WorkbenchToggle>
+        </div>
+        <p id="mcp-prompt-help" class="mt-1 text-tiny text-secondaryLight">
+          {{ t("workbench_mcp.prompt_help") }}
+        </p>
+        <textarea
+          id="mcp-prompt"
+          v-model="promptDraft.text"
+          aria-describedby="mcp-prompt-help"
+          :readonly="busy"
+          :placeholder="t('workbench_mcp.prompt_example')"
+          rows="10"
+          spellcheck="false"
+          class="mt-3 block w-full resize-y overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded border border-divider bg-primaryLight p-3 font-mono text-secondaryDark focus:border-accent"
+        />
+        <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
+          <span v-if="promptSaved && !promptDirty" role="status" class="mr-auto text-tiny text-secondary">
+            {{ t("workbench_mcp.prompt_saved") }}
+          </span>
+          <HoppButtonSecondary
+            :label="t('action.cancel')"
+            :disabled="busy || !promptDirty"
+            outline
+            @click="resetPrompt"
+          />
+          <HoppButtonPrimary
+            :label="t('workbench_mcp.prompt_save')"
+            :disabled="busy || !promptDirty"
+            :loading="savingPrompt"
+            @click="savePrompt"
+          />
+        </div>
+        <p v-if="promptError" role="alert" class="mt-2 text-red-500">{{ promptError }}</p>
+      </section>
       <section
         v-if="view === 'pending' || view === 'changes'"
         class="rounded-lg border border-divider bg-primary"
@@ -351,6 +401,15 @@
                       >{{ JSON.stringify(proposalDetail.after, null, 2) }}</pre>
                   </div>
                 </div>
+                <p class="mt-2 text-tiny text-secondaryLight">{{ new Date(proposalDetail.createdAt).toLocaleString() }} · {{ proposalDetail.tokenId }}
+                  <span v-if="proposalDetail.durationMs != null"> · {{ proposalDetail.durationMs }} ms</span>
+                </p>
+                <pre v-if="proposalDetail.result !== undefined" class="mt-2 max-h-64 overflow-auto rounded bg-primaryLight p-3 text-tiny">{{ JSON.stringify(proposalDetail.result, null, 2) }}</pre>
+                <div v-if="hasTask(proposalDetail)" class="mt-2 flex flex-wrap gap-2">
+                  <HoppButtonSecondary :label="t('action.refresh')" outline :disabled="taskBusy" @click="inspectTask(proposal.id, false)" />
+                  <HoppButtonSecondary :label="t('action.stop')" outline :disabled="taskBusy" @click="inspectTask(proposal.id, true)" />
+                  <pre v-if="taskDetails" class="max-h-64 w-full overflow-auto whitespace-pre-wrap break-all bg-primaryLight p-3 text-tiny">{{ taskDetails }}</pre>
+                </div>
                 <p v-if="proposalDetail.error" class="mt-3 text-red-500">
                   {{ proposalDetail.error }}
                 </p>
@@ -427,72 +486,88 @@
               <input
                 v-model.trim="tokenName"
                 required
-                maxlength="100"
                 class="w-full rounded border border-divider bg-primary px-3 py-2 text-secondaryDark"
               />
             </label>
             <fieldset :disabled="busy" class="space-y-2">
-              <legend class="mb-2 font-medium">{{ t("workbench_mcp.token_permissions") }}</legend>
+              <legend class="mb-1 font-medium">{{ t("workbench_mcp.token_permissions") }}</legend>
               <div class="flex flex-wrap items-center gap-2">
-                <input
-                  v-model="resourceSearch"
-                  type="search"
-                  :aria-label="t('workbench_mcp.search_resources')"
-                  :placeholder="t('workbench_mcp.search_resources')"
-                  class="w-full min-w-0 flex-1 rounded border border-divider bg-primary px-3 py-2 text-secondaryDark"
-                />
                 <HoppButtonSecondary
-                  :label="t('workbench_mcp.all_read')"
+                  v-for="preset in permissionOptions"
+                  :key="preset"
+                  type="button"
+                  class="!px-2 sm:!px-4"
+                  :label="t(`workbench_mcp.all_${preset}`)"
                   :disabled="!availableResources.length"
                   outline
-                  @click="selectAll('read')"
+                  @click="selectAll(preset)"
                 />
                 <HoppButtonSecondary
-                  :label="t('workbench_mcp.all_write')"
-                  :disabled="!availableResources.length"
-                  outline
-                  @click="selectAll('write')"
-                />
-                <HoppButtonSecondary
+                  type="button"
+                  class="ml-auto !px-2 sm:!px-4"
                   :label="t('workbench_mcp.clear_permissions')"
                   :disabled="!tokenPermissions.length"
-                  outline
                   @click="grants = {}"
                 />
               </div>
-              <ul class="max-h-[min(42vh,22rem)] divide-y divide-dividerLight overflow-y-auto rounded border border-dividerLight">
-                <li v-for="resource in matchingResources" :key="resource" class="flex min-h-10 flex-wrap items-center justify-between gap-2 px-3 py-1.5">
-                  <label class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                    <input
-                      type="checkbox"
-                      :checked="!!grants[resource]"
-                      class="h-4 w-4 shrink-0 accent-[var(--accent-color)]"
-                      @change="toggleGrant(resource)"
-                    />
-                    <span>{{ resourceLabel(resource) }}</span>
-                  </label>
-                  <div v-if="grants[resource]" class="flex shrink-0 items-center gap-1">
-                    <template v-if="canGrantWrite(resource)">
-                      <button
-                        v-for="access in permissionOptions"
-                        :key="access"
-                        type="button"
-                        :aria-label="`${resourceLabel(resource)} · ${accessLabel(access)}`"
-                        :aria-pressed="grants[resource] === access"
-                        class="rounded px-2 py-1 text-tiny hover:bg-primaryLight"
-                        :class="grants[resource] === access ? 'bg-primaryLight font-medium text-accent' : 'text-secondaryLight'"
-                        @click="grants[resource] = access"
+              <p class="text-tiny text-secondaryLight">{{ t("workbench_mcp.custom_permissions") }}</p>
+              <div class="max-h-[min(42vh,22rem)] overflow-y-auto rounded border border-dividerLight">
+                <table class="w-full table-fixed text-left">
+                  <thead class="sticky top-0 z-10 bg-primaryLight">
+                    <tr>
+                      <th scope="col" class="p-2">
+                        <input
+                          v-model="resourceSearch"
+                          type="search"
+                          :aria-label="t('workbench_mcp.search_resources')"
+                          :placeholder="t('workbench_mcp.search_resources')"
+                          class="w-full min-w-0 rounded border border-divider bg-primary px-2 py-1 font-normal"
+                        />
+                      </th>
+                      <th
+                        v-for="capability in capabilities"
+                        :key="capability"
+                        scope="col"
+                        class="w-1/6 text-center text-tiny font-medium text-secondaryDark"
                       >
-                        {{ accessLabel(access) }}
-                      </button>
-                    </template>
-                    <span v-else class="px-2 text-tiny text-secondaryLight">{{ accessLabel("read") }}</span>
-                  </div>
-                </li>
-                <li v-if="!matchingResources.length" class="px-3 py-2 text-secondaryLight">
-                  {{ t("error.no_results_found") }}
-                </li>
-              </ul>
+                        {{ t(`workbench_mcp.grant_${capability}`) }}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="resource in matchingResources"
+                      :key="resource"
+                      class="border-t border-dividerLight hover:bg-primaryLight"
+                    >
+                      <th scope="row" class="break-words px-3 text-left font-normal">
+                        <label class="block cursor-pointer py-2" :for="`grant-${resource}-read`">
+                          {{ resourceLabel(resource) }}
+                        </label>
+                      </th>
+                      <td v-for="capability in capabilities" :key="capability" class="text-center">
+                        <label
+                          v-if="supports(resource, capability)"
+                          class="flex min-h-10 cursor-pointer items-center justify-center"
+                        >
+                          <input
+                            :id="`grant-${resource}-${capability}`"
+                            type="checkbox"
+                            :aria-label="`${resourceLabel(resource)} · ${t('workbench_mcp.grant_' + capability)}`"
+                            :checked="hasGrant(resource, capability)"
+                            class="h-4 w-4 cursor-pointer accent-[var(--accent-color)]"
+                            @change="toggleGrant(resource, capability)"
+                          />
+                        </label>
+                        <span v-else class="text-secondaryLight">—</span>
+                      </td>
+                    </tr>
+                    <tr v-if="!matchingResources.length">
+                      <td colspan="4" class="px-3 py-3 text-secondaryLight">{{ t("error.no_results_found") }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </fieldset>
             <p v-if="tokenError" role="alert" class="text-red-500">{{ tokenError }}</p>
           </form>
@@ -519,8 +594,9 @@
 </template>
 <script setup lang="ts">
 import {
-  isMcpResource,
-  mcpResourceOperations,
+  emptyMcpPrompt,
+  type McpPrompt,
+  workbenchActions,
   type McpPermission,
   type McpTokenSummary,
 } from "@apirequest/data"
@@ -537,6 +613,7 @@ import { useRoute } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import { platform } from "~/platform"
 import { useClipboard } from "~/composables/clipboard"
+import { yieldBackendStream } from "~/services/workbench-realtime.service"
 import { loadAIAccessPageData, takeWorkbenchPageData, type AIAccessState } from "~/helpers/workbench-page-data"
 import {
   workbenchMcpAPI,
@@ -550,6 +627,7 @@ const live = provideWorkbenchLive()
 const t = useI18n()
 const views = [
   { id: "connect", label: "workbench_mcp.connection" },
+  { id: "prompt", label: "workbench_mcp.custom_prompt" },
   { id: "pending", label: "workbench_mcp.pending_tab" },
   { id: "changes", label: "workbench_mcp.changes_tab" },
 ] as const
@@ -565,6 +643,20 @@ watch(() => route.query.tab, (tab) => {
   view.value = views.find(({ id }) => id === tab)?.id ?? "connect"
 })
 const approvalRequired = ref(initialState?.approvalRequired !== false)
+const savedPrompt = ref<McpPrompt>(initialState?.customPrompt ?? emptyMcpPrompt)
+const promptDraft = ref({ ...savedPrompt.value })
+const promptDirty = computed(() =>
+  promptDraft.value.enabled !== savedPrompt.value.enabled ||
+  promptDraft.value.text !== savedPrompt.value.text
+)
+const savingPrompt = ref(false)
+const promptSaved = ref(false)
+const promptError = ref("")
+const resetPrompt = () => {
+  promptDraft.value = { ...savedPrompt.value }
+  promptError.value = ""
+  promptSaved.value = false
+}
 const confirmDirect = ref(false)
 const enabled = ref(initialState?.enabled ?? false),
   busy = ref(false),
@@ -576,14 +668,29 @@ const tokens = ref<McpTokenSummary[]>(initialState?.tokens ?? [])
 const availableResources = computed(() => guide.value?.entities ?? [])
 const resourceLabel = (resource: string) => t(`workbench_mcp.entities.${resource}`)
 const accessLabel = (access: McpPermission["access"]) => t(`workbench_mcp.permission_${access}`)
-const canGrantWrite = (resource: string) =>
-  !isMcpResource(resource) || mcpResourceOperations[resource].length > 0
+const capabilities = ["read", "write", "execute"] as const
+type Capability = (typeof capabilities)[number]
 const showTokenForm = ref(false)
 const editingToken = ref<McpTokenSummary>()
 const tokenName = ref("")
 const grants = ref<Partial<Record<string, McpPermission["access"]>>>({})
 const resourceSearch = ref("")
-const permissionOptions = ["read", "write"] as const
+const permissionOptions = ["read", "write", "execute", "full"] as const
+const supportedGrants = computed(() => {
+  const permissions = availableResources.value.map(resource => ({ resource, access: "full" as const }))
+  const actions = workbenchActions(permissions, platform.localDesktop ? "desktop" : "web")
+  const result = { write: new Set<string>(), execute: new Set<string>() }
+  for (const { resource, access, requires } of actions) {
+    if (access !== "read") result[access].add(resource)
+    for (const [dependency, level] of requires) {
+      if (level !== "read") result[level].add(dependency)
+    }
+  }
+  return result
+})
+function supports(resource: string, capability: Capability) {
+  return capability === "read" || supportedGrants.value[capability].has(resource)
+}
 const tokenRows = computed(() => tokens.value.map((token) => {
   const groups = permissionOptions.map((access) => ({
     access,
@@ -615,15 +722,35 @@ const tokenError = ref("")
 const tokenToDelete = ref<McpTokenSummary>()
 const copyingTokens = reactive(new Set<string>())
 let copyQueue = Promise.resolve()
-function toggleGrant(resource: string) {
-  if (grants.value[resource]) delete grants.value[resource]
-  else grants.value[resource] = "read"
+function hasGrant(resource: string, capability: Capability) {
+  const access = grants.value[resource]
+  return !!access && supports(resource, capability) &&
+    (capability === "read" || access === capability || access === "full")
 }
-function selectAll(access: McpPermission["access"]) {
+function accessFor(write: boolean, execute: boolean): McpPermission["access"] {
+  if (write && execute) return "full"
+  return write ? "write" : execute ? "execute" : "read"
+}
+function toggleGrant(resource: string, capability: Capability) {
+  if (capability === "read") {
+    if (grants.value[resource]) delete grants.value[resource]
+    else grants.value[resource] = "read"
+    return
+  }
+  const write = hasGrant(resource, "write")
+  const execute = hasGrant(resource, "execute")
+  grants.value[resource] = accessFor(
+    capability === "write" ? !write : write,
+    capability === "execute" ? !execute : execute
+  )
+}
+function selectAll(preset: McpPermission["access"]) {
+  const write = preset === "write" || preset === "full"
+  const execute = preset === "execute" || preset === "full"
   grants.value = Object.fromEntries(
-    availableResources.value.map((resource) => [
+    availableResources.value.map(resource => [
       resource,
-      access === "write" && canGrantWrite(resource) ? "write" : "read",
+      accessFor(write && supports(resource, "write"), execute && supports(resource, "execute")),
     ])
   )
 }
@@ -683,6 +810,21 @@ if (initialRequest && (view.value === "pending" || view.value === "changes")) {
 const openProposalID = ref<string>()
 const proposalDetail = ref<McpProposal>()
 const detailError = ref("")
+const taskDetails=ref("")
+const taskBusy=ref(false)
+function hasTask(entry:McpProposal){
+  return entry.change.operation==="execute" && typeof (entry.result as {taskId?:unknown}|undefined)?.taskId==="string"
+}
+async function inspectTask(id:string,stop:boolean){
+  const sequence=detailSequence
+  taskBusy.value=true
+  try{
+    const value=await workbenchMcpAPI("proposals/"+encodeURIComponent(id)+"/task",{stop},controller.signal)
+    if(alive && sequence===detailSequence) taskDetails.value=JSON.stringify(value,null,2)
+  }catch(e){
+    if(alive && sequence===detailSequence) taskDetails.value=String(e)
+  }finally{taskBusy.value=false}
+}
 const batchProgress = ref<{ done: number; total: number }>()
 const batchResult = ref<{ applied: number; unconfirmed: number }>()
 const controller = new AbortController()
@@ -700,6 +842,7 @@ function closeDetail() {
 }
 
 async function loadDetail(id: string) {
+  taskDetails.value=""
   const sequence = ++detailSequence
   openProposalID.value = id
   proposalDetail.value = undefined
@@ -826,6 +969,16 @@ const readState = async () => {
     enabled.value = state.enabled
     tokens.value = state.tokens ?? []
     approvalRequired.value = state.approvalRequired !== false
+    if (!savingPrompt.value && state.customPrompt) {
+      const editing = promptDirty.value
+      savedPrompt.value = state.customPrompt
+      if (!editing) promptDraft.value = { ...state.customPrompt }
+      // The write may have committed even if its response timed out.
+      if (editing && !promptDirty.value && promptError.value) {
+        promptError.value = ""
+        promptSaved.value = true
+      }
+    }
     pendingCount.value = state.pendingCount
     guide.value = state.guide
     loaded.value = true
@@ -843,7 +996,50 @@ const readState = async () => {
 const refresh = () => Promise.all([refreshState(), refreshList()])
 const refreshVisibleView = () => {
   if (!loaded.value) return refresh()
-  return view.value === "connect" ? refreshState() : refreshList()
+  return view.value === "pending" || view.value === "changes" ? refreshList() : refreshState()
+}
+const PROMPT_SAVE_TIMEOUT_MS = 8_000
+const savePrompt = async () => {
+  if (busy.value || !promptDirty.value) return
+  busy.value = savingPrompt.value = true
+  promptSaved.value = false
+  promptError.value = ""
+  const request = new AbortController()
+  const { signal } = request
+  const abort = () => request.abort()
+  controller.signal.addEventListener("abort", abort, { once: true })
+  let resumeStream: (() => void) | undefined
+  const timeout = setTimeout(abort, PROMPT_SAVE_TIMEOUT_MS)
+  try {
+    // Queue the write first so it can take the stream's HTTP/1.1 slot immediately.
+    const write = workbenchMcpAPI<McpPrompt>("custom-prompt", { ...promptDraft.value }, signal)
+    resumeStream = yieldBackendStream()
+    // Native writes may not observe the signal. Never apply a late response
+    // over an edit or retry made after the timeout.
+    const saved = await Promise.race([
+      write,
+      new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      }),
+    ])
+    if (!alive) return
+    // A live refresh started before this save may still carry the old prompt.
+    refreshSequence++
+    savedPrompt.value = saved
+    promptDraft.value = { ...saved }
+    promptSaved.value = true
+  } catch (e) {
+    if (alive) {
+      promptError.value = signal.aborted
+        ? t("workbench_mcp.prompt_save_timeout")
+        : (e as Error).message
+    }
+  } finally {
+    controller.signal.removeEventListener("abort", abort)
+    clearTimeout(timeout)
+    resumeStream?.()
+    busy.value = savingPrompt.value = false
+  }
 }
 const setApprovalPolicy = async (required: boolean) => {
   if (busy.value) return
@@ -1017,7 +1213,7 @@ useWorkbenchLiveQuery(["ai"], async () => {
   context: live,
   blocked: busy,
   immediate: true,
-  skipInitial: !!initialState && (view.value === "connect" || !!initialProposals),
+  skipInitial: !!initialState && (view.value === "connect" || view.value === "prompt" || !!initialProposals),
 })
 onBeforeUnmount(() => {
   alive = false

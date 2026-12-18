@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { AutomationConfigSchema, getDefaultGQLRequest, getDefaultRESTRequest } from '@apirequest/data';
 import { createHash } from 'crypto';
-import { capacityLimit, MIB } from 'src/capacity/capacity.service';
+import { capacityLimit } from 'src/capacity/capacity.service';
 
 export const ENTITIES = [
   'collection',
@@ -27,11 +27,7 @@ export function object(value: unknown): asserts value is Record<string, any> {
 }
 export function safeJSON(value: unknown) {
   const raw = JSON.stringify(value);
-  if (
-    !raw ||
-    Buffer.byteLength(raw, 'utf8') > capacityLimit('mcpConfigMiB') * MIB
-  )
-    throw new BadRequestException('单份配置内容超过上限');
+  if (!raw) throw new BadRequestException('无效的 JSON 配置');
   JSON.parse(raw, (key, val) => {
     if (['__proto__', 'constructor', 'prototype'].includes(key))
       throw new BadRequestException('配置内容包含不安全的字段名');
@@ -48,11 +44,7 @@ export function validateChange(value: unknown): Change {
   entity(value.entity);
   if (!['create', 'update', 'delete'].includes(value.operation))
     throw new BadRequestException('Unknown operation');
-  if (
-    typeof value.reason !== 'string' ||
-    !value.reason.trim() ||
-    value.reason.length > capacityLimit('mcpReasonChars')
-  )
+  if (typeof value.reason !== 'string' || !value.reason.trim())
     throw new BadRequestException('A reason is required');
   if (
     typeof value.idempotencyKey !== 'string' ||
@@ -141,9 +133,7 @@ export function validateData(
   for (const key of ['title', 'name'])
     if (
       value[key] !== undefined &&
-      (typeof value[key] !== 'string' ||
-        !value[key].trim() ||
-        value[key].length > capacityLimit('mcpNameChars'))
+      (typeof value[key] !== 'string' || !value[key].trim())
     )
       throw new BadRequestException(`Invalid ${key}`);
   if (value.variables !== undefined && !Array.isArray(value.variables))
@@ -238,7 +228,7 @@ export function validateData(
     for (const [k, max] of Object.entries({
       concurrency: capacityLimit('loadMaxConcurrency'),
       requests: capacityLimit('loadMaxRequests'),
-      durationSeconds: capacityLimit('loadMaxDurationSeconds'),
+      durationSeconds: Math.min(capacityLimit('loadMaxDurationSeconds'), Math.floor(Number.MAX_SAFE_INTEGER / 1000)),
       timeoutMs: capacityLimit('loadMaxTimeoutMs'),
     }))
       if (
@@ -254,7 +244,6 @@ export function validateData(
         value.config.iterations > capacityLimit('automationMaxIterations')) ||
       (value.config.delay !== undefined &&
         value.config.delay > capacityLimit('automationMaxDelaySeconds') * 1000) ||
-      (value.config.webhook?.channelIDs?.length ?? 0) > capacityLimit('notificationChannels') ||
       (!partial &&
         (value.config.iterations === undefined ||
           value.config.delay === undefined))

@@ -122,7 +122,7 @@ export async function archiveCommand(
     await mkdir(folder, { mode: 0o700 })
     const session = {
       id,
-      name: String(input.name ?? "HAR").slice(0, 120),
+      name: String(input.name ?? "HAR"),
       date: Date.now(),
       count: 0,
       dropped: 0,
@@ -144,7 +144,6 @@ export async function archiveCommand(
     if (input.session === activeID) throw Error("busy")
     manifest.name = String(input.name ?? "")
       .trim()
-      .slice(0, 120)
     if (!manifest.name) throw Error("invalid_rules")
     await save(join(folder, "session.json"), manifest)
     return {}

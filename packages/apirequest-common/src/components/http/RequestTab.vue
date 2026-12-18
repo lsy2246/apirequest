@@ -34,6 +34,8 @@
       />
       <div v-else-if="mode === 'load'" class="min-h-0 overflow-auto">
         <WorkbenchLoadTestPanel
+          :key="loadRequestId ?? tab.id"
+          :request-id="loadRequestId"
           :request="tab.document.request"
           :inherited="tab.document.inheritedProperties"
         />
@@ -138,6 +140,10 @@ const emit = defineEmits<{
 
 const tab = useVModel(props, "modelValue", emit)
 const mode = computed(() => tab.value.document.requestModePreference ?? "debug")
+const loadRequestId = computed(() => {
+  const { request, saveContext } = tab.value.document
+  if (saveContext && !saveContext.exampleID) return request.id ?? request._ref_id
+})
 const caseRequestId = computed(() => {
   const { request, saveContext } = tab.value.document
   if (!saveContext || saveContext.exampleID) return undefined

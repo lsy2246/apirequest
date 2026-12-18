@@ -1,21 +1,15 @@
-import { workbenchLimit } from "./service-capacity"
 import type { HistoryBranch } from "./publication-history-tree"
 export * from "./publication-history-tree"
 import { z } from "zod"
 
-const storedPublicationOptions = z.object({
+export const publicationOptions = z.object({
   shareHistory: z.boolean(),
   channelIDs: z.array(z.string().min(1).max(200)),
 })
-// 调低发送渠道数只约束新写入，读取历史文档时保留已有渠道和分享开关。
-export const publicationOptions = storedPublicationOptions.refine(
-  ({ channelIDs }) => channelIDs.length <= workbenchLimit("notificationChannels"),
-  { path: ["channelIDs"] }
-)
 export type PublicationOptions = z.infer<typeof publicationOptions>
 
 export function readPublicationOptions(value: unknown): PublicationOptions {
-  const parsed = storedPublicationOptions.safeParse(value)
+  const parsed = publicationOptions.safeParse(value)
   return parsed.success
     ? { ...parsed.data, channelIDs: [...new Set(parsed.data.channelIDs)] }
     : { shareHistory: false, channelIDs: [] }

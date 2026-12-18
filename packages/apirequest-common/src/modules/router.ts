@@ -249,6 +249,12 @@ export default <HoppModule>{
     })
 
     app.use(router)
+    if (import.meta.env.VITE_WORKBENCH_WEB || platform.localDesktop) {
+      void router.isReady().then(async () => {
+        const { bindWorkbenchSession } = await import("~/helpers/workbench-session-connection")
+        bindWorkbenchSession(router)
+      })
+    }
 
     if (currentWorkbenchBuild()) {
       const checkWhenVisible = () => {

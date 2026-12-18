@@ -203,6 +203,7 @@ const gqlTabConn = useService(GQLTabConnectionService)
 const selectedResponseTab = ref<string>(
   props.document?.responseTabPreference ?? "response"
 )
+watch(()=>doc.value?.responseTabPreference,tab=>{if(tab) selectedResponseTab.value=tab})
 watch(selectedResponseTab, (tab) => {
   if (doc.value) doc.value.responseTabPreference = tab
 })

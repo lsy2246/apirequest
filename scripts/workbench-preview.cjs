@@ -29,6 +29,13 @@ const server = http.createServer(async (req, res) => {
       body += chunk
       if (body.length > 65536) { res.writeHead(413); res.end(); return }
     }
+    if (url.pathname === "/login") { res.end(JSON.stringify({ token: "fixture-token" })); return }
+    if (url.pathname === "/authorized") {
+      const authorized = req.headers.authorization === "Bearer fixture-token"
+      res.statusCode = authorized ? 200 : 401
+      res.end(JSON.stringify({ authorized }))
+      return
+    }
     if (url.pathname === "/graphql") {
       const input = JSON.parse(body || "{}")
       const result = await graphql({ schema, source: input.query || "{ hello }", variableValues: input.variables, rootValue: { hello: "GraphQL 本地验证成功", profile: () => ({ name: "本地测试用户", role: "开发者" }) } })

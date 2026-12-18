@@ -5,6 +5,7 @@ import type { AIAccessState, AIAccessPageData } from "~/helpers/workbench-page-d
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
+  yieldStream: vi.fn(),
   prepare: vi.fn(),
   write: vi.fn(),
   native: vi.fn(),
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   route: { path: "/ai-access", query: {} as Record<string, string> },
 }))
 vi.mock("~/platform", () => ({ platform: mocks.platform }))
+vi.mock("~/services/workbench-realtime.service", () => ({ yieldBackendStream: mocks.yieldStream }))
 vi.mock("vue-router", () => ({ useRoute: () => mocks.route }))
 vi.mock("~/helpers/workbench-page-data", () => ({ takeWorkbenchPageData: () => mocks.initialState, loadAIAccessPageData: mocks.prepare }))
 vi.mock("~/composables/i18n", () => ({ useI18n: () => (key: string, values?: { page?: number }) => values?.page ? `${key} ${values.page}` : key }))
@@ -47,7 +49,12 @@ beforeEach(() => {
     value: { writeText: mocks.write },
   })
   let savedToken: NonNullable<AIAccessState["tokens"]>[number] | undefined
+  let customPrompt = { enabled: false, text: "" }
   mocks.api.mockImplementation(async (path: string, body) => {
+    if (path === "custom-prompt") {
+      customPrompt = { ...body }
+      return customPrompt
+    }
     if (path === "tokens") {
       savedToken = { id: "test-token", name: body?.name, permissions: body?.permissions, copyable: true }
       return { token: savedToken }
@@ -72,6 +79,7 @@ beforeEach(() => {
       enabled: !!savedToken,
       tokens: savedToken ? [savedToken] : [],
       approvalRequired: true,
+      customPrompt,
       pendingCount: 0,
       nextPendingExpiry: null,
       guide: { entities: ["collection", "mock", "mock_log"] },
@@ -80,6 +88,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   app?.unmount()
+  target?.remove()
   vi.useRealTimers()
   if (descriptor) Object.defineProperty(navigator, "clipboard", descriptor)
   else Reflect.deleteProperty(navigator, "clipboard")
@@ -87,6 +96,7 @@ afterEach(() => {
 
 async function mount(enable = true, refresh = true) {
   target = document.createElement("div")
+  document.body.appendChild(target)
   app = createApp(AIAccess)
   for (const name of ["HoppButtonPrimary", "HoppButtonSecondary"])
     app.component(
@@ -94,7 +104,7 @@ async function mount(enable = true, refresh = true) {
       defineComponent({
         props: ["label", "disabled", "loading"],
         setup: (props) => () =>
-          h("button", { disabled: props.disabled }, props.label),
+          h("button", { type: "button", disabled: props.disabled }, props.label),
       })
     )
   app.component("HoppSmartConfirmModal", { render: () => null })
@@ -123,8 +133,11 @@ async function fillTokenForm() {
   const name = target.querySelector<HTMLInputElement>("#mcp-token-form input")!
   name.value = "Workspace reader"
   name.dispatchEvent(new Event("input"))
-  target.querySelector<HTMLInputElement>('#mcp-token-form input[type="checkbox"]')!.dispatchEvent(new Event('change'))
+  grant("collection", "read").click()
   await nextTick()
+}
+function grant(resource: string, capability: string) {
+  return target.querySelector<HTMLInputElement>(`#grant-${resource}-${capability}`)!
 }
 function submitToken() {
   target.querySelector("#mcp-token-form")!.dispatchEvent(new Event("submit", { cancelable: true }))
@@ -133,10 +146,7 @@ function submitToken() {
 it("creates one token with independently selected resource permissions", async () => {
   await mount(false)
   await fillTokenForm()
-  target.querySelectorAll<HTMLInputElement>('#mcp-token-form input[type="checkbox"]')[1].dispatchEvent(new Event('change'))
-  await nextTick()
-  const writeMock = target.querySelector<HTMLButtonElement>('button[aria-label="workbench_mcp.entities.mock · workbench_mcp.permission_write"]')!
-  writeMock.click()
+  grant("mock", "write").click()
   await nextTick()
   submitToken()
   await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.copy_json"))
@@ -146,7 +156,7 @@ it("creates one token with independently selected resource permissions", async (
   }, expect.any(AbortSignal))
 })
 
-it.each(["read", "write"])("keeps bulk %s selections when filtering resource permissions", async (access) => {
+it.each(["read", "write", "execute", "full"])("keeps bulk %s selections when filtering resource permissions", async (access) => {
   await mount(false)
   await fillTokenForm()
   button(`workbench_mcp.all_${access}`).click()
@@ -155,12 +165,68 @@ it.each(["read", "write"])("keeps bulk %s selections when filtering resource per
   search.value = "mock"
   search.dispatchEvent(new Event("input"))
   await nextTick()
-  expect(target.querySelectorAll('#mcp-token-form input[type="checkbox"]')).toHaveLength(2)
+  expect(grant("collection", "read")).toBeNull()
+  expect(grant("mock", "read").checked).toBe(true)
+  expect(grant("mock_log", "read").checked).toBe(true)
+  expect(grant("mock_log", "write")).toBeNull()
+  expect(grant("mock_log", "execute")).toBeNull()
   submitToken()
   await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.copy_json"))
   expect(mocks.api).toHaveBeenCalledWith("tokens", {
     name: "Workspace reader",
-    permissions: ["collection", "mock", "mock_log"].map((resource) => ({ resource, access: resource === "mock_log" ? "read" : access })),
+    permissions: [
+      { resource: "collection", access: access === "full" || access === "write" ? "write" : "read" },
+      { resource: "mock", access },
+      { resource: "mock_log", access: "read" },
+    ],
+  }, expect.any(AbortSignal))
+})
+
+it("removes all writes when changing a token from full to read and execute", async () => {
+  await mount()
+  button("workbench_mcp.edit_permissions").click()
+  await nextTick()
+  button("workbench_mcp.all_full").click()
+  await nextTick()
+  expect(grant("mock", "write").checked).toBe(true)
+  button("workbench_mcp.all_execute").click()
+  await nextTick()
+  expect(grant("mock", "read").checked).toBe(true)
+  expect(grant("mock", "execute").checked).toBe(true)
+  expect(target.querySelector('#mcp-token-form input[id$="-write"]:checked')).toBeNull()
+  submitToken()
+  await vi.waitFor(() => expect(target.querySelector("#mcp-token-form")).toBeNull())
+  expect(mocks.api).toHaveBeenCalledWith("tokens/test-token/permissions", {
+    permissions: [
+      { resource: "collection", access: "read" },
+      { resource: "mock", access: "execute" },
+      { resource: "mock_log", access: "read" },
+    ],
+  }, expect.any(AbortSignal))
+})
+
+it("combines write and execute, and clears both when read is removed", async () => {
+  await mount(false)
+  await fillTokenForm()
+  const mock = () => ["read", "write", "execute"].map((key) => grant("mock", key).checked)
+  for (const [capability, expected] of [
+    ["execute", [true, false, true]],
+    ["write", [true, true, true]],
+    ["execute", [true, true, false]],
+    ["write", [true, false, false]],
+    ["write", [true, true, false]],
+    ["read", [false, false, false]],
+    ["execute", [true, false, true]],
+  ] as const) {
+    grant("mock", capability).click()
+    await nextTick()
+    expect(mock()).toEqual(expected)
+  }
+  submitToken()
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.copy_json"))
+  expect(mocks.api).toHaveBeenCalledWith("tokens", {
+    name: "Workspace reader",
+    permissions: [{ resource: "collection", access: "read" }, { resource: "mock", access: "execute" }],
   }, expect.any(AbortSignal))
 })
 
@@ -168,7 +234,7 @@ it("prefills current permissions and keeps edits separate until saved", async ()
   await mount()
   const edit = () => button("workbench_mcp.edit_permissions").click()
   const selected = () => Array.from(
-    target.querySelectorAll<HTMLInputElement>('#mcp-token-form input[type="checkbox"]'),
+    target.querySelectorAll<HTMLInputElement>('#mcp-token-form input[id$="-read"]'),
     (item) => item.checked
   )
   edit()
@@ -183,13 +249,13 @@ it("prefills current permissions and keeps edits separate until saved", async ()
   edit()
   await nextTick()
   expect(selected()).toEqual([true, false, false])
-  button("workbench_mcp.permission_write").click()
+  grant("collection", "write").click()
   await nextTick()
   expect(button("action.save").disabled).toBe(false)
   mocks.api.mockRejectedValueOnce(new Error("Save failed"))
   submitToken()
   await vi.waitFor(() => expect(target.textContent).toContain("Save failed"))
-  expect(button("workbench_mcp.permission_write").getAttribute("aria-pressed")).toBe("true")
+  expect(grant("collection", "write").checked).toBe(true)
   submitToken()
   await vi.waitFor(() => expect(target.querySelector("#mcp-token-form")).toBeNull())
   expect(mocks.api).toHaveBeenCalledWith("tokens/test-token/permissions", {
@@ -254,11 +320,178 @@ it("keeps other copy buttons available and preserves expanded permissions while 
   expect(permissions.open).toBe(true)
 })
 
+it.each([false, true])("edits the prompt in its own tab and preserves disabled Markdown (desktop %s)", async (desktop) => {
+  mocks.platform.localDesktop = desktop
+  await mount(false)
+  expect(target.querySelector("#mcp-prompt")).toBeNull()
+  button("workbench_mcp.custom_prompt").click()
+  await nextTick()
+  expect(button("workbench_mcp.new_token")).toBeUndefined()
+  expect(target.querySelector("#mcp-prompt-preview")).toBeNull()
+  expect(target.querySelector("[aria-controls=mcp-prompt-preview]")).toBeNull()
+  const input = target.querySelector<HTMLTextAreaElement>("#mcp-prompt")!
+  const toggle = button("action.enable")
+  const save = button("workbench_mcp.prompt_save")
+  expect(save.disabled).toBe(true)
+  const text = "## 示例\n  - 使用中文\n<img src=x>"
+  input.value = text
+  input.dispatchEvent(new Event("input"))
+  toggle.click()
+  await nextTick()
+  expect(save.disabled).toBe(false)
+  await mocks.refresh!()
+  expect(input.value).toBe(text)
+  save.click()
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.prompt_saved"))
+  expect(mocks.api).toHaveBeenCalledWith("custom-prompt", { enabled: true, text }, expect.anything())
+  toggle.click()
+  await nextTick()
+  save.click()
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.prompt_saved"))
+  await mocks.refresh!()
+  await nextTick()
+  expect(input.value).toBe(text)
+  expect(toggle.getAttribute("aria-checked")).toBe("false")
+  expect(mocks.api).toHaveBeenCalledWith("custom-prompt", { enabled: false, text }, expect.anything())
+  expect(mocks.api.mock.calls.some(([path]) => path.startsWith("proposals?"))).toBe(false)
+})
+
+it("opens a prepared prompt directly and retains unsaved edits across tabs", async () => {
+  mocks.route.query = { tab: "prompt" }
+  mocks.initialState = {
+    enabled: false, approvalRequired: true, pendingCount: 0,
+    nextPendingExpiry: null, guide: {}, customPrompt: { enabled: true, text: "saved" },
+  }
+  await mount(false, false)
+  expect(mocks.options?.skipInitial).toBe(true)
+  expect(mocks.api).not.toHaveBeenCalled()
+  const input = target.querySelector<HTMLTextAreaElement>("#mcp-prompt")!
+  expect(input.value).toBe("saved")
+  input.value = "draft"
+  input.dispatchEvent(new Event("input"))
+  button("workbench_mcp.connection").click()
+  await nextTick()
+  expect(target.querySelector("#mcp-prompt")).toBeNull()
+  button("workbench_mcp.custom_prompt").click()
+  await nextTick()
+  await mocks.refresh!()
+  expect(target.querySelector<HTMLTextAreaElement>("#mcp-prompt")!.value).toBe("draft")
+  expect(button("action.enable").getAttribute("aria-checked")).toBe("true")
+})
+
+it("yields a connection in the same click as the write, with no delay or duplicate", async () => {
+  mocks.route.query = { tab: "prompt" }
+  await mount(false)
+  const input = target.querySelector<HTMLTextAreaElement>("#mcp-prompt")!
+  input.value = "规范\n".repeat(100)
+  input.dispatchEvent(new Event("input"))
+  await nextTick()
+  const resume = vi.fn()
+  let finish!: () => void
+  mocks.api.mockImplementationOnce((_path, body) => new Promise((resolve) => {
+    finish = () => resolve(body)
+  }))
+  mocks.yieldStream.mockReturnValueOnce(resume)
+  const save = button("workbench_mcp.prompt_save")
+  save.click()
+  expect(mocks.api.mock.calls.at(-1)?.[0]).toBe("custom-prompt")
+  expect(mocks.yieldStream).toHaveBeenCalledOnce()
+  expect(mocks.api.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.yieldStream.mock.invocationCallOrder[0])
+  await nextTick()
+  expect(input.readOnly).toBe(true)
+  expect(input.disabled).toBe(false)
+  expect(save.disabled).toBe(true)
+  expect(resume).not.toHaveBeenCalled()
+  finish()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(resume).toHaveBeenCalledOnce()
+  expect(target.textContent).toContain("workbench_mcp.prompt_saved")
+  await vi.advanceTimersByTimeAsync(8000)
+  expect(target.querySelector("[role=alert]")).toBeNull()
+  expect(mocks.api.mock.calls.filter(([path]) => path === "custom-prompt")).toHaveLength(1)
+})
+
+it("keeps the draft on timeout and ignores a late result after retry", async () => {
+  mocks.route.query = { tab: "prompt" }
+  await mount(false)
+  const input = target.querySelector<HTMLTextAreaElement>("#mcp-prompt")!
+  const save = button("workbench_mcp.prompt_save")
+  input.value = "draft"
+  input.dispatchEvent(new Event("input"))
+  button("action.enable").click()
+  await nextTick()
+  let finish!: () => void
+  let signal!: AbortSignal
+  const resume = vi.fn()
+  mocks.yieldStream.mockReturnValueOnce(resume)
+  mocks.api.mockImplementationOnce((_path, body, current) => {
+    signal = current
+    return new Promise((resolve) => { finish = () => resolve(body) })
+  })
+  save.click()
+  await vi.advanceTimersByTimeAsync(8000)
+  expect(signal.aborted).toBe(true)
+  expect(resume).toHaveBeenCalledOnce()
+  expect(target.textContent).toContain("workbench_mcp.prompt_save_timeout")
+  expect(input.value).toBe("draft")
+  expect(input.readOnly).toBe(false)
+  expect(save.disabled).toBe(false)
+  input.value = "revised"
+  input.dispatchEvent(new Event("input"))
+  save.click()
+  await vi.waitFor(() => expect(target.textContent).toContain("workbench_mcp.prompt_saved"))
+  finish()
+  await vi.advanceTimersByTimeAsync(8000)
+  expect(input.value).toBe("revised")
+  expect(button("action.enable").getAttribute("aria-checked")).toBe("true")
+  expect(mocks.yieldStream).toHaveBeenCalledTimes(2)
+  expect(target.querySelector("[role=alert]")).toBeNull()
+})
+
+it("only acknowledges a timed-out save when a fresh read matches the draft", async () => {
+  mocks.route.query = { tab: "prompt" }
+  await mount(false)
+  const input = target.querySelector<HTMLTextAreaElement>("#mcp-prompt")!
+  input.value = "draft"
+  input.dispatchEvent(new Event("input"))
+  await nextTick()
+  mocks.api.mockImplementationOnce(() => new Promise(() => {}))
+  button("workbench_mcp.prompt_save").click()
+  await vi.advanceTimersByTimeAsync(8000)
+  await mocks.refresh!()
+  expect(target.textContent).toContain("workbench_mcp.prompt_save_timeout")
+  expect(input.value).toBe("draft")
+  mocks.api.mockResolvedValueOnce({
+    customPrompt: { enabled: false, text: "draft" }, pendingCount: 0, nextPendingExpiry: null,
+  })
+  await mocks.refresh!()
+  expect(target.querySelector("[role=alert]")).toBeNull()
+  expect(target.textContent).toContain("workbench_mcp.prompt_saved")
+  expect(button("workbench_mcp.prompt_save").disabled).toBe(true)
+})
+
+it("keeps an unsaved prompt on error and restores saved settings on cancel", async () => {
+  mocks.route.query = { tab: "prompt" }
+  await mount(false)
+  const input = target.querySelector<HTMLTextAreaElement>("#mcp-prompt")!
+  input.value = "draft"
+  input.dispatchEvent(new Event("input"))
+  await nextTick()
+  mocks.api.mockRejectedValueOnce(new Error("Cannot save prompt"))
+  button("workbench_mcp.prompt_save").click()
+  await vi.waitFor(() => expect(target.textContent).toContain("Cannot save prompt"))
+  expect(input.value).toBe("draft")
+  button("action.cancel").click()
+  await nextTick()
+  expect(input.value).toBe("")
+  expect(target.textContent).not.toContain("Cannot save prompt")
+})
+
 it("opens MCP connection when the old saved configurations link is used", async () => {
   mocks.route.query = { tab: "configs" }
   await mount(false)
   const tabs = Array.from(target.querySelectorAll("nav button"), (tab) => tab.textContent?.trim())
-  expect(tabs).toEqual(["workbench_mcp.connection", "workbench_mcp.pending_tab", "workbench_mcp.changes_tab"])
+  expect(tabs).toEqual(["workbench_mcp.connection", "workbench_mcp.custom_prompt", "workbench_mcp.pending_tab", "workbench_mcp.changes_tab"])
   expect(button("workbench_mcp.connection").getAttribute("aria-pressed")).toBe("true")
   expect(mocks.api.mock.calls.map(([path]) => path)).toEqual(["state"])
 })
@@ -420,7 +653,7 @@ describe("AI Access proposal loading", () => {
 describe("AI tab switching", () => {
   it("keeps navigation between the title and every tab's content", async () => {
     await mount(false)
-    for (const label of ["workbench_mcp.connection", "workbench_mcp.pending_tab", "workbench_mcp.changes_tab"]) {
+    for (const label of ["workbench_mcp.connection", "workbench_mcp.custom_prompt", "workbench_mcp.pending_tab", "workbench_mcp.changes_tab"]) {
       button(label).click()
       await nextTick()
       const header = target.querySelector("header")!

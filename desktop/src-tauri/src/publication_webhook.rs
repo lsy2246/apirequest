@@ -133,6 +133,9 @@ pub async fn workbench_notification(
     } else {
         vec![]
     };
+    if operation == "channel_configs" {
+        return Ok(json!(channels));
+    }
     if operation == "list" {
         return Ok(Value::Array(channels.iter().map(|c| json!({
             "id": c.id, "name":c.name,"url":c.url,"format":c.format,"enabled":c.enabled,"hasSecret":!c.secret.is_empty()
@@ -188,10 +191,8 @@ pub async fn workbench_notification(
             || url.fragment().is_some()
             || !matches!(channel.format.as_str(), "json" | "feishu")
             || channel.name.trim().is_empty()
-            || channel.name.chars().count() > 100
             || channel.url.len() > 4096
             || channel.secret.len() > 4096
-            || channels.len() >= 100
         {
             return Err("通知配置无效".into());
         }

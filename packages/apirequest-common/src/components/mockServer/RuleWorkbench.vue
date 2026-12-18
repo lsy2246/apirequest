@@ -373,7 +373,6 @@
             }}<input
               v-model.trim="name"
               required
-              maxlength="100"
               class="mock-field mt-2 w-full"
               :placeholder="t('mock_rule.service_placeholder')"
           /></label></form
@@ -472,7 +471,6 @@
               >{{ t("environment.name") }}
               <input
                 v-model.trim="rule.name"
-                maxlength="100"
                 class="mock-field mt-1 w-full"
               />
             </label>
@@ -567,7 +565,6 @@
                   type="button"
                   outline
                   :label="t('mock_rule.add_condition')"
-                  :disabled="rule.conditions.length >= serviceLimits.mockConditions"
                   @click="
                     rule.conditions.push({
                       source: 'header',
@@ -635,12 +632,15 @@
                       "
                   /></label>
                 </div>
+                <label class="block">{{ t("mock_rule.task_key") }}
+                  <input v-model.trim="rule.taskKey" :aria-label="t('mock_rule.task_key')" class="mock-field mt-1 w-full" placeholder="path.taskId" maxlength="128" />
+                  <span class="mt-1 block text-secondaryLight">{{ t("mock_rule.task_key_hint") }}</span>
+                </label>
                 <template v-if="rule.scenario"
                   ><label class="block"
                     >{{ t("mock_tools.scenario")
                     }}<input
                       v-model="rule.scenario.name"
-                      maxlength="100"
                       class="mock-field mt-1 w-full"
                   /></label>
                   <div v-if="rule.scenario.name" class="grid grid-cols-2 gap-3">
@@ -648,13 +648,11 @@
                       >{{ t("mock_tools.required_state")
                       }}<input
                         v-model="rule.scenario.requiredState"
-                        maxlength="100"
                         class="mock-field mt-1 w-full" /></label
                     ><label
                       >{{ t("mock_tools.next_state")
                       }}<input
                         v-model="rule.scenario.nextState"
-                        maxlength="100"
                         class="mock-field mt-1 w-full"
                     /></label></div
                 ></template>
@@ -679,7 +677,6 @@
                   type="button"
                   outline
                   :label="t('mock_rule.add_step')"
-                  :disabled="rule.steps.length >= serviceLimits.mockSteps"
                   @click="rule.steps.push(newStep())"
                 />
               </div>
@@ -771,7 +768,6 @@
                       v-model.number="step.times"
                       type="number"
                       min="1"
-                      :max="serviceLimits.mockStepTimes"
                       required
                       class="mock-field mt-1 w-full"
                     />
@@ -815,6 +811,18 @@
                     spellcheck="false"
                   />
                 </label>
+                <div v-if="step.action === 'sse'" class="grid grid-cols-2 gap-2">
+                  <label>{{ t("mock_rule.event_delays") }}
+                    <input :aria-label="t('mock_rule.event_delays')" :value="step.eventDelaysMs?.join(', ')" placeholder="0, 120, 500"
+                      class="mock-field mt-1 w-full" @change="setDelays(step, ($event.target as HTMLInputElement).value)" />
+                  </label>
+                  <label>{{ t("mock_rule.disconnect_bytes") }}
+                    <input type="number" min="0" step="1" class="mock-field mt-1 w-full"
+                      :aria-label="t('mock_rule.disconnect_bytes')" :value="step.disconnectAfterBytes"
+                      @input="step.disconnectAfterBytes = ($event.target as HTMLInputElement).value === '' ? undefined : ($event.target as HTMLInputElement).valueAsNumber" />
+                  </label>
+                  <p class="col-span-2 text-secondaryLight">{{ t("mock_rule.delays_hint") }}</p>
+                </div>
                 <WorkbenchToggle
                   v-if="step.action === 'sse' || step.action === 'websocket'"
                   v-model="step.disconnectAfter"
@@ -1026,7 +1034,7 @@
             @click="resetRule"
           />
           <span v-if="!dirty" class="text-tiny text-secondaryLight">{{
-            t("mock_rule.hits", { count: state?.hits[rule.id] ?? 0 })
+            t("mock_rule.hits", { count: Object.entries(state?.hits ?? {}).reduce((sum, [key, n]) => sum + (key.split('|')[0] === rule.id ? n : 0), 0) })
           }}</span>
         </div>
       </template>
@@ -1427,8 +1435,15 @@ function newStep(): DraftStep {
     delayMs: "",
   }
 }
+function setDelays(step: DraftStep, value: string) {
+  step.eventDelaysMs = value.trim() ? value.split(/[,，]/).map(ms => ms.trim() ? Number(ms) : NaN) : undefined
+}
 function seedStream(step: DraftStep, action: DraftStep["action"]) {
   step.action = action
+  if (action !== "sse") {
+    delete step.eventDelaysMs
+    delete step.disconnectAfterBytes
+  }
   if (action === "script")
     step.script ??= {
       code: "const items = request.body?.items ?? [];\nconst total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);\nreturn { statusCode: 200, body: { total } };",

@@ -7,16 +7,21 @@ const name = z
   .string()
   .trim()
   .min(1)
-  .max(100)
   .refine((value) => !/[\u0000-\u001f\u007f]/.test(value))
 const id = z.string().min(1).max(256)
 const flag = z.boolean().optional()
+// 下次运行时间必须能表示为有效日期。
+export function validScheduleInterval(minutes: number) {
+  return Number.isSafeInteger(minutes) && minutes > 0 &&
+    Number.isFinite(new Date(Date.now() + minutes * 60_000).getTime())
+}
+
 const scheduleRule = z
   .discriminatedUnion("type", [
     z
       .object({
         type: z.literal("interval"),
-        minutes: z.number().int().positive().refine((n) => n <= workbenchLimit("scheduleIntervalMinutes")),
+        minutes: z.number().int().positive().refine(validScheduleInterval),
       })
       .strict(),
     z
@@ -44,7 +49,7 @@ export const mcpResourceSchemas = {
       name: name.optional(),
       kind: z.enum(["single", "collection"]).optional(),
       isActive: flag,
-      rules: z.array(z.unknown()).refine((rules) => rules.length <= workbenchLimit("mockRuleCount")).optional(),
+      rules: z.array(z.unknown()).optional(),
     })
     .strict(),
   capture_settings: z
@@ -60,7 +65,7 @@ export const mcpResourceSchemas = {
         .array(
           z
             .object({
-              name: z.string().max(120).optional(),
+              name: z.string().optional(),
               enabled: flag,
               match: z.string().min(1).max(1024),
               method: z
@@ -70,13 +75,12 @@ export const mcpResourceSchemas = {
               action: z.enum(["pause_request", "pause_response"]),
             })
             .strict()
-        )
-        .refine((rules) => rules.length <= workbenchLimit("captureRuleCount")),
+        ),
     })
     .strict(),
   request_cases: z
     .object({
-      cases: CaseSchema.array().refine((cases) => cases.length <= workbenchLimit("mcpCaseCount")).optional(),
+      cases: CaseSchema.array().optional(),
       changes: z
         .array(
           z.discriminatedUnion("operation", [
@@ -98,7 +102,6 @@ export const mcpResourceSchemas = {
           ])
         )
         .min(1)
-        .refine((changes) => changes.length <= workbenchLimit("mcpCaseCount"))
         .optional(),
     })
     .strict()
@@ -112,7 +115,7 @@ export const mcpResourceSchemas = {
       enabled: flag,
       autoCleanup: flag,
       retentionDays: z.number().int().min(1).refine((n) => n <= workbenchLimit("historyRetentionDays")).optional(),
-      excludedRequestIds: id.array().refine((ids) => ids.length <= workbenchLimit("historyExcludedRequests")).optional(),
+      excludedRequestIds: id.array().optional(),
     })
     .strict(),
   notification_channel: z
@@ -328,7 +331,6 @@ export const mcpDesktopResources: readonly McpResource[] =
     (kind) =>
       ![
         "automation_schedule",
-        "notification_channel",
         "site_settings",
         "service_capacity",
       ].includes(kind)
@@ -387,7 +389,7 @@ export function mcpResourceGuide(kinds: readonly McpResource[]) {
           {
             mock: {
               notes:
-                "Edit static rule sets or service name/status in separate proposals. Forwarding, scripts and callbacks are managed in the UI.",
+                "Edit static rule sets or service name/status in separate proposals. Use mock.configure with execute and write access for dynamic rules.",
             },
             request_cases: {
               notes:
@@ -395,15 +397,15 @@ export function mcpResourceGuide(kinds: readonly McpResource[]) {
             },
             automation_schedule: {
               notes:
-                "Update draftRule only. Existing active schedules are unchanged.",
+                "Update draftRule only. Use automation_schedule.save to activate or disable a schedule.",
             },
             capture_rules: {
               notes:
-                "MCP accepts pause_request and pause_response rules. Other actions are managed in the UI.",
+                "MCP accepts pause_request and pause_response rules. Use capture.configure for all rule types.",
             },
             notification_channel: {
               notes:
-                "Edit channel name and enabled status. Delivery URLs and signing secrets are managed in the UI.",
+                "Edit channel name and enabled status. Use notification_channel.save for URLs and signing secrets.",
             },
           } as Partial<Record<McpResource, { notes: string }>>
         )[kind],
@@ -418,7 +420,7 @@ export function mcpResourceGuide(kinds: readonly McpResource[]) {
   )
 }
 
-export type McpPermission = { resource: string; access: "read" | "write" }
+export type McpPermission = { resource: string; access: "read" | "write" | "execute" | "full" }
 export type McpTokenSummary = {
   id: string
   name: string
@@ -429,7 +431,7 @@ export type McpTokenSummary = {
 const permissionList = (available: readonly string[]) =>
   z.array(z.object({
     resource: z.string(),
-    access: z.enum(["read", "write"]),
+    access: z.enum(["read", "write", "execute", "full"]),
   }).strict()).min(1).max(available.length)
 
 function validatePermissions(permissions: McpPermission[], available: readonly string[]) {
@@ -438,7 +440,7 @@ function validatePermissions(permissions: McpPermission[], available: readonly s
     if (
       !available.includes(resource) ||
       selected.has(resource) ||
-      (access === "write" &&
+      (access !== "read" &&
         isMcpResource(resource) &&
         !mcpResourceOperations[resource].length)
     )
@@ -462,12 +464,12 @@ export function parseMcpPermissions(input: unknown, available: readonly string[]
 export function mcpHasPermission(
   permissions: readonly McpPermission[],
   resource: unknown,
-  access: "read" | "write"
+  access: "read" | "write" | "execute"
 ) {
   return permissions.some(
     (grant) =>
       grant.resource === resource &&
-      (access === "read" || grant.access === "write")
+      (access === "read" || grant.access === access || grant.access === "full")
   )
 }
 
@@ -541,6 +543,5 @@ export function prepareMcpCases(before: unknown, patch: unknown) {
       )
     }
   }
-  if (cases.size > workbenchLimit("mcpCaseCount")) throw new Error("Too many cases in one request")
   return [...cases.values()]
 }

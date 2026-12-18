@@ -140,19 +140,18 @@ export class WorkspaceIndexService {
   }
 
   async searchRequests(userUid: string, value: unknown) {
-    if (typeof value !== 'string' || value.length > capacityLimit('searchQueryChars'))
+    if (typeof value !== 'string')
       throw new BadRequestException('Invalid search text');
     const text = value.trim();
     if (!text) return [];
     const pattern = `%${text.replace(/[\\%_]/g, '\\$&')}%`;
-    const resultSize = capacityLimit('searchResultSize');
     return this.prisma.$queryRaw<RequestSummary[]>`
       SELECT "id", "collectionID", "title", "orderIndex", "updatedOn",
              "refID", "method", "endpoint", "gql", "hasResponses"
       FROM "UserRequestSummary"
       WHERE "userUid" = ${userUid} AND
         ("title" ILIKE ${pattern} OR "endpoint" ILIKE ${pattern})
-      ORDER BY ("title" ILIKE ${pattern}) DESC, "title", "id" LIMIT ${resultSize}
+      ORDER BY ("title" ILIKE ${pattern}) DESC, "title", "id"
     `;
   }
 

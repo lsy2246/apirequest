@@ -197,6 +197,7 @@ fn main() {
             backup::workbench_backup,
             cloud::workbench_cloud,
             mcp::workbench_mcp_access,
+            mcp::workbench_mcp_capacity,
             mcp::workbench_mcp_reply,
             mcp::workbench_documentation_url,
             publication_webhook::workbench_notification,

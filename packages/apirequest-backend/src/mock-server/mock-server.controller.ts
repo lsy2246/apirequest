@@ -70,7 +70,7 @@ export class MockServerController {
     const mockServer = (req as any).mockServer as MockServer;
     const isSubdomainAccess = (req as any).isSubdomainAccess === true;
 
-    if (!mockServerId) {
+    if (!mockServerId || mockServer.collectionID) {
       return res.status(HttpStatus.NOT_FOUND).json({
         error: 'Not found',
         message: 'Mock server ID not found',
@@ -98,7 +98,6 @@ export class MockServerController {
       }
     });
 
-    if(!mockServer.ruleSet || mockServer.collectionID) return res.status(HttpStatus.NOT_FOUND).json({error:'Mock service not found'});
     try {
       const parsedBody = Buffer.isBuffer(req.body)
         ? req.body.toString('utf8')
@@ -114,9 +113,11 @@ export class MockServerController {
         protocol: 'http',
         secure: req.secure,
       };
-      const outcome = mockServer.ruleSet
-        ? await this.mockRuleService.match(mockServerId, incoming)
-        : null;
+      const outcome = await this.mockRuleService.match(
+        mockServerId,
+        incoming,
+        mockServer,
+      );
       if (outcome && 'stopped' in outcome) {
         return res
           .status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -129,14 +130,17 @@ export class MockServerController {
           name: selection.rule.name || selection.rule.path,
           step: selection.stepNumber,
           hit: selection.hit,
+          taskId: selection.taskId,
           delayMs: selection.step.delayMs ?? mockServer.delayInMs,
           action: selection.step.action,
           trace: selection.trace,
+          metrics: selection.metrics,
         };
-      } else if (mockServer.ruleSet) {
+      } else {
         res.locals.mockMatch = {
           unmatched: true,
-          trace: outcome && 'trace' in outcome ? outcome.trace : [],
+          trace: outcome.trace,
+          metrics: outcome.metrics,
         };
       }
       if (
@@ -320,13 +324,20 @@ export class MockServerController {
           if (method === 'HEAD') return res.end();
           res.flushHeaders();
           const events = sseEvents(selection.step.body);
+          let remaining = selection.step.disconnectAfterBytes;
           for (const [index, event] of events.entries()) {
-            if (index && selection.step.intervalMs)
-              await wait(selection.step.intervalMs, undefined, {
-                signal: abort.signal,
-              });
-            if (!res.write(event + '\n\n'))
-              await once(res, 'drain', { signal: abort.signal });
+            if (remaining === 0) return res.destroy();
+            const delay = selection.step.eventDelaysMs?.[index] ?? (index ? selection.step.intervalMs : 0);
+            if (delay) await wait(delay, undefined, { signal: abort.signal });
+            const chunk = Buffer.from(event + '\n\n').subarray(0, remaining);
+            if (remaining != null) {
+              remaining -= chunk.length;
+              if (remaining === 0) {
+                res.write(chunk, () => res.destroy());
+                return;
+              }
+            }
+            if (!res.write(chunk)) await once(res, 'drain', { signal: abort.signal });
           }
           if (selection.step.disconnectAfter) res.destroy();
           else res.end();

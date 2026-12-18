@@ -1,5 +1,5 @@
 import { workbenchEvents } from '../workbench-events';
-import { capacityDefaults as defaultValues, setWorkbenchCapacity } from '@apirequest/data';
+import { allowsZeroCapacity, capacityValue, capacityDefaults as defaultValues, setWorkbenchCapacity } from '@apirequest/data';
 import {
   BadRequestException,
   ConflictException,
@@ -19,7 +19,7 @@ type Setting = keyof typeof defaultValues;
 export type CapacityValues = Record<Setting, number>;
 let activeCapacity: CapacityValues = { ...defaultValues };
 export const capacitySnapshot = () => ({ ...activeCapacity });
-export const capacityLimit = (key: Setting) => activeCapacity[key];
+export const capacityLimit = (key: Setting) => capacityValue(key, activeCapacity[key]);
 export type CapacityRateGroup =
   | 'workspaceReads'
   | 'batchReads'
@@ -36,21 +36,12 @@ export type RelayCapacity = Pick<
   'relayConcurrency' | 'relayTimeoutSeconds' | 'relayBodyMiB'
 >;
 
-const rateGroups: CapacityRateGroup[] = [
-  'workspaceReads',
-  'batchReads',
-  'externalMcp',
-  'publicMock',
-  'relayRequests',
-];
-const rateSettings = new Set<Setting>(rateGroups);
 const timerSettings = new Set<Setting>([
   'rateWindowSeconds',
   'relayTimeoutSeconds',
   'syncTimeoutSeconds',
   'workspaceImportTimeoutSeconds',
   'automationMaxDelaySeconds',
-  'loadMaxDurationSeconds',
 ]);
 // Node timers roll over to a 1 ms delay above this value.
 const maxTimerMs = 2 ** 31 - 1;
@@ -69,13 +60,15 @@ export class CapacityService implements OnModuleInit {
       if (!Object.hasOwn(defaultValues, key))
         throw new BadRequestException('Unknown capacity setting');
       const setting = key as Setting;
-      const allowsZero = rateSettings.has(setting);
+      const allowsZero = allowsZeroCapacity(setting);
       if (!Number.isSafeInteger(value) || value < (allowsZero ? 0 : 1))
         throw new BadRequestException(
           `${key} 必须为${allowsZero ? '非负' : '正'}整数`,
         );
       if (setting.endsWith('Minutes') && !Number.isSafeInteger(value * 60000))
         throw new BadRequestException(`${key} 超出系统可表示的时长`);
+      if (setting === 'loadMaxDurationSeconds' && !Number.isSafeInteger(value * 1000))
+        throw new BadRequestException('压测时长超出系统可表示的范围');
       if (timerSettings.has(setting) && value * 1000 > maxTimerMs)
         throw new BadRequestException(`${key} 超出系统计时器可表示的时长`);
       if (setting.endsWith('Ms') && setting !== 'caseDefaultTimeoutMs' && value > maxTimerMs)
@@ -97,7 +90,13 @@ export class CapacityService implements OnModuleInit {
       setWorkbenchCapacity(activeCapacity);
       return;
     }
-    const overrides = this.parse(JSON.parse(row.value));
+    const stored = JSON.parse(row.value);
+    // 只在读取已保存的配置时跳过已删除的项，保存时仍校验每个键。
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      for (const key of Object.keys(stored))
+        if (!Object.hasOwn(defaultValues, key)) delete stored[key];
+    }
+    const overrides = this.parse(stored);
     this.state = {
       values: { ...defaultValues, ...overrides },
       revision: row.revision,
@@ -134,9 +133,7 @@ export class CapacityService implements OnModuleInit {
     if (route.startsWith('/v1/workbench-mcp/execution/socket'))
       return Math.max(defaultLimit, current.socketMessageKiB * KIB * 12 + MIB);
     switch (route) {
-      // MCP 提案、脚本和 WebSocket 的信封可能大于普通 JSON 请求。
-      case '/v1/workbench-mcp/tool':
-        return Math.max(defaultLimit, (current.mcpConfigMiB + 1) * MIB);
+      // 脚本和 WebSocket 的信封可能大于普通 JSON 请求。
       case '/v1/workbench-mcp/execution/scripts':
         return Math.max(defaultLimit, current.executionScriptChars * 6 + MIB);
       case '/v1/auth/local-collections':

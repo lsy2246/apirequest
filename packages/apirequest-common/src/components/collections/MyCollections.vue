@@ -1018,8 +1018,8 @@ async function runTreeExpansion(command: ExpansionCommand) {
     const remember = (folders: HoppCollection[], parent = "") => {
       folders.forEach((folder, index) => {
         const path = parent ? `${parent}/${index}` : String(index)
-        if (command.paths && !command.paths.has(path)) return
         if (isRootRequestCollection(folder)) return
+        if(command.paths && !command.paths.has(path)) return remember(folder.folders,path)
         const id = folderIdentity(folder)
         if (id) saved[id] = command.open
         remember(folder.folders, path)
@@ -1509,6 +1509,12 @@ const localMatches = computed(() => {
   )
 })
 
+defineActionHandler("collection.tree-expansion", ({path,open,complete})=>{
+  if(props.saveRequest) return
+  sidebarVisible.value=true
+  const paths=path ? new Set(open ? folderPaths(path) : [path]) : undefined
+  void runTreeExpansion({open,paths}).then(complete)
+})
 defineActionHandler("collection.reveal-folder", ({ path }) => {
   if (props.saveRequest) return
   sidebarVisible.value = true

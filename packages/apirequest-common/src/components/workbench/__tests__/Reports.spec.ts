@@ -117,6 +117,20 @@ const report = {
 }
 
 describe("automation reports and live progress", () => {
+  it("compares two selected runs and marks regressions and fixes", async () => {
+    const next = { ...report, id: "run-2", steps: report.steps.map(s => ({ ...s, passed: !s.passed })) }
+    mocks.localReports = [report, next]
+    const target = mount(Reports, { kind: "automation" })
+    const selects = target.querySelectorAll("select")
+    for (const [i, id] of [report.id, next.id].entries()) {
+      selects[i].value = id
+      selects[i].dispatchEvent(new Event("change"))
+    }
+    await nextTick()
+    Array.from(target.querySelectorAll("button")).find(button => button.textContent === "workbench.compare_reports")!.click()
+    await vi.waitFor(() => expect(target.textContent).toContain("workbench.compare_regressed"))
+    expect(target.textContent).toContain("workbench.compare_fixed")
+  })
   it("follows the server cursor to an older load report and returns to the first page", async () => {
     const cursor = "2026-11-13T00:00:00.000Z~load:current"
     const current = { ...report, id: "load:current", kind: "load", name: "Latest load test" }

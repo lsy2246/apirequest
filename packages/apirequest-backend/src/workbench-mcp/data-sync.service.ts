@@ -295,10 +295,7 @@ export class WorkbenchDataSyncService {
     ];
   }
   validate(body: any) {
-    if (
-      !Array.isArray(body?.entries) ||
-      body.entries.length > capacityLimit('workspaceImportEntries')
-    )
+    if (!Array.isArray(body?.entries))
       throw new BadRequestException('无效的配置列表');
     for (const entry of body.entries) {
       if (
@@ -326,7 +323,7 @@ export class WorkbenchDataSyncService {
         if (
           typeof entry.data.name !== 'string' ||
           !entry.data.name.trim() ||
-          entry.data.name.length > 100
+          /[\u0000-\u001f\u007f]/.test(entry.data.name)
         )
           throw new BadRequestException('无效的 Mock 名称');
         if (
@@ -348,10 +345,7 @@ export class WorkbenchDataSyncService {
     return { valid: true };
   }
   async importWorkspace(uid: string, body: any) {
-    if (
-      !Array.isArray(body?.entries) ||
-      body.entries.length > capacityLimit('workspaceImportEntries')
-    )
+    if (!Array.isArray(body?.entries))
       throw new BadRequestException('无效的配置列表');
     const entries = body.entries;
     for (const e of entries)
@@ -371,7 +365,6 @@ export class WorkbenchDataSyncService {
         e.id.length <= e.kind.length + 1 ||
         !e.id.startsWith(e.kind + ':') ||
         typeof e.name !== 'string' ||
-        e.name.length > 1000 ||
         !e.data ||
         typeof e.data !== 'object' ||
         Array.isArray(e.data)
@@ -646,7 +639,6 @@ export class WorkbenchDataSyncService {
                   revision: ((previous?.ruleSet as any)?.revision ?? 0) + 1,
                   rules: parseMockRules(data.rules ?? []),
                   options: parseOptions(data.options ?? {}),
-                  hits: {},
                 },
               };
               await tx.mockServer.upsert({
@@ -661,6 +653,7 @@ export class WorkbenchDataSyncService {
                 },
                 update: { ...value, deletedAt: null },
               });
+              await tx.mockRuntime.deleteMany({ where: { mockServerID: id } });
             } else {
               const previous = await tx.workbenchConfig.findUnique({
                 where: { id },

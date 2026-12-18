@@ -1,3 +1,4 @@
+import { WorkbenchExecutor } from './workbench-executor';
 import { PublicationNotifications } from './publication-notifications';
 import { SiteSettingsModule } from 'src/site-settings/site-settings.module';
 import { Module } from '@nestjs/common';
@@ -30,6 +31,7 @@ import { McpResourcesService } from './mcp-resources.service';
     UserHistoryModule,
   ],
   providers: [
+    { provide:'WORKBENCH_EXECUTOR', useClass: WorkbenchExecutor },
     WorkbenchSockets,
     WorkbenchLoadTests,
     WorkbenchCloudSync,

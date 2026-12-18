@@ -35,6 +35,7 @@
           @keyup.s="shareRequestAction?.$el.click()"
           @keyup.w="closeAction?.$el.click()"
           @keyup.x="closeOthersAction?.$el.click()"
+          @keyup.a.exact="closeAllAction?.$el.click()"
           @keyup.escape="hide()"
         >
           <HoppSmartItem
@@ -106,6 +107,19 @@
               }
             "
           />
+          <HoppSmartItem
+            v-if="isRemovable"
+            ref="closeAllAction"
+            :icon="IconCopyX"
+            :label="t('tab.close_all')"
+            :shortcut="['A']"
+            @click="
+              () => {
+                hide()
+                emit('close-all-tabs')
+              }
+            "
+          />
         </div>
       </template>
     </tippy>
@@ -120,6 +134,7 @@ import { LATEST_RESPONSE_NAME } from "~/helpers/tab/saved-response"
 import { useI18n } from "~/composables/i18n"
 import IconGraphql from "~icons/hopp/graphql"
 import IconXCircle from "~icons/lucide/x-circle"
+import IconCopyX from "~icons/lucide/copy-x"
 import IconXSquare from "~icons/lucide/x-square"
 import IconFileEdit from "~icons/lucide/file-edit"
 import IconCopy from "~icons/lucide/copy"
@@ -161,6 +176,7 @@ const emit = defineEmits<{
   (event: "open-rename-modal"): void
   (event: "close-tab"): void
   (event: "close-other-tabs"): void
+  (event: "close-all-tabs"): void
   (event: "duplicate-tab"): void
   (event: "share-tab-request"): void
 }>()
@@ -171,6 +187,7 @@ const options = ref<TippyComponent | null>(null)
 const renameAction = ref<HTMLButtonElement | null>(null)
 const shareRequestAction = ref<HTMLButtonElement | null>(null)
 const closeAction = ref<HTMLButtonElement | null>(null)
+const closeAllAction = ref<HTMLButtonElement | null>(null)
 const closeOthersAction = ref<HTMLButtonElement | null>(null)
 const duplicateAction = ref<HTMLButtonElement | null>(null)
 </script>

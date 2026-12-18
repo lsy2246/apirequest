@@ -312,11 +312,12 @@
                     :label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.target')}`"
                   />
                   <input
-                    v-if="['json', 'header'].includes(assertion.target)"
+                    v-if="['json', 'header', 'sse'].includes(assertion.target)"
                     v-model="assertion.path"
                     :required="assertion.target === 'header'"
                     :aria-label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.path')}`"
                     :placeholder="
+                      assertion.target === 'sse' ? '[0].json.choices[0].delta.content' :
                       assertion.target === 'json'
                         ? 'data.items[0].id'
                         : 'Content-Type'
@@ -339,6 +340,7 @@
               </div>
               <p class="text-tiny text-secondaryLight">
                 {{ t("request_case.assertion_hint") }}
+                <span v-if="draft.assertions.some(a => a.target === 'sse')" class="block">{{ t("request_case.sse_hint") }}</span>
               </p>
             </div>
             <details class="p-4">
@@ -723,7 +725,7 @@ const currentEnvironmentIndex = useReadonlyStream(selectedEnvironmentIndex$, {
 })
 const currentEnvironment = computed(() => {
   const selection = currentEnvironmentIndex.value
-  return availableEnvironments.value[selection.index]
+  return selection.type === "MY_ENV" ? availableEnvironments.value[selection.index] : undefined
 })
 const environmentSelection = computed({
   get: () =>
@@ -843,7 +845,7 @@ const scriptOptions = computed(() =>
   }))
 )
 const targetOptions = computed(() =>
-  (["status", "json", "header", "body", "duration"] as const).map((value) => ({
+  (["status", "json", "header", "body", "duration", "sse"] as const).map((value) => ({
     value,
     label: t(`request_case.target_${value}`),
   }))
@@ -880,7 +882,7 @@ async function startEditing(event: MouseEvent, entry?: RequestCase) {
   const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
   const requestID = props.requestId
   if (!entry || !requestID) {
-    showEditor(trigger, entry)
+    showEditor(trigger ?? undefined, entry)
     return
   }
   openingEditor = true
@@ -915,7 +917,7 @@ watch([locked, () => props.requestId], ([isLocked, requestID]) => {
   const trigger = caseList.value?.querySelector<HTMLElement>(
     `[data-case-id="${CSS.escape(entry.id)}"] [data-case-edit]`
   )
-  showEditor(trigger, entry)
+  showEditor(trigger ?? undefined, entry)
 }, { immediate: true, flush: "post" })
 function cancelEditing() {
   if (saving.value || uploading.value > 0) return

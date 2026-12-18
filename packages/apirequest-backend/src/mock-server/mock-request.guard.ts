@@ -39,7 +39,6 @@ export class MockRequestGuard implements CanActivate {
       );
     }
     const mockServer = mockServerResult.right;
-    if(!mockServer.ruleSet || mockServer.collectionID)throw new NotFoundException('Mock service not found');
     // 停止的 Mock 仍然存在，和桌面端一样返回 503，便于调用方区分服务停止与请求格式错误。
     if (!mockServer.isActive) {
       throw new ServiceUnavailableException(

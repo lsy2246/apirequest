@@ -1,4 +1,3 @@
-import { capacityLimit } from 'src/capacity/capacity.service';
 import {
   BadRequestException,
   ConflictException,
@@ -86,7 +85,6 @@ export class WorkbenchRequestCasesService {
     let rows: CatalogRow[];
     let catalogIndex: CatalogIndex | undefined;
     let coverage: { folderIDs: string[]; requestIDs: string[] } | undefined;
-    let truncated = false;
     if (rawScope === undefined) {
       rows = await this.prisma.workbenchRequestCases.findMany({
         where: { ownerUid },
@@ -144,11 +142,9 @@ export class WorkbenchRequestCasesService {
       } else if (
         scope.type === 'search' &&
         typeof scope.query === 'string' &&
-        scope.query.trim() &&
-        scope.query.length <= capacityLimit('searchQueryChars')
+        scope.query.trim()
       ) {
         const pattern = `%${scope.query.trim().replace(/[\\%_]/g, '\\$&')}%`;
-        const searchLimit = capacityLimit('caseSearchResults');
         const matches = await this.prisma.$queryRaw<
           { requestID: string; revision: number; entry: Summary }[]
         >`
@@ -158,14 +154,13 @@ export class WorkbenchRequestCasesService {
           CROSS JOIN LATERAL jsonb_array_elements(cases."summary") WITH ORDINALITY AS item(entry, position)
           WHERE cases."ownerUid" = ${ownerUid} AND NOT summary."gql"
             AND (item.entry->>'name' ILIKE ${pattern} OR summary."title" ILIKE ${pattern})
-          ORDER BY summary."orderIndex", cases."requestID", item.position LIMIT ${searchLimit + 1}
+          ORDER BY summary."orderIndex", cases."requestID", item.position
         `;
-        truncated = matches.length > searchLimit;
         const grouped = new Map<
           string,
           { requestID: string; summary: Summary[]; revision: number }
         >();
-        for (const { requestID, revision, entry } of matches.slice(0, searchLimit)) {
+        for (const { requestID, revision, entry } of matches) {
           const current = grouped.get(requestID) ?? {
             requestID,
             summary: [],
@@ -198,7 +193,6 @@ export class WorkbenchRequestCasesService {
         rows.map((row) => [row.requestID, row.revision]),
       ),
       ...(coverage ? { coverage } : {}),
-      ...(truncated ? { truncated } : {}),
     };
   }
 

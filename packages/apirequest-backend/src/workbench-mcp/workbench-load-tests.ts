@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   LoadTestRunner,
@@ -43,7 +43,7 @@ export class WorkbenchLoadTests implements OnModuleDestroy {
     const { id, name, request, config } = body;
     object(request);
     object(config);
-    if (typeof id !== 'string' || !/^[\da-f-]{36}$/i.test(id) || typeof name !== 'string' || name.length > 256 ||
+    if (typeof id !== 'string' || !/^[\da-f-]{36}$/i.test(id) || typeof name !== 'string' ||
       typeof request.url !== 'string' || typeof request.method !== 'string')
       throw new BadRequestException('Invalid load test');
     const current = this.capacity.current;
@@ -63,8 +63,8 @@ export class WorkbenchLoadTests implements OnModuleDestroy {
     const jobID = 'load:' + id;
     const existing = await this.prisma.workbenchConfig.findFirst({ where: { id: jobID, ownerUid: owner, kind } });
     if (existing) return { id: jobID };
-    if ([...this.running.values()].some((job) => job.owner === owner))
-      throw new ServiceUnavailableException('A load test is already running');
+    // Distinct jobs have independent runners and share the relay queue.
+    if (this.running.has(jobID)) return { id: jobID };
     const origin = getLocalWorkspaceConfig(this.config).origins[0];
     const cert = this.config.get<string>('APIREQUEST_TLS_CERT');
     const runner = new LoadTestRunner((_, timeout) => {

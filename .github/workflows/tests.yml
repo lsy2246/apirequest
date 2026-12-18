@@ -42,5 +42,14 @@ jobs:
       - name: Build workspace dependencies and generate GraphQL types
         run: pnpm ci:prepare
 
+      - name: Check MCP business actions and run local execution tests
+        env:
+          NODE_PATH: ${{ github.workspace }}/packages/apirequest-backend/dist
+        run: |
+          node scripts/workbench-coverage.mjs
+          node scripts/check-workbench-capacity.mjs
+          node scripts/check-workbench-runtime.mjs packages/apirequest-backend
+          node --test scripts/workbench-mcp.test.mjs scripts/workbench-execution.test.mjs
+
       - name: Run tests
         run: pnpm --workspace-concurrency=1 -r do-test --maxWorkers=2

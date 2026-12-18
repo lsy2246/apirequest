@@ -1,3 +1,4 @@
+import { runtimeSelect, progress } from 'src/mock-server/mock-runtime';
 import {
   BadRequestException,
   Injectable,
@@ -35,8 +36,25 @@ import { WorkbenchRequestCasesService } from './request-cases.service';
 import { WorkbenchLoadTests } from './workbench-load-tests';
 
 type Row = Record<string, unknown>;
-function mockConfig({ ruleSet, ...server }: Row) {
-  return { ...mcpRecord(ruleSet), ...server };
+const mockInclude = {
+  runtime: { select: runtimeSelect },
+  stats: true,
+} as const;
+function mockConfig({
+  ruleSet,
+  configVersion,
+  runtime,
+  stats,
+  ...server
+}: Row) {
+  const counts = stats as { hitCount: bigint; lastHitAt: Date | null } | null;
+  return {
+    ...mcpRecord(ruleSet),
+    ...progress(runtime as Parameters<typeof progress>[0]),
+    ...server,
+    hitCount: Number(counts?.hitCount ?? 0),
+    lastHitAt: counts?.lastHitAt ?? null,
+  };
 }
 
 function page(items: unknown[], limit: number, offset: number) {
@@ -96,6 +114,7 @@ export class McpResourcesService {
     switch (kind) {
       case 'mock': {
         const rows = await this.prisma.mockServer.findMany({
+          include: mockInclude,
           where: this.mockOwner(uid),
           orderBy: { id: 'asc' },
           skip: offset,
@@ -164,7 +183,9 @@ export class McpResourcesService {
               this.get(kind, String(row.id), uid, session),
             ),
           ),
-          nextOffset: offset + limit < value.total ? offset + limit : null,
+          nextOffset: value.entries.length && offset + value.entries.length < value.total
+            ? offset + value.entries.length
+            : null,
         };
       }
       case 'history':
@@ -200,6 +221,7 @@ export class McpResourcesService {
     switch (kind) {
       case 'mock': {
         const row = await this.prisma.mockServer.findFirst({
+          include: mockInclude,
           where: { ...this.mockOwner(uid), id },
         });
         if (!row?.ruleSet) break;

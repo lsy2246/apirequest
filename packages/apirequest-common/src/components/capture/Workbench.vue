@@ -739,7 +739,6 @@
           ><input
             v-model="renameName"
             :aria-label="t('workbench_capture.session_name')"
-            maxlength="120"
             class="w-full rounded border border-divider bg-primaryLight p-2"
             @keyup.enter="renameSaved" /></template
         ><template #footer
