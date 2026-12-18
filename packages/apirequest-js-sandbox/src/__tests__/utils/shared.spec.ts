@@ -82,6 +82,7 @@ describe("getSharedCookieMethods", () => {
     name: "session",
     value: "abc123",
     domain: "example.com",
+    hostOnly: true,
     path: "/",
     httpOnly: true,
     secure: true,
@@ -110,6 +111,16 @@ describe("getSharedCookieMethods", () => {
     methods.set("example.com", validCookie)
 
     expect(methods.get("example.com", "session")).toEqual(validCookie)
+  })
+
+  test("set() defaults a missing hostOnly to false and rejects invalid flags", () => {
+    const { methods } = getSharedCookieMethods([])
+    const { hostOnly, ...input } = validCookie
+    methods.set("example.com", input)
+    expect(methods.get("example.com", "session")?.hostOnly).toBe(false)
+    expect(() =>
+      methods.set("example.com", { ...input, hostOnly: String(hostOnly) }),
+    ).toThrow("Invalid cookie")
   })
 
   test("set() should replace an existing cookie with same domain+name", () => {

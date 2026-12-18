@@ -1,11 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ReadableStream } from "node:stream/web"
 import { liveStatus, subscribeWorkbench, yieldBackendStream } from "../workbench-realtime.service"
 
 const stops: (() => void)[] = []
+beforeEach(() => {
+  vi.stubEnv("VITE_BACKEND_API_URL", "https://example.test/v1/")
+})
 afterEach(() => {
   stops.splice(0).forEach((stop) => stop())
   vi.useRealTimers()
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -59,6 +63,10 @@ describe("workbench shared transport", () => {
     const running = takeOver()
     await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(4))
     expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith(
+      "https://example.test/v1/workbench-mcp/events",
+      expect.objectContaining({ headers: { "X-Workbench-Local": "1" } })
+    )
     expect(postMessage).toHaveBeenLastCalledWith({ kind: "resync", topic: "*" })
     message({ join: true })
     expect(postMessage).toHaveBeenLastCalledWith({ joined: true, status: "live" })

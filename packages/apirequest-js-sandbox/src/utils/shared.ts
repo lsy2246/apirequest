@@ -407,6 +407,10 @@ export function getSharedEnvMethods(envs: TestResult["envs"]) {
   }
 }
 
+const scriptCookieSchema = CookieSchema.extend({
+  hostOnly: CookieSchema.shape.hostOnly.default(false),
+})
+
 export const getSharedCookieMethods = (cookies: Cookie[] | null) => {
   // Incoming `cookies` specified as `null` indicates unsupported platform
   const cookiesSupported = cookies !== null
@@ -432,21 +436,21 @@ export const getSharedCookieMethods = (cookies: Cookie[] | null) => {
     )
   }
 
-  const cookieSetFn = (domain: string, cookie: Cookie): void => {
+  const cookieSetFn = (domain: string, cookie: unknown): void => {
     throwIfCookiesUnsupported()
 
     if (typeof domain !== "string") {
       throw new Error("Expected domain to be a string")
     }
 
-    const result = CookieSchema.safeParse({ hostOnly: false, ...cookie })
+    const result = scriptCookieSchema.safeParse(cookie)
 
     if (!result.success) {
       throw new Error("Invalid cookie")
     }
 
     updatedCookies = updatedCookies.filter(
-      (c) => !(c.domain === domain && c.name === cookie.name),
+      (c) => !(c.domain === domain && c.name === result.data.name),
     )
     updatedCookies.push(result.data)
   }
