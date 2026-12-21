@@ -58,6 +58,7 @@ export async function executeRequestCase(
     environment?: ReturnType<typeof caseEnvironmentState>
   } = {}
 ): Promise<CaseRunResult> {
+  if (entry.stream) throw new Error("case_backend_required")
   const timeoutMs = entry.timeoutMs ?? workbenchLimit("caseDefaultTimeoutMs")
   return runWithCaseDeadline(
     timeoutMs,
@@ -184,7 +185,7 @@ export async function executeRequestCase(
         signal.throwIfAborted()
         if (E.isLeft(network)) throw network.left
         const response = network.right
-        const body = new TextDecoder().decode(response.body.body)
+        const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(response.body.body)
         const duration = Math.max(
           0,
           (response.meta?.timing?.end ?? 0) -
@@ -218,18 +219,13 @@ export async function executeRequestCase(
             req: finalRequest,
           },
         }
-        let testBody: unknown = body
-        try {
-          testBody = JSON.parse(body)
-        } catch {
-          /* Text/file responses remain text. */
-        }
         const post = await runPostRequestScript(
           pre.right.updatedEnvs,
           finalRequest,
           {
             status: response.status,
-            body: testBody,
+            body,
+            rawBytes: new Uint8Array(response.body.body),
             headers: Object.entries(response.headers ?? {}).map(
               ([key, value]) => ({
                 key,
@@ -238,7 +234,7 @@ export async function executeRequestCase(
             ),
             statusText: response.statusText ?? "",
             responseTime: duration,
-          } as unknown as Parameters<typeof runPostRequestScript>[2],
+          },
           pre.right.updatedCookies ?? null,
           inheritedScripts.map((script) => script.testScript),
           signal
@@ -254,7 +250,7 @@ export async function executeRequestCase(
           const collect = (test: ScriptTest, path = "") => {
             const name = [
               path,
-              test.descriptor === "root" ? "" : test.descriptor,
+              test === post.right.tests ? "" : test.descriptor,
             ]
               .filter(Boolean)
               .join(" / ")

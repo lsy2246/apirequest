@@ -209,7 +209,7 @@ export const getResourceContents = async (
         },
       });
 
-      if (!headers["content-type"].includes("application/json")) {
+      if (!String(headers["content-type"] ?? "").includes("application/json")) {
         throw new AxiosError("INVALID_CONTENT_TYPE");
       }
 

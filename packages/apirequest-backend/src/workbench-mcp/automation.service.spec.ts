@@ -474,6 +474,103 @@ describe('durable automation execution', () => {
     expect(JSON.parse([...rows.values()][0].value).summary.failed).toBe(1);
   });
 
+  it('persists one encrypted delta per step, restores the in-flight run and compacts on timeout', async () => {
+    const { service, rows, prisma } = executionFixture();
+    const parts = new Map<number, string>();
+    const writes: any[] = [];
+    Object.assign(prisma.workbenchConfig, {
+      update: async ({ where, data }) => {
+        const { checkpoints, ...header } = data;
+        writes.push(data);
+        if (checkpoints?.deleteMany) parts.clear();
+        const part = checkpoints?.create;
+        if (part) parts.set(part.position, part.value);
+        Object.assign(rows.get(where.id), header);
+      },
+    });
+    Object.assign(prisma, {
+      workbenchAutomationCheckpoint: {
+        findMany: async ({ where }) =>
+          [...parts.entries()]
+            .filter(([n]) => n >= where.position.gte && n <= where.position.lte)
+            .map(([position, value]) => ({ position, value })),
+      },
+    });
+    let detail: any;
+    let page: any;
+    let stored: any;
+    jest
+      .spyOn(service as any, 'run')
+      .mockImplementation(async (_input, onProgress: any) => {
+        const [id] = rows.keys();
+        const report = (completed: number, steps: any[]) => ({
+          automation: { status: 'running' },
+          steps,
+          summary: { completed, failed: 0, elapsedMs: 12 },
+        });
+        await onProgress({
+          completed: 0,
+          total: 3,
+          checkpoint: { kind: 'start' },
+          report: report(0, []),
+          recovery: {
+            input: { collection: 'private-input' },
+            results: [],
+            envs: {},
+          },
+        });
+        for (let n = 1; n <= 3; n++) {
+          await onProgress({
+            completed: n - 1,
+            total: 3,
+            checkpoint: {
+              kind: 'before',
+              inFlight: { name: 'case-' + n, iteration: 1 },
+            },
+          });
+          if (n === 3) break;
+          await onProgress({
+            completed: n,
+            total: 3,
+            report: report(n, [{ name: 'step-' + n }]),
+            checkpoint: {
+              kind: 'complete',
+              result: { path: 'result-' + n },
+              envs: { n },
+              scopedEnvs: {},
+            },
+          });
+        }
+        stored = rows.get(id).value;
+        detail = await (service as any).readDetail('owner', id, stored);
+        page = await service.report('owner', id, false, 1);
+        throw new Error('timeout');
+      });
+    await (service as any).execute(
+      'owner',
+      { planID: 'plan', environmentID: null },
+      Date.now(),
+    );
+    expect(stored).not.toMatch(/private-input|step-1|result-1/);
+    expect(
+      writes.flatMap((w) => w.checkpoints?.create?.position ?? []),
+    ).toEqual([0, 1, 2]);
+    expect(writes[4].checkpoints.create.value).not.toContain('result-1');
+    expect(detail.recovery).toMatchObject({
+      input: { collection: 'private-input' },
+      results: [{ path: 'result-1' }, { path: 'result-2' }],
+      envs: { n: 2 },
+      inFlight: { name: 'case-3' },
+    });
+    expect(page).toMatchObject({ stepOffset: 1, steps: [{ name: 'step-2' }] });
+    expect(page.recovery).toBeUndefined();
+    expect(parts.size).toBe(0);
+    const final = JSON.parse([...rows.values()][0].value);
+    expect(final.automation.status).toBe('timeout');
+    expect(final.recovery).toEqual(detail.recovery);
+    expect(final.steps).toEqual([{ name: 'step-1' }, { name: 'step-2' }]);
+  });
+
   it('creates the report before execution and retains completed failures on a timeout', async () => {
     const { service, rows } = executionFixture();
     const step = {

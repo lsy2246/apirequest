@@ -277,6 +277,50 @@
                   :placeholder="t('request_case.name_placeholder')"
               /></label>
             </div>
+            <details v-if="workbenchSchedulesAvailable() || draft.stream" class="p-4">
+              <summary class="case-summary">
+                {{ t("request_case.transport") }} · {{ draft.stream?.type === "websocket" ? "WebSocket" : draft.stream ? "SSE" : "HTTP" }}
+              </summary>
+              <div class="mt-3 space-y-3">
+                <CaseSelect
+                  :model-value="draft.stream?.type ?? 'http'"
+                  :label="t('request_case.transport')"
+                  :options="transportOptions"
+                  @update:model-value="setTransport"
+                />
+                <p v-if="!workbenchSchedulesAvailable()" class="text-tiny text-secondaryLight">
+                  {{ t("request_case.backend_required") }}
+                </p>
+                <template v-if="draft.stream?.type === 'sse'">
+                  <label class="case-label">{{ t("request_case.stop_event") }}
+                    <input v-model="draft.stream.event" required class="case-field" placeholder="message" />
+                  </label>
+                  <label class="case-label">{{ t("request_case.occurrence") }}
+                    <input v-model.number="draft.stream.occurrence" type="number" required min="1" step="1" class="case-field" />
+                  </label>
+                  <p class="text-tiny text-secondaryLight">{{ t("request_case.sse_help") }}</p>
+                </template>
+                <template v-if="draft.stream?.type === 'websocket'">
+                  <label class="case-label">{{ t("request_case.protocols") }}
+                    <input :value="draft.stream.protocols.join(', ')" class="case-field" @change="setProtocols" />
+                  </label>
+                  <p class="text-tiny text-secondaryLight">{{ t("request_case.socket_help") }}</p>
+                  <div v-for="(step, i) in draft.stream.steps" :key="i" class="flex items-center gap-2">
+                    <span>{{ i + 1 }} · {{ t('request_case.' + step.action) }}</span>
+                    <textarea v-if="step.action === 'send'" v-model="step.text" class="case-field min-w-0 flex-1 font-mono" :aria-label="t('request_case.send')" />
+                    <button type="button" class="case-icon" :aria-label="t('action.delete')" @click="draft.stream.steps.splice(i, 1)"><IconTrash /></button>
+                  </div>
+                  <div class="flex flex-wrap gap-3">
+                    <button type="button" class="case-add" @click="draft.stream.steps.push({ action: 'send', text: '' })">
+                      <IconPlus />{{ t("request_case.send") }}
+                    </button>
+                    <button type="button" class="case-add" @click="draft.stream.steps.push({ action: 'receive' })">
+                      <IconPlus />{{ t("request_case.receive") }}
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </details>
             <div class="space-y-3 p-4">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <h3 class="font-semibold text-secondaryDark">
@@ -610,6 +654,7 @@ import {
 import { cloneDeep } from "lodash-es"
 import {
   CaseTimeoutError,
+  formatAssertionValue,
   type HoppRESTRequest,
 } from "@apirequest/data"
 import { useI18n } from "~/composables/i18n"
@@ -948,6 +993,29 @@ function setBodyMode(mode: CaseBody["mode"]) {
   )
     draft.value.overrides.body.text = props.request.body.body
 }
+const transportOptions = [
+  { value: "http", label: "HTTP" },
+  { value: "sse", label: "SSE" },
+  { value: "websocket", label: "WebSocket" },
+] as const
+function setTransport(mode: string) {
+  const entry = draft.value
+  if (!entry || mode === (entry.stream?.type ?? "http")) return
+  const previous = entry.stream?.type === "websocket" ? "101" : "200"
+  entry.stream = mode === "websocket"
+    ? { type: "websocket", protocols: [], steps: [] }
+    : mode === "sse"
+      ? { type: "sse", event: "message", occurrence: 1 }
+      : undefined
+  const [status] = entry.assertions
+  if (status.target === "status" && status.operator === "eq" && status.expected === previous)
+    status.expected = mode === "websocket" ? "101" : "200"
+}
+function setProtocols(event: Event) {
+  const stream = draft.value?.stream
+  if (stream?.type === "websocket")
+    stream.protocols = (event.target as HTMLInputElement).value.split(",").map((s) => s.trim()).filter(Boolean)
+}
 function setScriptMode(mode: RequestCase["scripts"]) {
   if (!draft.value) return
   draft.value.scripts = mode
@@ -1056,7 +1124,7 @@ function passed(result?: CaseRunResult) {
 function format(value: unknown) {
   if (value === undefined) return t("request_case.missing")
   const text =
-    typeof value === "string" ? value : JSON.stringify(value, null, 2)
+    typeof value === "string" ? value : formatAssertionValue(value)
   return text.length > 1500 ? text.slice(0, 1500) + "…" : text
 }
 const caseRouter = useRouter()

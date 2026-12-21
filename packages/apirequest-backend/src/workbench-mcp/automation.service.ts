@@ -61,6 +61,17 @@ type Schedule = {
   leaseUntil?: number;
 };
 
+type AutomationProgress = {
+  completed: number;
+  total: number;
+  report?: Record<string, any>;
+  recovery?: unknown;
+  checkpoint?:
+    | { kind: 'start' }
+    | { kind: 'before'; inFlight: unknown }
+    | { kind: 'complete'; result: unknown; envs: unknown; scopedEnvs: unknown };
+};
+
 const scheduleKind = 'automation_schedule';
 const queuedRunKind = 'automation_run_queued';
 const acceptedRunKind = 'automation_run';
@@ -454,7 +465,7 @@ export class WorkbenchAutomationService
         where: { id, ownerUid, kind: reportKind },
       });
       if (!row) throw new NotFoundException('Run not found');
-      const report = decode<Record<string, any>>(row.value);
+      const report = await this.readDetail(ownerUid, id, row.value);
       if (!report.recovery)
         throw new BadRequestException('This report has no recovery snapshot');
       if (
@@ -622,7 +633,75 @@ export class WorkbenchAutomationService
     return { id: planID };
   }
 
-  async mcpReports(ownerUid: string, offset: number, limit: number, id?: string) {
+  // Hydrate only the requested suffix during polling. Recovery needs the
+  // immutable input and every result, including the prefix from a resumed run.
+  private async readDetail(
+    ownerUid: string,
+    id: string,
+    value: string,
+    after = 0,
+    retry = true,
+  ): Promise<Record<string, any>> {
+    const report = decode<Record<string, any>>(value);
+    const { checkpointBase, ...header } = report;
+    if (checkpointBase === undefined) return report;
+    const completed = header.summary.completed;
+    const from = after > completed ? 0 : Math.max(0, after);
+    const includeBase = from === 0 || from < checkpointBase;
+    const rows = await this.prisma.workbenchAutomationCheckpoint.findMany({
+      where: {
+        reportId: id,
+        report: { ownerUid, kind: reportKind },
+        position: { gte: includeBase ? 0 : from + 1, lte: completed },
+      },
+      orderBy: { position: 'asc' },
+      select: { position: true, value: true },
+    });
+    const prefix =
+      includeBase && rows[0]?.position === 0
+        ? decode<Record<string, any>>(rows.shift()!.value)
+        : undefined;
+    const offset = Math.max(checkpointBase, from);
+    if (
+      (includeBase && !prefix) ||
+      rows.length !== completed - offset ||
+      rows.some((row, i) => row.position !== offset + i + 1)
+    ) {
+      // Finalization may have compacted the run between the two reads.
+      const current = await this.prisma.workbenchConfig.findFirst({
+        where: { id, ownerUid, kind: reportKind },
+        select: { value: true },
+      });
+      if (!current) throw new NotFoundException('Run not found');
+      if (!retry || current.value === value)
+        throw new Error('Incomplete automation checkpoints');
+      return this.readDetail(ownerUid, id, current.value, after, false);
+    }
+    const updates = rows.map((row) => decode<Record<string, any>>(row.value));
+    return {
+      ...header,
+      steps: [
+        ...(prefix?.steps.slice(from) ?? []),
+        ...updates.map((item) => item.step),
+      ],
+      ...(from > 0 && { stepOffset: from }),
+      recovery: {
+        ...header.recovery,
+        input: prefix?.input,
+        results: [
+          ...(prefix?.results ?? []),
+          ...updates.map((item) => item.result),
+        ],
+      },
+    };
+  }
+
+  async mcpReports(
+    ownerUid: string,
+    offset: number,
+    limit: number,
+    id?: string,
+  ) {
     const [rows, deliveries] = await Promise.all([
       this.prisma.workbenchConfig.findMany({
         where: { ownerUid, kind: reportKind, id },
@@ -634,14 +713,15 @@ export class WorkbenchAutomationService
       this.webhooks?.deliveries(ownerUid),
     ]);
     return {
-      items: rows.slice(0, limit).map(({ id, value }) => {
-        const report = decode<Record<string, any>>(value);
-        return {
-          ...report,
-          ...this.visibleReport(id, report),
-          notification: deliveries?.get(id) ?? report.notification,
-        };
-      }),
+      items: await Promise.all(
+        rows.slice(0, limit).map(async ({ id, value }) => {
+          const report = await this.readDetail(ownerUid, id, value);
+          return {
+            ...this.visibleReport(id, report),
+            notification: deliveries?.get(id) ?? report.notification,
+          };
+        }),
+      ),
       nextOffset: rows.length > limit ? offset + limit : null,
     };
   }
@@ -661,18 +741,31 @@ export class WorkbenchAutomationService
     }));
   }
 
-  async report(ownerUid: string, id: string, summaryOnly: boolean, after?: number) {
+  async report(
+    ownerUid: string,
+    id: string,
+    summaryOnly: boolean,
+    after?: number,
+  ) {
     const row = await this.prisma.workbenchConfig.findFirst({
       where: { id, ownerUid, kind: reportKind },
       select: { runSummary: summaryOnly, value: !summaryOnly },
     });
     if (!row) throw new NotFoundException('Run not found');
-    const data = decode<Record<string, any>>((summaryOnly ? row.runSummary : row.value)!);
+    const data = summaryOnly
+      ? decode<Record<string, any>>(row.runSummary!)
+      : await this.readDetail(ownerUid, id, row.value!, after);
     const report = this.visibleReport(id, data);
     const deliveries = await this.webhooks?.deliveries(ownerUid);
     if (!summaryOnly && after !== undefined && Array.isArray(data.steps)) {
-      const stepOffset = after <= data.steps.length ? after : 0;
-      return { ...report, steps: data.steps.slice(stepOffset), stepOffset, notification: deliveries?.get(id) };
+      const stepOffset =
+        data.stepOffset ?? (after <= data.steps.length ? after : 0);
+      return {
+        ...report,
+        steps: data.stepOffset ? data.steps : data.steps.slice(stepOffset),
+        stepOffset,
+        notification: deliveries?.get(id),
+      };
     }
     return { ...report, notification: deliveries?.get(id) };
   }
@@ -1016,7 +1109,8 @@ export class WorkbenchAutomationService
         };
     // Insert before execution, then update this same durable report at every checkpoint.
     let pendingSave = Promise.resolve();
-    const record = () => {
+    let checkpointBase: number | undefined;
+    const record = (action?: 'start' | 'complete' | 'compact') => {
       const report = {
         id,
         kind: 'automation',
@@ -1040,17 +1134,62 @@ export class WorkbenchAutomationService
             : result.automation?.status,
         },
       };
-      const value = encode(report);
       const runSummary = encodeAutomationSummary(report);
+      const { recovery, steps } = result;
+      const incremental = checkpointBase !== undefined && action !== 'compact';
+      // Prisma nested writes commit the encrypted delta and summary together.
+      const checkpoints =
+        action === 'start'
+          ? {
+              deleteMany: {},
+              create: {
+                position: 0,
+                value: encode({
+                  input: recovery.input,
+                  results: recovery.results,
+                  steps,
+                }),
+              },
+            }
+          : action === 'complete'
+            ? {
+                create: {
+                  position: run.completed,
+                  value: encode({
+                    result: recovery.results.at(-1),
+                    step: steps.at(-1),
+                  }),
+                },
+              }
+            : action === 'compact' && checkpointBase !== undefined
+              ? { deleteMany: {} }
+              : undefined;
+      const value = encode(
+        incremental
+          ? {
+              ...report,
+              checkpointBase,
+              steps: undefined,
+              recovery: { ...recovery, input: undefined, results: undefined },
+            }
+          : report,
+      );
       pendingSave = pendingSave
         .catch(() => {})
         .then(async () => {
           if (run.discarded) return;
-          await this.prisma.workbenchConfig.upsert({
-            where: { id },
-            create: { id, ownerUid, kind: reportKind, value, runSummary },
-            update: { value, runSummary },
-          });
+          if (checkpointBase !== undefined) {
+            await this.prisma.workbenchConfig.update({
+              where: { id, ownerUid, kind: reportKind },
+              data: { value, runSummary, checkpoints },
+            });
+          } else {
+            await this.prisma.workbenchConfig.upsert({
+              where: { id },
+              create: { id, ownerUid, kind: reportKind, value, runSummary },
+              update: { value, runSummary },
+            });
+          }
           workbenchEvents.publish(ownerUid, 'automation', id);
         });
       return pendingSave;
@@ -1060,12 +1199,27 @@ export class WorkbenchAutomationService
       this.runActions.get(id)?.('discard');
       await pendingSave.catch(() => {});
     });
-    const progressCallback = (progress: {
-      completed: number;
-      total: number;
-      report?: Record<string, any>;
-      recovery?: unknown;
-    }) => {
+    const progressCallback = (progress: AutomationProgress) => {
+      const change = progress.checkpoint;
+      if (change?.kind === 'start') checkpointBase = progress.completed;
+      if (change?.kind === 'before') {
+        result.recovery.inFlight = change.inFlight;
+        return record();
+      }
+      if (change?.kind === 'complete') {
+        const { recovery, steps } = result;
+        if (
+          progress.completed !== recovery.results.length + 1 ||
+          progress.report?.steps.length !== 1
+        )
+          throw new Error('Invalid automation checkpoint sequence');
+        recovery.results.push(change.result);
+        recovery.envs = change.envs;
+        recovery.scopedEnvs = change.scopedEnvs;
+        recovery.inFlight = undefined;
+        steps.push(progress.report.steps[0]);
+        progress = { ...progress, report: { ...progress.report, steps } };
+      }
       run.completed = progress.completed;
       run.total = progress.total;
       if (progress.report)
@@ -1078,7 +1232,7 @@ export class WorkbenchAutomationService
           },
         };
       if (progress.recovery) result.recovery = progress.recovery;
-      return record();
+      return record(change?.kind);
     };
     const statusCallback = async (status: 'running' | 'pausing' | 'paused') => {
       run.status = status;
@@ -1391,7 +1545,7 @@ export class WorkbenchAutomationService
       run.status = 'running';
       result.environmentID = schedule.environmentID;
       result.environmentName = environmentName;
-      await record();
+      await record('compact');
       run.status = (result.summary as { failed?: number })?.failed
         ? 'failed'
         : 'completed';
@@ -1446,12 +1600,7 @@ export class WorkbenchAutomationService
 
   private async run(
     workerData: unknown,
-    onProgress?: (progress: {
-      completed: number;
-      total: number;
-      report?: Record<string, any>;
-      recovery?: unknown;
-    }) => Promise<void>,
+    onProgress?: (progress: AutomationProgress) => Promise<void>,
     runID?: string,
     onStatus?: (status: 'running' | 'pausing' | 'paused') => Promise<void>,
   ): Promise<Record<string, unknown>> {

@@ -3387,6 +3387,15 @@
     "pause_before_settings": "Pause recording before changing capture settings."
   },
   "request_case": {
+    "transport": "Background transport",
+    "backend_required": "This case requires the background runner.",
+    "stop_event": "Disconnect on event",
+    "occurrence": "Occurrence",
+    "sse_help": "Enter the event name. Use message for unnamed events. Assertions see complete events through the match.",
+    "protocols": "Subprotocols (optional, comma-separated)",
+    "socket_help": "Connects to the request URL or override and closes after the last step. Expect status 101. Use JSON path [0] for the first received message. Binary messages use Base64.",
+    "send": "Send text",
+    "receive": "Receive one message",
     "changed": "Cases changed in another window. Reload them and save again.",
     "description": "Inherit the current request, override inputs, and verify the response with multiple assertions.",
     "inherit": "Inherit request",

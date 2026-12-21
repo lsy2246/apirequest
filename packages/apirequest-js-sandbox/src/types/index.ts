@@ -61,9 +61,11 @@ export type TestResponse = {
   headers: { key: string; value: string }[]
 
   /**
-   * Body of the response, this will be the JSON object if it is a JSON content type, else body string
+   * Original response text or a previously decoded object.
    */
   body: string | object
+  /** Original HTTP payload, before decoding as text. */
+  rawBytes?: Uint8Array
 }
 
 /**

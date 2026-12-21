@@ -1,6 +1,8 @@
 import { isGQLStubRequest } from "./gql-request";
-import { snapshotRequest } from "@apirequest/data";
+import { openSocket, readSseResponse } from "./stream";
 import {
+  snapshotRequest,
+  parseTemplateStringE,
   Environment,
   HoppCollection,
   HoppRESTRequest,
@@ -30,7 +32,7 @@ import {
   printRequestRunner,
   printTestRunner,
 } from "./display";
-import { getDurationInSeconds, getMetaDataPairs } from "./getters";
+import { getDurationInSeconds, getMetaDataPairs, getResolvedVariables } from "./getters";
 import { preRequestScriptRunner } from "./pre-request";
 import { getTestScriptParams, hasAllTestsPassed, testRunner } from "./test";
 
@@ -87,12 +89,13 @@ export const createRequest = (req: EffectiveHoppRESTRequest): RequestConfig => {
 
   config.url = finalEndpoint(req);
   config.method = req.method as Method;
-  config.params = getMetaDataPairs(reqParams);
+  config.params = reqParams
+    .filter(({ active, key }) => active && key !== "")
+    .map(({ key, value }) => ({ key, value }));
   config.paramsSerializer = {
     serialize: (params) =>
-      Object.entries(params)
-        .map(([key, raw]) => {
-          const value = String(raw);
+      params
+        .map(({ key, value }: { key: string; value: string }) => {
           let encoded = value;
           if (req.queryEncoding !== false) {
             try {
@@ -122,16 +125,26 @@ export const createRequest = (req: EffectiveHoppRESTRequest): RequestConfig => {
  */
 export const requestRunner =
   (
-    requestConfig: RequestConfig
+    requestConfig: RequestConfig,
+    stream?: ProcessRequestParams["stream"],
+    signal?: AbortSignal
   ): TE.TaskEither<HoppCLIError, RequestRunnerResponse> =>
   async () => {
     const start = hrtime();
 
     try {
-      // NOTE: Temporary parsing check for request endpoint.
       requestConfig.url = new URL(requestConfig.url ?? "").toString();
 
-      const baseResponse = await axios(requestConfig);
+      const baseResponse = stream?.type === "websocket"
+        ? await openSocket(requestConfig, stream, signal)
+        : await axios({
+            ...requestConfig,
+            responseType: stream?.type === "sse" ? "stream" : "arraybuffer",
+            validateStatus: () => true,
+          });
+      const bytes: Buffer = stream?.type === "sse"
+        ? await readSseResponse(baseResponse.data, baseResponse.status, stream)
+        : baseResponse.data;
       const { config } = baseResponse;
 
       const end = hrtime(start);
@@ -154,7 +167,8 @@ export const requestRunner =
       const runnerResponse: RequestRunnerResponse = {
         endpoint: getRequest.endpoint(config.url),
         method: getRequest.method(config.method),
-        body: baseResponse.data,
+        body: bytes.toString("utf8"),
+        rawBytes: bytes,
         responseTime,
         duration: duration,
         status: baseResponse.status,
@@ -165,24 +179,6 @@ export const requestRunner =
       return E.right(runnerResponse);
     } catch (e) {
       const duration = getDurationInSeconds(hrtime(start));
-      if (axios.isAxiosError(e) && e.response) {
-        const { data, status, statusText, headers } = e.response;
-        return E.right({
-          endpoint: e.config?.url ?? "",
-          method: getRequest.method(e.config?.method),
-          body: data,
-          status,
-          statusText,
-          headers: Object.entries(headers ?? {})
-            .filter(([, value]) => value !== undefined)
-            .map(([key, value]) => ({
-              key,
-              value: Array.isArray(value) ? value.join(", ") : String(value),
-            })),
-          duration,
-          responseTime: duration * 1000,
-        });
-      }
       return E.left(
         error({ code: "REQUEST_ERROR", data: E.toError(e), duration })
       );
@@ -309,6 +305,26 @@ export const processRequest =
     // Creating request-config for request-runner.
     const requestConfig = createRequest(effectiveRequest);
     if (params.signal) requestConfig.signal = params.signal;
+    let stream = params.stream;
+    if (stream?.type === "websocket") {
+      const variables = getResolvedVariables(
+        effectiveRequest.requestVariables,
+        [...updatedEnvs.selected, ...updatedEnvs.global],
+        collectionVariables
+      );
+      stream = {
+        ...stream,
+        steps: stream.steps.map((step) => {
+          if (step.action === "receive") return step;
+          const text = parseTemplateStringE(step.text, variables);
+          if (E.isLeft(text)) throw new Error("Invalid WebSocket message template");
+          return { ...step, text: text.right };
+        }),
+      };
+      requestConfig.method = "GET";
+      requestConfig.data = undefined;
+      requestConfig.url = requestConfig.url?.replace(/^http(s?):/i, "ws$1:");
+    }
     report.method = String(requestConfig.method ?? request.method);
     const pairs = (values: Record<string, unknown>) =>
       Object.entries(values).map(([key, value]) => ({ key, value: String(value) }));
@@ -316,7 +332,7 @@ export const processRequest =
       method: report.method,
       url: requestConfig.url ?? request.endpoint,
       headers: pairs(requestConfig.headers ?? {}),
-      query: pairs(requestConfig.params ?? {}),
+      query: requestConfig.params,
       body: requestConfig.data,
       mediaType: effectiveRequest.body.contentType,
       ...(isGQLStubRequest(effectiveRequest) ? { auth: effectiveRequest.auth } : {}),
@@ -340,7 +356,7 @@ export const processRequest =
     // Executing request-runner.
     const requestRunnerRes = await delayPromiseFunction<
       E.Either<HoppCLIError, RequestRunnerResponse>
-    >(requestRunner(requestConfig), delay);
+    >(requestRunner(requestConfig, stream, params.signal), delay);
     params.signal?.throwIfAborted();
     if (E.isLeft(requestRunnerRes)) {
       // Updating report for errors & current result

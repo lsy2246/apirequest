@@ -1,6 +1,5 @@
 import * as E from "fp-ts/Either"
 import * as TE from "fp-ts/TaskEither"
-import { pipe } from "fp-ts/function"
 
 import { RunPostRequestScriptOptions, TestResponse, TestResult } from "~/types"
 import { parseScriptForSyntax } from "~/utils/scripting"
@@ -11,15 +10,16 @@ import { runPostRequestScriptWithFaradayCage } from "./experimental"
 // No involvement of cookies in the CLI context currently
 export const runTestScript = (
   testScript: string,
-  options: RunPostRequestScriptOptions,
+  options: RunPostRequestScriptOptions
 ): TE.TaskEither<string, TestResult> => {
-  const responseObjHandle = preventCyclicObjects<TestResponse>(options.response)
+  const { rawBytes, ...metadata } = options.response
+  const responseObjHandle = preventCyclicObjects<TestResponse>(metadata)
 
   if (E.isLeft(responseObjHandle)) {
     return TE.left(`Response marshalling failed: ${responseObjHandle.left}`)
   }
 
-  const resolvedResponse = responseObjHandle.right
+  const resolvedResponse = { ...responseObjHandle.right, rawBytes }
   const { envs, request, hoppFetchHook } = options
 
   // Pre-parse before sandbox spin-up so syntax errors surface as a friendly
@@ -39,6 +39,6 @@ export const runTestScript = (
     envs,
     request,
     resolvedResponse,
-    hoppFetchHook,
+    hoppFetchHook
   )
 }

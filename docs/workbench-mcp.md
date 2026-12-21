@@ -69,6 +69,34 @@ Web 转发默认不额外设置超时，单次请求、脚本和 MCP 桥接仍�
 - Web 的 `load_test.start` 接受 `{"name":"local","request":{"url":"http://127.0.0.1:3188/api/echo","method":"GET","headers":{}},"config":{"mode":"requests","requests":2,"concurrency":1,"durationSeconds":10,"timeoutMs":2000}}`。桌面端使用完整 REST 请求草稿。可查询实时指标或停止任务。
 - 用 `mock.configure` 提交最新版本号和完整规则，再实际请求 Mock 地址验证结果。抓包和回放依赖已配置的抓包引擎。Cookie 管理仅在桌面端提供。以当前令牌的操作列表为准。
 
+### 后台自动化的流式用例
+
+在已保存的 REST 请求下编辑用例，展开「后台执行协议」。也可以通过 `request_cases` 的 `cases` 或 `changes[].data` 设置 `stream`。省略 `stream` 时按普通 HTTP 请求执行。用例的 `timeoutMs` 覆盖脚本、握手、消息收发和关闭。
+
+**SSE** 示例在收到第二个完整的 `token` 事件后立即断开连接。报告保留截至该事件的响应正文，用 SSE 路径 `[1].data` 可以检查第二个事件的数据。没有 `event` 字段时，事件名为 `message`。流提前结束或超时都会使该用例失败。
+
+```json
+{"stream":{"type":"sse","event":"token","occurrence":2}}
+```
+
+**WebSocket** 示例发送文本后等待一条消息，随后发起正常关闭。请求地址支持 `ws` 和 `wss`，HTTP 和 HTTPS 地址会分别转换为对应的 WebSocket 地址。连接沿用请求的查询参数和请求头。可按顺序添加多组发送、接收步骤。收到的文本按顺序组成 JSON 字符串数组，二进制消息以 Base64 表示。已有用例切换协议时，请检查原状态码断言。
+
+```json
+{
+  "stream": {
+    "type": "websocket",
+    "protocols": [],
+    "steps": [{"action":"send","text":"ping"},{"action":"receive"}]
+  },
+  "assertions": [
+    {"id":"handshake","target":"status","path":"","operator":"eq","expected":"101"},
+    {"id":"reply","target":"json","path":"[0]","operator":"eq","expected":"pong"}
+  ]
+}
+```
+
+**响应断言** 会统计顶层断言和命名测试。用 `hopp.response.body.bytes()` 读取原始字节，用 `hopp.response.text()` 校验正文。脚本的 JSON 读取方法将超出安全整数范围的整数字段返回为十进制字符串。用例的 JSON 字段断言保留数字和字符串的类型区别，校验数字 ID 时直接填写完整数字，校验字符串 ID 时加上 JSON 双引号。
+
 ### Mock 任务与批次
 
 在规则编辑器中填写任务 ID 取值路径，或用 `mock.configure` 设置规则的 `taskKey`，例如 `path.id`、`query.job`、`body.order.id` 或 `headers.x-job-id`。请求头字段名用小写。显式指定字段时，请求必须提供非空字符串或数字。未配置时依次读取 `X-Task-ID` 和路径参数 `:taskId`。

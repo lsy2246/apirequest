@@ -2,6 +2,7 @@ import {
   defineCageModule,
   defineSandboxFunctionRaw,
 } from "faraday-cage/modules"
+import { parseResponseJSON } from "@apirequest/data"
 import type { HoppFetchHook } from "~/types"
 import { marshalValue as sharedMarshalValue } from "./utils/vm-marshal"
 
@@ -23,6 +24,9 @@ type AsyncScriptExecutionHook = () => Promise<void>
 export type CustomFetchModuleConfig = {
   fetchImpl?: HoppFetchHook
 }
+
+const decodeBody = (bytes: number[]) =>
+  new TextDecoder().decode(new Uint8Array(bytes))
 
 export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
   defineCageModule((ctx) => {
@@ -275,17 +279,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                     return
                   }
                   try {
-                    // Filter out null bytes (some interceptors add trailing null bytes)
-                    const nullByteIndex = bodyBytes.indexOf(0)
-                    const cleanBytes =
-                      nullByteIndex >= 0
-                        ? bodyBytes.slice(0, nullByteIndex)
-                        : bodyBytes
-
-                    const text = new TextDecoder().decode(
-                      new Uint8Array(cleanBytes)
-                    )
-                    const parsed = JSON.parse(text)
+                    const text = decodeBody(bodyBytes)
+                    const parsed = parseResponseJSON(text)
                     const marshalledResult = marshalValue(parsed)
                     resolve(marshalledResult)
                   } catch (error) {
@@ -323,20 +318,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                     return
                   }
                   try {
-                    // Filter out null bytes (some interceptors add trailing null bytes)
-                    const nullByteIndex = bodyBytes.indexOf(0)
-                    const cleanBytes =
-                      nullByteIndex >= 0
-                        ? bodyBytes.slice(0, nullByteIndex)
-                        : bodyBytes
-
-                    const text = new TextDecoder().decode(
-                      new Uint8Array(cleanBytes)
-                    )
-                    const textHandle = ctx.scope.manage(
-                      ctx.vm.newString(String(text))
-                    )
-                    resolve(textHandle)
+                    const text = decodeBody(bodyBytes)
+                    resolve(marshalValue(text))
                   } catch (error) {
                     reject(
                       ctx.scope.manage(
@@ -485,9 +468,7 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                       return
                     }
                     try {
-                      const text = new TextDecoder().decode(
-                        new Uint8Array(bodyBytes)
-                      )
+                      const text = decodeBody(bodyBytes)
                       const formDataObj = ctx.scope.manage(ctx.vm.newObject())
                       const pairs = text.split("&")
                       for (const pair of pairs) {
@@ -498,7 +479,7 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                           ctx.vm.setProp(
                             formDataObj,
                             key,
-                            ctx.scope.manage(ctx.vm.newString(value || ""))
+                            marshalValue(value || "")
                           )
                         }
                       }
@@ -640,16 +621,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                           return
                         }
                         try {
-                          const nullByteIndex = clonedBodyBytes.indexOf(0)
-                          const cleanBytes =
-                            nullByteIndex >= 0
-                              ? clonedBodyBytes.slice(0, nullByteIndex)
-                              : clonedBodyBytes
-
-                          const text = new TextDecoder().decode(
-                            new Uint8Array(cleanBytes)
-                          )
-                          const parsed = JSON.parse(text)
+                          const text = decodeBody(clonedBodyBytes)
+                          const parsed = parseResponseJSON(text)
                           resolve(marshalValue(parsed))
                         } catch (error) {
                           reject(
@@ -687,18 +660,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                           return
                         }
                         try {
-                          const nullByteIndex = clonedBodyBytes.indexOf(0)
-                          const cleanBytes =
-                            nullByteIndex >= 0
-                              ? clonedBodyBytes.slice(0, nullByteIndex)
-                              : clonedBodyBytes
-
-                          const text = new TextDecoder().decode(
-                            new Uint8Array(cleanBytes)
-                          )
-                          resolve(
-                            ctx.scope.manage(ctx.vm.newString(String(text)))
-                          )
+                          const text = decodeBody(clonedBodyBytes)
+                          resolve(marshalValue(text))
                         } catch (error) {
                           reject(
                             ctx.scope.manage(
@@ -845,15 +808,7 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                           return
                         }
                         try {
-                          const nullByteIndex = clonedBodyBytes.indexOf(0)
-                          const cleanBytes =
-                            nullByteIndex >= 0
-                              ? clonedBodyBytes.slice(0, nullByteIndex)
-                              : clonedBodyBytes
-
-                          const text = new TextDecoder().decode(
-                            new Uint8Array(cleanBytes)
-                          )
+                          const text = decodeBody(clonedBodyBytes)
                           const formDataObj = ctx.scope.manage(
                             ctx.vm.newObject()
                           )
@@ -866,7 +821,7 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                               ctx.vm.setProp(
                                 formDataObj,
                                 key,
-                                ctx.scope.manage(ctx.vm.newString(value || ""))
+                                marshalValue(value || "")
                               )
                             }
                           }
@@ -901,7 +856,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                     cloneFetchResponseFn
                   )
 
-                  return clonedResponseObj
+                  // QuickJS consumes the returned handle. Keep the original for bodyUsed.
+                  return clonedResponseObj.dup()
                 }
               )
               ctx.vm.setProp(responseObj, "clone", cloneFetchResponseFn)
@@ -1449,8 +1405,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
               return
             }
             try {
-              const text = new TextDecoder().decode(new Uint8Array(bodyBytes))
-              const parsed = JSON.parse(text)
+              const text = decodeBody(bodyBytes)
+              const parsed = parseResponseJSON(text)
               resolve(marshalValue(parsed))
             } catch (error) {
               reject(
@@ -1485,8 +1441,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
               return
             }
             try {
-              const text = new TextDecoder().decode(new Uint8Array(bodyBytes))
-              resolve(ctx.scope.manage(ctx.vm.newString(text)))
+              const text = decodeBody(bodyBytes)
+              resolve(marshalValue(text))
             } catch (error) {
               reject(
                 ctx.scope.manage(
@@ -1628,7 +1584,7 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
             }
             try {
               // Parse as URL-encoded form data or multipart
-              const text = new TextDecoder().decode(new Uint8Array(bodyBytes))
+              const text = decodeBody(bodyBytes)
               const formDataObj = ctx.scope.manage(ctx.vm.newObject())
 
               // Simple URL-encoded parsing
@@ -1636,11 +1592,7 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
               for (const pair of pairs) {
                 const [key, value] = pair.split("=").map(decodeURIComponent)
                 if (key) {
-                  ctx.vm.setProp(
-                    formDataObj,
-                    key,
-                    ctx.scope.manage(ctx.vm.newString(value || ""))
-                  )
+                  ctx.vm.setProp(formDataObj, key, marshalValue(value || ""))
                 }
               }
 
@@ -1789,10 +1741,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                 return
               }
               try {
-                const text = new TextDecoder().decode(
-                  new Uint8Array(clonedBodyBytes)
-                )
-                const parsed = JSON.parse(text)
+                const text = decodeBody(clonedBodyBytes)
+                const parsed = parseResponseJSON(text)
                 resolve(marshalValue(parsed))
               } catch (error) {
                 reject(
@@ -1826,10 +1776,8 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                 return
               }
               try {
-                const text = new TextDecoder().decode(
-                  new Uint8Array(clonedBodyBytes)
-                )
-                resolve(ctx.scope.manage(ctx.vm.newString(text)))
+                const text = decodeBody(clonedBodyBytes)
+                resolve(marshalValue(text))
               } catch (error) {
                 reject(
                   ctx.scope.manage(
@@ -1963,9 +1911,7 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                   return
                 }
                 try {
-                  const text = new TextDecoder().decode(
-                    new Uint8Array(clonedBodyBytes)
-                  )
+                  const text = decodeBody(clonedBodyBytes)
                   const formDataObj = ctx.scope.manage(ctx.vm.newObject())
                   const pairs = text.split("&")
                   for (const pair of pairs) {
@@ -1974,7 +1920,7 @@ export const customFetchModule = (config: CustomFetchModuleConfig = {}) =>
                       ctx.vm.setProp(
                         formDataObj,
                         key,
-                        ctx.scope.manage(ctx.vm.newString(value || ""))
+                        marshalValue(value || "")
                       )
                     }
                   }

@@ -54,6 +54,7 @@ export type ProcessRequestParams = {
   path: string;
   delay: number;
   onPrepared?: (snapshot: import("@apirequest/data").RequestSnapshot) => void;
+  stream?: import("@apirequest/data").CaseStream;
   haltOnPreRequestError?: boolean;
   resolveSecretsFromProcess?: boolean;
   signal?: AbortSignal;

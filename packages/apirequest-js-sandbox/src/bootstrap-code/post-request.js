@@ -1758,22 +1758,6 @@
       return proxy
     }
   }
-  const toJSON = (input) => {
-    if (input == null) return null
-    if (typeof input === "string") {
-      try {
-        return JSON.parse(input)
-      } catch {
-        throw new Error("Invalid JSON string")
-      }
-    }
-    if (typeof input === "object") {
-      return input
-    }
-    throw new Error(
-      "Unsupported input type for hopp.response.asJSON(). Expected string or object.",
-    )
-  }
   /**
    * Convert input into text (stringify objects, pass strings through).
    */
@@ -1783,26 +1767,28 @@
     if (typeof input === "object") return JSON.stringify(input)
     throw new Error("Unsupported input type for hopp.response.asText()")
   }
-  /**
-   * Convert input into bytes (UTF-8 encode strings, stringify objects first).
-   */
   const toBytes = (input) => {
-    if (input == null) return new Uint8Array()
-    if (typeof input === "string") return new TextEncoder().encode(input)
-    if (typeof input === "object")
-      return new TextEncoder().encode(JSON.stringify(input))
-    throw new Error("Unsupported input type for hopp.response.bytes()")
+    if (input != null && typeof input !== "string" && typeof input !== "object")
+      throw new Error("Unsupported input type for hopp.response.bytes()")
+    return new Uint8Array(inputs.getResponseBytes())
   }
-  const { status, statusText, headers, responseTime, body } =
-    inputs.getResponse()
+  const { status, statusText, headers, responseTime, body, json, fromNetwork } =
+    JSON.parse(inputs.getResponse())
+  // Snapshot the host-parsed value so each read is independent and large IDs stay exact.
+  const jsonSnapshot = JSON.stringify(typeof body === "object" ? body : json)
+  const readJSON = () => {
+    if (body == null) return null
+    if (jsonSnapshot === undefined) throw new Error("Invalid JSON string")
+    return JSON.parse(jsonSnapshot)
+  }
   const pwResponse = {
     status,
-    body,
+    body: fromNetwork && json !== undefined ? json : body,
     headers,
   }
   // Create response body object with read-only methods
   const responseBody = {
-    asJSON: () => toJSON(body),
+    asJSON: readJSON,
     asText: () => toText(body),
     bytes: () => toBytes(body),
   }
@@ -1841,7 +1827,7 @@
     configurable: false,
   })
   Object.defineProperty(hoppResponse, "json", {
-    value: () => toJSON(body),
+    value: readJSON,
     writable: false,
     enumerable: true,
     configurable: false,

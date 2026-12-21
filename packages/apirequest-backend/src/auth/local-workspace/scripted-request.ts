@@ -67,12 +67,6 @@ export async function runScriptedRequest(
   archive?.(upstream, duration);
   const headers = Object.entries(upstream.headers).map(([key, value]) => ({ key, value }));
   const text = upstream.body.toString('utf8');
-  let value: unknown = text;
-  if (current.post) {
-    try {
-      value = JSON.parse(text);
-    } catch {}
-  }
   const tests = current.post
     ? await executeScriptInWorker(
         {
@@ -85,7 +79,8 @@ export async function runScriptedRequest(
             status: upstream.status,
             statusText: upstream.statusText,
             headers,
-            body: value,
+            body: text,
+            rawBytes: upstream.body,
             responseTime: duration,
           },
         },

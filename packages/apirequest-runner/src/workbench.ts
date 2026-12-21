@@ -76,6 +76,16 @@ export type WorkbenchAutomationProgress = {
   total: number;
   report?: ReturnType<typeof automationResult>;
   recovery?: WorkbenchRecovery;
+  // Workers send one baseline, then only the change at each durable boundary.
+  checkpoint?:
+    | { kind: "start" }
+    | { kind: "before"; inFlight: WorkbenchRecovery["inFlight"] }
+    | {
+        kind: "complete";
+        result: RequestReport;
+        envs: HoppEnvs;
+        scopedEnvs: WorkbenchRecovery["scopedEnvs"];
+      };
 };
 
 export async function runWorkbenchAutomation(
@@ -89,7 +99,8 @@ export async function runWorkbenchAutomation(
     caseEnvironments?: Record<string, HoppEnvs["selected"]>;
   },
   onProgress?: (progress: WorkbenchAutomationProgress) => void | Promise<void>,
-  beforeRequest?: (pauseForError?: boolean) => Promise<void>
+  beforeRequest?: (pauseForError?: boolean) => Promise<void>,
+  { incrementalProgress = false }: { incrementalProgress?: boolean } = {}
 ) {
   const started = Date.now();
   const config = getAutomationConfig(input.config);
@@ -139,13 +150,17 @@ export async function runWorkbenchAutomation(
   const envs = snapshot(recovery.envs);
   const scopedEnvs = snapshot(recovery.scopedEnvs ?? {});
   let completed = recovery.results.length;
-  const partial: RequestReport[] = [...recovery.results];
+  const partial = recovery.results;
+  const baseline = automationResult(partial, started, "running");
+  const counts = { ...baseline.automation };
+  let failed = baseline.summary.failed;
   let pauseForError = false;
   await onProgress?.({
     completed,
     total,
-    report: automationResult(partial, started, "running"),
+    report: baseline,
     recovery: snapshot(recovery),
+    ...(incrementalProgress && { checkpoint: { kind: "start" as const } }),
   });
   const results = await collectionsRunner({
     requestCases: config.requestCases,
@@ -170,6 +185,10 @@ export async function runWorkbenchAutomation(
     beforeRequest: async (entry) => {
       await beforeRequest?.(pauseForError);
       pauseForError = false;
+      if (incrementalProgress) {
+        await onProgress?.({ completed, total, checkpoint: { kind: "before", inFlight: entry } });
+        return;
+      }
       recovery.inFlight = entry;
       await onProgress?.({
         completed,
@@ -180,16 +199,34 @@ export async function runWorkbenchAutomation(
     },
     onRequestComplete: async (report) => {
       retainResponse(report);
-      partial.push(report);
-      recovery.results = [...partial];
-      recovery.envs = snapshot(envs);
-      recovery.scopedEnvs = snapshot(scopedEnvs);
-      recovery.inFlight = undefined;
       pauseForError =
         config.stopOnError &&
         (!report.result ||
           ((report.statusCode ?? report.response?.statusCode ?? 0) >= 400 &&
             !report.tests.some((test) => test.passed + test.failed > 0)));
+      if (incrementalProgress) {
+        const latest = automationResult([report], started, "running");
+        failed += latest.summary.failed;
+        counts.passedTests += latest.automation.passedTests;
+        counts.failedTests += latest.automation.failedTests;
+        counts.totalTests += latest.automation.totalTests;
+        completed++;
+        await onProgress?.({
+          completed,
+          total,
+          report: {
+            summary: { ...latest.summary, failed, completed },
+            automation: { ...counts },
+            steps: latest.steps,
+          },
+          checkpoint: snapshot({ kind: "complete" as const, result: report, envs, scopedEnvs }),
+        });
+        return;
+      }
+      partial.push(report);
+      recovery.envs = envs;
+      recovery.scopedEnvs = scopedEnvs;
+      recovery.inFlight = undefined;
       await onProgress?.({
         completed: ++completed,
         total,

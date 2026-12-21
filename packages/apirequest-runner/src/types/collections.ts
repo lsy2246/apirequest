@@ -31,4 +31,4 @@ export type CollectionRunnerParam = {
 export type HoppCollectionFileExt = "json";
 
 // Indicates the shape each iteration data entry gets transformed into
-export type IterationDataItem = Extract<HoppEnvPair, { value: string }>;
+export type IterationDataItem = HoppEnvPair;

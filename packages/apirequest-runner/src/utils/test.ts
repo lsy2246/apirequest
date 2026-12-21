@@ -50,7 +50,7 @@ export const testRunner = (
 
             inheritedTestScripts = [],
           }) => {
-            const { status, statusText, headers, responseTime, body } =
+            const { status, statusText, headers, responseTime, body, rawBytes } =
               response;
 
             const effectiveResponse = {
@@ -59,6 +59,7 @@ export const testRunner = (
               headers,
               responseTime,
               body,
+              rawBytes,
             };
 
             const hoppFetchHook = createHoppFetchHook(testScriptData.signal);
@@ -71,6 +72,7 @@ export const testRunner = (
               ])
             );
 
+            if (!combinedScript) return TE.right({ tests: [] as TestDescriptor[], envs });
             return runTestScript(combinedScript, {
               envs,
               request,
@@ -90,7 +92,9 @@ export const testRunner = (
     TE.chainTaskK(({ test_response: { tests, envs }, start }) =>
       pipe(
         tests,
-        A.map(testDescriptorParser),
+        A.map((root: TestDescriptor) =>
+          testDescriptorParser({ ...root, descriptor: "Top-level assertions" })
+        ),
         T.sequenceArray,
         T.map(
           flow(
@@ -125,11 +129,11 @@ export const testDescriptorParser = (
   pipe(
     /**
      * Generate single TestReport from given testDescriptor.
-     * Skip "root" descriptor to avoid showing synthetic top-level test.
+     * An empty synthetic root contributes nothing. Its own assertions still count.
      */
     testDescriptor,
     ({ expectResults, descriptor }) =>
-      A.isNonEmpty(expectResults) && descriptor !== "root"
+      A.isNonEmpty(expectResults)
         ? pipe(
             expectResults,
             A.reduce({ failed: 0, passed: 0 }, (prev, { status }) =>
@@ -186,6 +190,7 @@ export const getTestScriptParams = (
     request,
     response: {
       body: reqRunnerRes.body,
+      rawBytes: reqRunnerRes.rawBytes,
       status: reqRunnerRes.status,
       statusText: reqRunnerRes.statusText,
       responseTime: reqRunnerRes.responseTime,

@@ -28,7 +28,7 @@ const executeTestOnCage = async (
   request: HoppRESTRequest,
   response: TestResponse,
   cookies: Cookie[] | null,
-  hoppFetchHook?: HoppFetchHook,
+  hoppFetchHook?: HoppFetchHook
 ): Promise<E.Either<string, SandboxTestResult> | "retry"> => {
   const testRunStack: TestDescriptor[] = [
     { descriptor: "root", expectResults: [], children: [] },
@@ -68,7 +68,7 @@ const executeTestOnCage = async (
           testPromises.push(promise)
         },
       },
-      captureHook,
+      captureHook
     ),
   ])
 
@@ -138,7 +138,7 @@ const runPostRequestScriptWithFaradayCage = async (
   request: HoppRESTRequest,
   response: TestResponse,
   cookies: Cookie[] | null,
-  hoppFetchHook?: HoppFetchHook,
+  hoppFetchHook?: HoppFetchHook
 ): Promise<E.Either<string, SandboxTestResult>> => {
   try {
     const cage = await acquireCage()
@@ -150,7 +150,7 @@ const runPostRequestScriptWithFaradayCage = async (
       request,
       response,
       cookies,
-      hoppFetchHook,
+      hoppFetchHook
     )
 
     if (firstAttempt !== "retry") {
@@ -166,12 +166,12 @@ const runPostRequestScriptWithFaradayCage = async (
       request,
       response,
       cookies,
-      hoppFetchHook,
+      hoppFetchHook
     )
 
     if (retryResult === "retry") {
       return E.left(
-        "Script execution failed: sandbox initialization error (persistent)",
+        "Script execution failed: sandbox initialization error (persistent)"
       )
     }
 
@@ -185,15 +185,16 @@ const runPostRequestScriptWithFaradayCage = async (
 
 export const runTestScript = async (
   testScript: string,
-  options: RunPostRequestScriptOptions,
+  options: RunPostRequestScriptOptions
 ): Promise<E.Either<string, SandboxTestResult>> => {
-  const responseObjHandle = preventCyclicObjects<TestResponse>(options.response)
+  const { rawBytes, ...metadata } = options.response
+  const responseObjHandle = preventCyclicObjects<TestResponse>(metadata)
 
   if (E.isLeft(responseObjHandle)) {
     return E.left(`Response marshalling failed: ${responseObjHandle.left}`)
   }
 
-  const resolvedResponse = responseObjHandle.right
+  const resolvedResponse = { ...responseObjHandle.right, rawBytes }
 
   const { envs, request, cookies, hoppFetchHook } = options
 
@@ -215,6 +216,6 @@ export const runTestScript = async (
     request,
     resolvedResponse,
     cookies,
-    hoppFetchHook,
+    hoppFetchHook
   )
 }

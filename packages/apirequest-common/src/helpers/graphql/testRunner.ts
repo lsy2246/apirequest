@@ -340,12 +340,11 @@ export async function runTestRunnerGQLRequest(
       {
         status: parsedResponse.statusCode,
         body: getTestableBody(parsedResponse),
+        rawBytes: new Uint8Array(parsedResponse.body),
         headers: parsedResponse.headers,
         statusText: parsedResponse.statusText,
         responseTime: parsedResponse.meta.responseDuration,
-        // Runtime contract is TestResponse — the param annotation says
-        // HoppRESTResponse but every call site passes this shape
-      } as never,
+      },
       preResult.right.updatedCookies ?? null,
       inheritedTestScripts
     )

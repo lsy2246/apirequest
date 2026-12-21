@@ -1,7 +1,7 @@
 import { workbenchLimit } from "./service-capacity"
 import { readCaptureBody } from "./capture-body"
 import { z } from "zod"
-import { AssertionSchema, CaseSchema } from "./request-case"
+import { AssertionSchema, CaseSchema, CaseStreamSchema } from "./request-case"
 
 const name = z
   .string()
@@ -93,6 +93,7 @@ export const mcpResourceSchemas = {
                     name: name.optional(),
                     environmentID: id.nullable().optional(),
                     timeoutMs: z.number().int().positive().optional(),
+                    stream: CaseStreamSchema.optional(),
                     assertions: AssertionSchema.array().min(1).optional(),
                   })
                   .strict(),
@@ -342,7 +343,7 @@ const readGuide: Record<McpResource, string> = {
   mock_log:
     "Full request, response and match details. Supply the mock ID as scope.",
   request_cases:
-    "Request ID, cases, variables, overrides, scripts and assertions including path and expected.",
+    "Request ID, cases, variables, overrides, scripts, assertions and optional stream. SSE stops at {type: sse, event, occurrence}. WebSocket uses {type: websocket, protocols, steps: [{action: send, text}, {action: receive}]}, status 101 and a JSON array of received messages.",
   capture_settings:
     "Capture service status, connection settings, archive and capabilities.",
   capture_rules:

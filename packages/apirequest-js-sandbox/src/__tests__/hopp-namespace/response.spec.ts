@@ -199,6 +199,38 @@ describe("hopp.response", () => {
     )
   })
 
+  test("JSON reads isolate nested objects and arrays from later reads", async () => {
+    await expect(
+      runTestScript(
+        `
+        const first = hopp.response.body.asJSON()
+        first.items[0].normal = 0
+        first.items.push({})
+        const second = hopp.response.json()
+        hopp.expect(second.items[0].normal).toBe(23)
+        hopp.expect(second.items.length).toBe(1)
+        `,
+        {
+          envs: { global: [], selected: [] },
+          request: defaultRequest,
+          response: {
+            ...sampleJSONResponse,
+            body: { items: [{ normal: 23 }] },
+          },
+        }
+      )
+    ).resolves.toEqualRight(
+      expect.objectContaining({
+        tests: expect.objectContaining({
+          expectResults: [
+            expect.objectContaining({ status: "pass" }),
+            expect.objectContaining({ status: "pass" }),
+          ],
+        }),
+      })
+    )
+  })
+
   test("hopp.response.body.asJSON throws for invalid JSON", async () => {
     await expect(
       runTestScript(`hopp.response.body.asJSON()`, {

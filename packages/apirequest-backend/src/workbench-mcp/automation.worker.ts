@@ -35,6 +35,7 @@ void runWorkbenchAutomation(
       resume = undefined;
     }
   },
+  { incrementalProgress: true },
 ).then(
   (result) => parentPort.postMessage({ result }),
   (error) =>

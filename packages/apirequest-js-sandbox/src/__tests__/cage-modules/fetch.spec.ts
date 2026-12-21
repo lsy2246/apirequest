@@ -438,22 +438,26 @@ describe("fetch cage module", () => {
     expect(result.type).toBe("ok")
   })
 
-  it("text() trims at first null byte (cleaning trailing bytes)", async () => {
-    const bytes = [65, 66, 0, 67] // 'A','B','\0','C' => expect 'AB'
-    const hook: HoppFetchHook = async () =>
-      Object.assign(new Response("", { status: 200 }), {
-        _bodyBytes: bytes,
-        _headersData: { "content-type": "text/plain" },
-      }) as Response
+  it("text() preserves embedded and trailing NULs in the original and clone", async () => {
+    const body = "ab\0cd\0"
+    let echoed: BodyInit | null | undefined
+    const hook: HoppFetchHook = async (_, init) => {
+      echoed = init?.body
+      return new Response(body)
+    }
     const script = `
       (async () => {
         const res = await fetch('https://example.test/null-bytes')
-        const t = await res.text()
-        if (t !== 'AB') throw new Error('null-byte trimming failed: ' + t)
+        const clone = res.clone()
+        const values = [await res.text(), await clone.text()]
+        await fetch('https://example.test/echo', {
+          method: 'POST', body: JSON.stringify(values)
+        })
       })()
     `
     const result = await runCage(script, hook)
     expect(result.type).toBe("ok")
+    expect(echoed).toBe(JSON.stringify([body, body]))
   })
 
   it("enforces single body consumption across methods", async () => {

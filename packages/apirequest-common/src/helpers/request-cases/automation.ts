@@ -1,5 +1,5 @@
 import type { CaseMap, HoppCollection, RequestCase } from "@apirequest/data"
-import { CaseSchema, isGQLRequest } from "@apirequest/data"
+import { CaseSchema, formatAssertionValue, isGQLRequest } from "@apirequest/data"
 import { cloneDeep } from "lodash-es"
 import type { CaseRunResult } from "./execute"
 import { emptyRunnerTestResult } from "~/helpers/test-runner/report"
@@ -161,8 +161,7 @@ export function caseTestResult(result: CaseRunResult) {
   if (result.envDiff) tests.envDiff = result.envDiff
   tests.scriptError = !!result.scriptError
   tests.scriptErrorDetails = result.scriptError
-  const printable = (value: unknown) =>
-    value === undefined ? "undefined" : JSON.stringify(value)
+  const printable = formatAssertionValue
   tests.tests = [
     ...result.assertions.map((item) => ({
       description: `${item.assertion.target}${item.assertion.path ? ` · ${item.assertion.path}` : ""} ${item.assertion.operator}`,

@@ -1,7 +1,5 @@
 <template>
-  <!-- Only render the entire test entry if it has expect results
-       Skip rendering "root" descriptor to avoid showing synthetic test -->
-  <div v-if="hasResults && testResults.description !== 'root'">
+  <div v-if="hasResults">
     <span
       v-if="testResults.description"
       class="flex items-center px-4 py-2 font-bold text-secondaryDark"
@@ -14,41 +12,37 @@
         :test-results="testResults"
       />
 
-      <template
-        v-for="(result, index) in testResults.expectResults"
+      <div
+        v-for="(result, index) in visibleResults"
         :key="`result-${index}`"
+        class="flex items-center px-4 py-2"
       >
-        <div
-          v-if="shouldShowResult(result.status)"
-          class="flex items-center px-4 py-2"
-        >
-          <div class="flex flex-shrink-0 items-center overflow-x-auto">
-            <component
-              :is="result.status === 'pass' ? IconCheck : IconClose"
-              class="svg-icons mr-4"
-              :class="
-                result.status === 'pass' ? 'text-green-500' : 'text-red-500'
-              "
-            />
-            <div
-              class="flex flex-shrink-0 items-center space-x-2 overflow-x-auto"
+        <div class="flex flex-shrink-0 items-center overflow-x-auto">
+          <component
+            :is="result.status === 'pass' ? IconCheck : IconClose"
+            class="svg-icons mr-4"
+            :class="
+              result.status === 'pass' ? 'text-green-500' : 'text-red-500'
+            "
+          />
+          <div
+            class="flex flex-shrink-0 items-center space-x-2 overflow-x-auto"
+          >
+            <span
+              v-if="result.message"
+              class="inline-flex text-secondaryDark"
             >
-              <span
-                v-if="result.message"
-                class="inline-flex text-secondaryDark"
-              >
-                {{ result.message }}
-              </span>
-              <span class="inline-flex text-secondaryLight">
-                <icon-lucide-minus class="svg-icons mr-2" />
-                {{
-                  result.status === "pass" ? t("test.passed") : t("test.failed")
-                }}
-              </span>
-            </div>
+              {{ result.message }}
+            </span>
+            <span class="inline-flex text-secondaryLight">
+              <icon-lucide-minus class="svg-icons mr-2" />
+              {{
+                result.status === "pass" ? t("test.passed") : t("test.failed")
+              }}
+            </span>
           </div>
         </div>
-      </template>
+      </div>
     </div>
 
     <!-- Recursively render nested test groups -->
@@ -100,9 +94,13 @@ const props = withDefaults(
 function shouldShowResult(status: HoppTestExpectResult["status"]): boolean {
   if (props.showTestType === "all") return true
   if (props.showTestType === "passed" && status === "pass") return true
-  if (props.showTestType === "failed" && status === "fail") return true
+  if (props.showTestType === "failed" && status !== "pass") return true
   return false
 }
+
+const visibleResults = computed(() =>
+  props.testResults.expectResults.filter(({ status }) => shouldShowResult(status))
+)
 
 const shouldHideResultReport = computed(() => {
   if (props.showTestType === "all") return false

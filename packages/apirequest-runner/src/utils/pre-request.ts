@@ -74,16 +74,14 @@ export const preRequestScriptRunner = (
   );
 
   return pipe(
-    TE.of(request),
-    TE.chain(() =>
-      runPreRequestScript(combinedScript, {
-        envs,
-
-        request,
-        cookies: null,
-        hoppFetchHook,
-      })
-    ),
+    combinedScript
+      ? runPreRequestScript(combinedScript, {
+          envs,
+          request,
+          cookies: null,
+          hoppFetchHook,
+        })
+      : TE.right({ updatedEnvs: envs, updatedRequest: undefined }),
     TE.map(({ updatedEnvs, updatedRequest }) => {
       const { selected, global } = updatedEnvs;
 

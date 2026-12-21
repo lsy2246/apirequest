@@ -1,8 +1,9 @@
-import { Cookie, HoppRESTRequest } from "@apirequest/data"
+import { Cookie, HoppRESTRequest, parseResponseJSON } from "@apirequest/data"
 import {
   CageModuleCtx,
   defineCageModule,
   defineSandboxFn,
+  defineSandboxFunctionRaw,
   defineSandboxObject,
 } from "faraday-cage/modules"
 import { cloneDeep } from "lodash-es"
@@ -286,7 +287,20 @@ function createScriptingInputsObj(
           )
         : undefined,
       getResponse: defineSandboxFn(ctx, "getResponse", function getResponse() {
-        return postConfig.response
+        const { rawBytes, body, ...metadata } = postConfig.response
+        // The VM bridge truncates embedded NULs. Escape strings before crossing it.
+        let json: unknown
+        if (typeof body === "string") {
+          try {
+            json = parseResponseJSON(body)
+          } catch {
+            // Plain text or binary data.
+          }
+        }
+        return JSON.stringify(
+          { ...metadata, body, json, fromNetwork: !!rawBytes },
+          (_, value) => (typeof value === "bigint" ? String(value) : value)
+        )
       }),
       // Response utility methods as cage functions
       responseReason: defineSandboxFn(
@@ -502,6 +516,28 @@ const createScriptingModule = (
       })
 
     const sandboxInputsObj = defineSandboxObject(ctx, inputsObj)
+    if (type === "post") {
+      const { rawBytes, body } = (config as PostRequestModuleConfig).response
+      // Create the ArrayBuffer in QuickJS. Generic marshalling converts typed
+      // arrays to plain objects. Never expose the rest of a pooled Buffer.
+      const getBytes = defineSandboxFunctionRaw(ctx, "getResponseBytes", () => {
+        const bytes =
+          rawBytes ??
+          new TextEncoder().encode(
+            body == null
+              ? ""
+              : typeof body === "string"
+                ? body
+                : JSON.stringify(body)
+          )
+        const buffer = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength
+        )
+        return ctx.scope.manage(ctx.vm.newArrayBuffer(buffer))
+      })
+      ctx.vm.setProp(sandboxInputsObj, "getResponseBytes", getBytes)
+    }
 
     const bootstrapResult = ctx.vm.callFunction(
       funcHandle,

@@ -3387,6 +3387,15 @@
     "pause_before_settings": "请先暂停记录，再修改捕获设置。"
   },
   "request_case": {
+    "transport": "后台执行协议",
+    "backend_required": "该用例需要后台执行器。",
+    "stop_event": "收到此事件后断开",
+    "occurrence": "第几次出现",
+    "sse_help": "填写事件名。没有 event 字段时使用 message。仅对断开前收到的完整事件执行断言。",
+    "protocols": "子协议（可选，逗号分隔）",
+    "socket_help": "使用请求地址或覆盖地址建立连接。按顺序执行步骤后主动关闭。握手状态码为 101，响应为收到的消息数组，可用 JSON 路径 [0] 校验首条消息。二进制消息使用 Base64。",
+    "send": "发送文本",
+    "receive": "接收一条消息",
     "changed": "用例已在其他窗口修改，请重试加载后再保存。",
     "description": "继承当前接口，可覆盖请求配置，并用多条断言校验结果。",
     "inherit": "继承原接口",

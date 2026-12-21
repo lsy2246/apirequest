@@ -1,3 +1,4 @@
+import { parse, stringify } from "lossless-json"
 import { workbenchLimit } from "./service-capacity"
 import { v4 as uuidV4 } from "uuid"
 import { z } from "zod"
@@ -72,6 +73,23 @@ export const emptyOverrides = (): z.infer<typeof OverridesSchema> => ({
   headers: [],
   body: { mode: "inherit" as const, text: "", fields: [] },
 })
+export const CaseStreamSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("sse"),
+    event: z.string().min(1),
+    occurrence: z.number().int().positive().safe().default(1),
+  }).strict(),
+  z.object({
+    type: z.literal("websocket"),
+    protocols: z.array(z.string().min(1)).default([]),
+    steps: z.array(z.discriminatedUnion("action", [
+      z.object({ action: z.literal("send"), text: z.string() }).strict(),
+      z.object({ action: z.literal("receive") }).strict(),
+    ])),
+  }).strict(),
+])
+export type CaseStream = z.infer<typeof CaseStreamSchema>
+
 export const CaseSchema = z
   .object({
     id: z.string(),
@@ -79,6 +97,7 @@ export const CaseSchema = z
     variables: z.record(z.string()),
     environmentID: z.string().nullable().optional(),
     timeoutMs: z.number().int().positive().safe().optional(),
+    stream: CaseStreamSchema.optional(),
     expectedStatus: z.number().int().min(100).max(599).optional(),
     overrides: OverridesSchema.optional(),
     scripts: z.enum(["inherit", "disabled", "custom"]).optional(),
@@ -97,7 +116,7 @@ export const CaseSchema = z
         target: "status" as const,
         path: "",
         operator: "eq" as const,
-        expected: String(entry.expectedStatus ?? 200),
+        expected: String(entry.expectedStatus ?? (entry.stream?.type === "websocket" ? 101 : 200)),
       },
     ],
   }))
@@ -301,13 +320,32 @@ export type AssertionResult = {
   passed: boolean
   error?: string
 }
+function parseNumber(token: string) {
+  const value = Number(token)
+  return !Number.isSafeInteger(value) && /^-?\d+$/.test(token)
+    ? BigInt(token)
+    : value
+}
+
+// Preserve the distinction between quoted IDs and integer tokens during comparison.
+export function parseResponseJSON(text: string): unknown {
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+  if (!/\d{16}/.test(text)) return JSON.parse(text)
+  return parse(text, null, { parseNumber, onDuplicateKey: ({ newValue }) => newValue })
+}
+
+export function formatAssertionValue(value: unknown) {
+  return stringify(value) ?? "undefined"
+}
+
 export function expectedValue(assertion: CaseAssertion) {
   if (["exists", "not_exists"].includes(assertion.operator)) return undefined
   if (
     ["status", "duration"].includes(assertion.target) ||
     ["lt", "lte", "gt", "gte"].includes(assertion.operator)
   ) {
-    const value = Number(assertion.expected)
+    const value = parseNumber(assertion.expected.trim())
+    if (typeof value === "bigint") return value
     if (!assertion.expected.trim() || !Number.isFinite(value))
       throw new Error("case_numeric_expected")
     return value
@@ -315,7 +353,7 @@ export function expectedValue(assertion: CaseAssertion) {
   if (assertion.target === "json" || (assertion.target === "sse" &&
     !/^(?:\[\d+\]|\d+)\.(?:event|id|data)$/.test(assertion.path.replace(/^\$\.?/, "")))) {
     try {
-      return JSON.parse(assertion.expected)
+      return parseResponseJSON(assertion.expected)
     } catch {
       return assertion.expected
     }
@@ -336,7 +374,7 @@ export function parseSseEvents(body: string) {
         const value = data.join("\n")
         const item = { event: event || "message", id, data: value }
         try {
-          events.push({ ...item, json: JSON.parse(value) })
+          events.push({ ...item, json: parseResponseJSON(value) })
         } catch {
           events.push(item)
         }
@@ -363,7 +401,8 @@ export function evaluateAssertions(
   let json: unknown
   let validJSON = true
   try {
-    json = JSON.parse(response.body)
+    if (assertions.some(({ target }) => target === "json"))
+      json = parseResponseJSON(response.body)
   } catch {
     validJSON = false
   }
@@ -427,8 +466,8 @@ export function evaluateAssertions(
         default:
           if (
             exists &&
-            typeof actual === "number" &&
-            typeof expected === "number"
+            (typeof actual === "number" || typeof actual === "bigint") &&
+            (typeof expected === "number" || typeof expected === "bigint")
           ) {
             passed =
               assertion.operator === "lt"

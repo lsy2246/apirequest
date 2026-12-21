@@ -7,8 +7,18 @@ export const marshalValue = (ctx: CageModuleContext, value: any): any => {
   if (value === undefined) return ctx.vm.undefined
   if (value === true) return ctx.vm.true
   if (value === false) return ctx.vm.false
-  if (typeof value === "string")
-    return ctx.scope.manage(ctx.vm.newString(value))
+  if (typeof value === "bigint")
+    return ctx.scope.manage(ctx.vm.newString(String(value)))
+  if (typeof value === "string") {
+    if (!value.includes("\0")) return ctx.scope.manage(ctx.vm.newString(value))
+    // QuickJS newString uses a NUL-terminated buffer. Unescape inside the VM.
+    const json = ctx.scope.manage(ctx.vm.getProp(ctx.vm.global, "JSON"))
+    const parse = ctx.scope.manage(ctx.vm.getProp(json, "parse"))
+    const escaped = ctx.scope.manage(ctx.vm.newString(JSON.stringify(value)))
+    return ctx.scope.manage(
+      ctx.vm.unwrapResult(ctx.vm.callFunction(parse, json, escaped))
+    )
+  }
   if (typeof value === "number")
     return ctx.scope.manage(ctx.vm.newNumber(value))
   if (value instanceof Uint8Array || value instanceof ArrayBuffer) {

@@ -2,6 +2,7 @@ import type {
   RunPostRequestScriptOptions,
   RunPreRequestScriptOptions,
   SandboxTestResult,
+  TestResult,
 } from "@apirequest/js-sandbox"
 import { runPreRequestScript, runTestScript } from "@apirequest/js-sandbox/node"
 import * as E from "fp-ts/Either"
@@ -19,7 +20,7 @@ export async function executeWorkbenchScript(input: WorkbenchScriptInput, signal
   }
 
   const result = await runTestScript(input.script, { ...input, hoppFetchHook })()
-  return E.map((value): SandboxTestResult => ({
+  return E.map((value: TestResult): SandboxTestResult => ({
     envs: value.envs,
     tests: value.tests.length === 1 && value.tests[0].descriptor === "root"
       ? value.tests[0]
@@ -64,9 +65,9 @@ export async function prepareWorkbenchRequest(input: WorkbenchRequestInput, sign
   const { updatedEnvs, updatedRequest, consoleEntries } = before.right
   const final = { ...request, ...updatedRequest }
   const variables = [...updatedEnvs.selected, ...updatedEnvs.global]
-  const effective = await getEffectiveRESTRequest(final, { name: "Workbench", variables }, input.variables)
+  const effective = await getEffectiveRESTRequest(final, { id: "workbench", name: "Workbench", variables }, input.variables)
   signal.throwIfAborted()
-  if (E.isLeft(effective)) return E.left(String(effective.left.data ?? effective.left.code))
+  if (E.isLeft(effective)) return E.left(String("data" in effective.left ? effective.left.data ?? effective.left.code : effective.left.code))
   const config = createRequest(effective.right.effectiveRequest)
   const headers = new Headers()
   for (const [key, value] of Object.entries(config.headers ?? {})) {

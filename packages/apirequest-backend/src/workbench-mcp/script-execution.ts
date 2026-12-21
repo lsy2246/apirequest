@@ -57,24 +57,45 @@ export const prepareInWorker = (input: WorkbenchRequestInput, signal: AbortSigna
 export const executeScriptInWorker = (input: WorkbenchScriptInput, signal: AbortSignal, concurrency: number) =>
   execute<Awaited<ReturnType<typeof executeWorkbenchScript>>>('script', input, signal, concurrency);
 
-export async function runWorkbenchScript(body:unknown,capacity:CapacityService,signal:AbortSignal){
-    object(body);
-    if (
-      (body.stage !== 'before' && body.stage !== 'after') ||
-      typeof body.script !== 'string' ||
-      body.script.length > capacity.current.executionScriptChars ||
-      !body.request ||
-      typeof body.request !== 'object' ||
-      !body.envs ||
-      typeof body.envs !== 'object' ||
-      !Array.isArray((body.envs as Record<string, unknown>).global) ||
-      !Array.isArray((body.envs as Record<string, unknown>).selected) ||
-      (body.stage === 'after' && (!body.response || typeof body.response !== 'object'))
-    ) throw new BadRequestException('Invalid request script payload');
+export async function runWorkbenchScript(
+  body: unknown,
+  capacity: CapacityService,
+  signal: AbortSignal,
+) {
+  object(body);
+  if (
+    (body.stage !== 'before' && body.stage !== 'after') ||
+    typeof body.script !== 'string' ||
+    body.script.length > capacity.current.executionScriptChars ||
+    !body.request ||
+    typeof body.request !== 'object' ||
+    !body.envs ||
+    typeof body.envs !== 'object' ||
+    !Array.isArray((body.envs as Record<string, unknown>).global) ||
+    !Array.isArray((body.envs as Record<string, unknown>).selected) ||
+    (body.stage === 'after' &&
+      (!body.response || typeof body.response !== 'object'))
+  )
+    throw new BadRequestException('Invalid request script payload');
 
-      return await executeScriptInWorker(
-        body as WorkbenchScriptInput,
-        AbortSignal.any([signal, AbortSignal.timeout(capacity.current.executionTimeoutMs)]),
-        capacity.current.relayConcurrency,
-      );
+  if (body.stage === 'after') {
+    const response = body.response as Record<string, unknown>;
+    delete response.rawBytes;
+    if (body.bodyEncoding === 'base64') {
+      if (typeof response.body !== 'string')
+        throw new BadRequestException('Invalid response body');
+      const bytes = Buffer.from(response.body, 'base64');
+      response.rawBytes = bytes;
+      response.body = bytes.toString('utf8');
+    }
+  }
+
+  return await executeScriptInWorker(
+    body as WorkbenchScriptInput,
+    AbortSignal.any([
+      signal,
+      AbortSignal.timeout(capacity.current.executionTimeoutMs),
+    ]),
+    capacity.current.relayConcurrency,
+  );
 }

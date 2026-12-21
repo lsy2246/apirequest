@@ -505,7 +505,19 @@ model PublishedDocs {
 }
 
 // 单人 MCP 的接入状态、审批记录和测试计划；内容加密存储，不接入上游实例配置加载。
+// Slot 0 holds the immutable input and any resumed prefix. Other slots
+// are completed steps, committed atomically with their progress summary.
+model WorkbenchAutomationCheckpoint {
+  reportId String
+  position Int
+  value    String
+  report   WorkbenchConfig @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@id([reportId, position])
+}
+
 model WorkbenchConfig {
+  checkpoints WorkbenchAutomationCheckpoint[]
   id        String   @id @default(cuid())
   ownerUid  String
   kind      String

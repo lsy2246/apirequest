@@ -7,7 +7,6 @@ import {
   Cookie,
   Environment,
   HoppCollectionVariable,
-  HoppRESTHeader,
   HoppRESTHeaders,
   HoppRESTRequest,
   HoppRESTRequestVariable,
@@ -16,6 +15,7 @@ import {
   SandboxPreRequestResult,
   SandboxTestResult,
   TestDescriptor,
+  TestResponse,
   TestResult,
 } from "@apirequest/js-sandbox"
 import * as A from "fp-ts/Array"
@@ -73,7 +73,6 @@ import {
   frozenInitialValueForWire,
 } from "./utils/scriptEnvWriteback"
 import { transformInheritedCollectionVariablesToAggregateEnv } from "./utils/inheritedCollectionVarTransformer"
-import { isJSONContentType } from "./utils/contenttypes"
 import { applyScriptRequestUpdates } from "./experimental-sandbox-integration"
 import { runDispatchWithOutSyncing } from "~/lib/sync"
 import { debugEnvironmentID, requestEnvironment } from "./request-environment"
@@ -170,23 +169,7 @@ export const getTestableBody = (
     type: "success" | "fail"
   }
 ) => {
-  const contentTypeHeader = res.headers.find(
-    (h: HoppRESTHeader) => h.key.toLowerCase() === "content-type"
-  )
-  const rawBody = new TextDecoder("utf-8")
-    .decode(res.body)
-    .replaceAll("\x00", "")
-  const x = pipe(
-    // This pipeline just decides whether JSON parses or not
-    contentTypeHeader && isJSONContentType(contentTypeHeader.value)
-      ? O.of(rawBody)
-      : O.none,
-    // Try parsing, if failed, go to the fail option
-    O.chain((body) => O.tryCatch(() => JSON.parse(body))),
-    // If JSON, return that (get), else return just the body string (else)
-    O.getOrElse<any | string>(() => rawBody)
-  )
-  return x
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(res.body)
 }
 /**
  * Combines the request, collection, and environment (temporary/selected/global)
@@ -379,7 +362,7 @@ export const delegatePreRequestScriptRunner = (
 export const runPostRequestScript = (
   envs: TestResult["envs"],
   request: HoppRESTRequest,
-  response: HoppRESTResponse,
+  response: TestResponse,
   cookies: Cookie[] | null,
   inheritedTestScripts: string[] = [],
   signal?: AbortSignal
@@ -402,8 +385,15 @@ export const runPostRequestScript = (
     )
   }
   if (import.meta.env.VITE_WORKBENCH_WEB) {
+    const { rawBytes, ...payload } = response
+    if (rawBytes) {
+      const chunks: string[] = []
+      for (let i = 0; i < rawBytes.length; i += 32768)
+        chunks.push(String.fromCharCode(...rawBytes.subarray(i, i + 32768)))
+      payload.body = btoa(chunks.join(""))
+    }
     return workbenchMcpAPI<E.Either<string, SandboxTestResult>>(
-      "execution/scripts", { stage: "after", script: combinedScript, envs, request, response, cookies }, signal
+      "execution/scripts", { stage: "after", script: combinedScript, envs, request, response: payload, bodyEncoding: rawBytes ? "base64" : undefined, cookies }, signal
     ).catch((error: Error) => E.left(error.message))
   }
   return import("@apirequest/js-sandbox/web").then(({ runTestScript }) =>
@@ -623,6 +613,7 @@ async function executeRESTRequest(
     {
       status: response.statusCode,
       body: getTestableBody(response),
+      rawBytes: new Uint8Array(response.body),
       headers: response.headers,
       statusText: response.statusText,
       responseTime: response.meta.responseDuration,
@@ -915,6 +906,7 @@ export async function runTestRunnerRequest(
             {
               status: res.statusCode,
               body: getTestableBody(res),
+              rawBytes: new Uint8Array(res.body),
               headers: res.headers,
               statusText: res.statusText,
               responseTime: res.meta.responseDuration,

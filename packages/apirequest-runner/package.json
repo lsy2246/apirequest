@@ -11,7 +11,7 @@
     "build": "tsup",
     "do-build-prod": "tsup",
     "do-typecheck": "tsc --noEmit",
-    "do-test": "vitest run src/__tests__/unit/workbench-automation.spec.ts"
+    "do-test": "vitest run"
   },
   "license": "MIT",
   "private": true,
@@ -28,6 +28,7 @@
     "qs": "6.16.0",
     "semver": "7.8.5",
     "tough-cookie": "6.0.2",
+    "ws": "8.21.0",
     "xmlbuilder2": "4.0.3",
     "zod": "3.25.32",
     "@apirequest/data": "workspace:^",
@@ -38,6 +39,7 @@
     "@types/lodash-es": "4.17.12",
     "@types/papaparse": "5.5.2",
     "@types/qs": "6.15.1",
+    "@types/ws": "8.18.2",
     "fp-ts": "2.16.11",
     "prettier": "3.9.6",
     "tsup": "8.5.1",

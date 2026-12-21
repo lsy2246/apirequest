@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import type { RequestRunnerResponse } from "../interfaces/response";
 
 // Axios errors carry request configuration; retain the actual error and causes without copying request credentials.
@@ -47,6 +48,8 @@ export function reportResponse(response: RequestRunnerResponse) {
     statusCode: response.status,
     statusText: response.statusText,
     headers: response.headers,
-    body,
+    ...(response.rawBytes && !isUtf8(response.rawBytes)
+      ? { body: Buffer.from(response.rawBytes).toString("base64"), bodyEncoding: "base64" as const }
+      : { body, bodyEncoding: undefined }),
   };
 }

@@ -4,6 +4,7 @@ import {
   isGQLRequest,
   buildCaseRequest,
   evaluateAssertions,
+  formatAssertionValue,
   workbenchLimit,
   CaseTimeoutError,
   runWithCaseDeadline,
@@ -104,12 +105,12 @@ export const collectionsRunner = async (
         iterationData[Math.min(count, iterationData.length - 1)];
 
       // Ensure iteration data takes priority over supplied environment variables
-      envs.selected = envs.selected
-        .filter(
-          (envPair) =>
-            !iterationDataItem.some((dataPair) => dataPair.key === envPair.key)
-        )
-        .concat(iterationDataItem);
+      const keys = new Set(iterationDataItem.map(({ key }) => key));
+      for (const scope of [envs, ...Object.values(scopedEnvs)]) {
+        scope.selected = scope.selected
+          .filter(({ key }) => !keys.has(key))
+          .concat(cloneDeep(iterationDataItem));
+      }
     }
 
     for (const { collection, path } of collectionQueue) {
@@ -286,6 +287,7 @@ const processCollection = async (
                   ),
                 ]
               : collectionVariables,
+            stream: definition?.stream,
             haltOnPreRequestError: !!definition,
             inheritedPreRequestScripts:
               definition && definition.scripts !== "inherit"
@@ -323,7 +325,9 @@ const processCollection = async (
               headers: Object.fromEntries(
                 (response?.headers ?? []).map(({ key, value }) => [key, value])
               ),
-              body: response?.body ?? "",
+              body: response?.bodyEncoding === "base64"
+                ? Buffer.from(response.body, "base64").toString("utf8")
+                : response?.body ?? "",
               duration: requestReport.requestElapsedMs ?? 0,
             });
             requestReport.tests.push(
@@ -335,7 +339,7 @@ const processCollection = async (
                 expectResults: [
                   {
                     status: item.passed ? ("pass" as const) : ("fail" as const),
-                    message: `expected: ${JSON.stringify(item.expected)}, actual: ${JSON.stringify(item.actual)}${item.error ? ` (${item.error})` : ""}`,
+                    message: `expected: ${formatAssertionValue(item.expected)}, actual: ${formatAssertionValue(item.actual)}${item.error ? ` (${item.error})` : ""}`,
                   },
                 ],
               }))
