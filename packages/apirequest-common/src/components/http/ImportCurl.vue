@@ -171,7 +171,9 @@ const handleImport = async () => {
     const document = tabs.currentActiveTab.value?.document
     if (document?.type !== "request") return
 
-    document.request = mergeCurlRequest(document.request, req)
+    if ((document.requestModePreference ?? "debug") === "debug" && document.debugRequest)
+      document.debugRequest = mergeCurlRequest(document.debugRequest, req)
+    else document.request = mergeCurlRequest(document.request, req)
   } catch (e) {
     console.error(e)
     toast.error(`${t("error.curl_invalid_format")}`)

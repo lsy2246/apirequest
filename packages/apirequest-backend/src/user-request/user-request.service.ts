@@ -1,3 +1,4 @@
+import { automationDeletion, publishDeletion } from '../workbench-mcp/automation-deletion';
 import { requestPayload } from 'src/request-payload';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -241,6 +242,7 @@ export class UserRequestService {
             request.collectionID,
           ]);
 
+          await automationDeletion(tx, user.uid, { kind: 'request', id }, true);
           const deletedRequest = await tx.userRequest.delete({ where: { id } });
 
           // if request is found, update orderIndexes of siblings
@@ -262,6 +264,7 @@ export class UserRequestService {
       return E.left(USER_REQUEST_NOT_FOUND);
     }
 
+    publishDeletion(user.uid);
     await this.pubsub.publish(
       `user_request/${user.uid}/deleted`,
       this.cast(request),

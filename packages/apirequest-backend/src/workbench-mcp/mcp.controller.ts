@@ -1,3 +1,4 @@
+import type { AutomationDeletionTarget } from '@apirequest/data';
 import { workbenchSessions,type SessionReply } from './workbench-sessions';
 import {
   BadRequestException,
@@ -41,7 +42,7 @@ import { WorkspaceIndexService } from './workspace-index.service';
 import { AutomationWebhookService } from './automation-webhook.service';
 import { SiteSettingsService } from 'src/site-settings/site-settings.service';
 import { WorkbenchRequestCasesService } from './request-cases.service';
-import { publicationOptions, publicationInput, publicationVariableInput } from '@apirequest/data';
+import { publicationOptions, publicationSlug, publicationInput, publicationVariableInput } from '@apirequest/data';
 import { PublishedDocsService } from 'src/published-docs/published-docs.service';
 import { runWorkbenchScript } from './script-execution';
 
@@ -119,6 +120,14 @@ export class WorkbenchMcpController {
     return this.publishedDocs.savePublication(req.user.uid, this.parsePublication(body));
   }
 
+  @Post('publications/preview')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  previewPublication(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    return this.publishedDocs.previewPublication(req.user.uid, this.parsePublication(body));
+  }
+
   @Post('publications/variables')
   @CapacityRate('batchReads')
   @UseGuards(JwtAuthGuard)
@@ -166,9 +175,10 @@ export class WorkbenchMcpController {
   @UseGuards(JwtAuthGuard)
   publicationOptions(@Req() req: OwnerRequest, @Param('id') id: string, @Body() body: unknown) {
     this.owner(req);
-    const parsed = publicationOptions.safeParse(body);
+    const parsed = publicationOptions.extend({ slug: publicationSlug.optional() }).safeParse(body);
     if (!parsed.success) throw new BadRequestException('Invalid publication options');
-    return this.publishedDocs.updateOptions(req.user.uid, id, parsed.data);
+    const { shareHistory, channelIDs, slug } = parsed.data;
+    return this.publishedDocs.updateOptions(req.user.uid, id, { shareHistory, channelIDs, slug });
   }
 
   @Post('publications/:id/retry')
@@ -260,6 +270,13 @@ export class WorkbenchMcpController {
   allRequestCases(@Req() req: OwnerRequest) {
     this.owner(req);
     return this.requestCases.all(req.user.uid);
+  }
+  @Post('request-cases/deletion-impact')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  deletionImpact(@Req() req: OwnerRequest, @Body() target: AutomationDeletionTarget) {
+    this.owner(req);
+    return this.requestCases.deletionImpact(req.user.uid, target);
   }
   @Post('request-cases/catalog')
   @CapacityRate('batchReads')
@@ -820,27 +837,17 @@ export class WorkbenchMcpController {
     return this.automation.save(req.user.uid, body, id);
   }
 
+  @Post('automation/plan-cases')
+  @UseGuards(JwtAuthGuard)
+  changePlanCases(@Req() req: OwnerRequest, @Body() body: unknown) {
+    this.owner(req);
+    return this.automation.changeCaseMembership(req.user.uid, body);
+  }
+
   @Post('automation/plans/:id/delete')
   @UseGuards(JwtAuthGuard)
   deleteAutomationPlan(@Req() req: OwnerRequest, @Param('id') id: string) {
     this.owner(req);
     return this.domain.deleteAutomationPlan(id, req.user.uid);
-  }
-
-  @Post('tool')
-  @CapacityRate('externalMcp')
-  async tool(
-    @Req() req: Request,
-    @Body() body: unknown,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    this.local(req);
-    object(body);
-    res.setHeader('Cache-Control', 'no-store');
-    const token = req.headers.authorization?.startsWith('Bearer ')
-      ? req.headers.authorization.slice(7)
-      : '';
-    const auth = await this.service.authorize(token);
-    return this.service.tool(String(body.name), body.arguments ?? {}, auth);
   }
 }

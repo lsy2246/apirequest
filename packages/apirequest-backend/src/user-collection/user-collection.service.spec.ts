@@ -567,6 +567,7 @@ const rootGQLUserCollectionListCasted: UserCollection[] = [
 
 beforeEach(() => {
   mockReset(mockPrisma);
+  mockPrisma.$queryRaw.mockResolvedValue([]);
   mockPubSub.publish.mockClear();
 });
 
@@ -1671,6 +1672,7 @@ describe('FIX: updateMany queries now include userUid filter for root collection
 
   beforeEach(() => {
     mockReset(mockPrisma);
+    mockPrisma.$queryRaw.mockResolvedValue([]);
   });
 
   describe('SCENARIO: Two users performing concurrent operations on root collections', () => {
@@ -1981,6 +1983,7 @@ describe('FIX: updateMany queries now include userUid filter for root collection
       jest.restoreAllMocks();
 
       // === Bob deletes his collection #2 ===
+      mockPrisma.$queryRaw.mockResolvedValue([]);
       mockPrisma.userCollection.findUniqueOrThrow.mockResolvedValueOnce(
         bobCollection2,
       );

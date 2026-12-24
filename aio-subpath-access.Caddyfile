@@ -29,6 +29,14 @@
 		reverse_proxy localhost:3200
 	}
 
+	@mcp path /mcp /mcp/
+	handle @mcp {
+		reverse_proxy localhost:8080
+	}
+	@publication path_regexp publication ^/view/[a-zA-Z0-9_-]+[.]json(/[a-zA-Z0-9_-]+)?/?$
+	handle @publication {
+		reverse_proxy localhost:8080
+	}
 	# Catch-all route for unknown paths, serves `selfhost-web` SPA
 	handle {
 		root * /site/selfhost-web

@@ -35,6 +35,8 @@
             :cases="availableCases"
             :remote="!nativeCases"
             :complete="catalogComplete"
+            plan-editor
+            :follow-selection="plan?.config?.followSelection"
             :loaded-folders="loadedFolders"
             :loaded-requests="loadedRequests"
             :loading-folders="loadingFolders"
@@ -191,6 +193,7 @@
               v-model="type"
               :label="t('workbench_schedule.rule')"
               :options="ruleOptions"
+              :disabled="!selectedChoices.length"
             />
           </label>
           <label
@@ -312,7 +315,6 @@ import {
 } from "~/helpers/workbench-mcp"
 import { environments$ } from "~/newstore/environments"
 import { CurrentValueService } from "~/services/current-environment-value.service"
-import { SecretEnvironmentService } from "~/services/secret-environment.service"
 
 const props = defineProps<{
   plan?: SavedWorkbenchPlan
@@ -529,7 +531,6 @@ watch(catalogSearch, (query, _, onCleanup) => {
 onBeforeUnmount(() => catalogController.abort())
 const environments = useReadonlyStream(environments$, [])
 const currentValues = useService(CurrentValueService)
-const secretValues = useService(SecretEnvironmentService)
 const schedule = shallowRef(props.schedule)
 const rule = computed(() => schedule.value?.rule ?? schedule.value?.draftRule)
 const type = ref<"off" | AutomationScheduleRule["type"]>(
@@ -886,18 +887,8 @@ const save = async () => {
     // 仅复制选中环境的本机当前值到该计划，后台不会写回调试环境。
     const overrides = rule
       ? environment?.variables.flatMap((variable, index) => {
-          const secret = variable.secret
-            ? secretValues.getSecretEnvironmentVariableValue(
-                environment.id,
-                index
-              )
-            : null
-          const value = variable.secret
-            ? secret?.value || secret?.initialValue
-            : currentValues.getEnvironmentVariableValue(environment.id, index)
-          return variable.key && value
-            ? [{ key: variable.key, secret: variable.secret, value }]
-            : []
+          const value = currentValues.getEnvironmentVariableValue(environment.id, index)
+          return variable.key && value ? [{ key: variable.key, value }] : []
         })
       : undefined
     if (!schedulingAvailable) {

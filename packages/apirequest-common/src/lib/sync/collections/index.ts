@@ -15,7 +15,6 @@ import { ReqType, UserCollectionDuplicatedData, UserRequest } from "~/helpers/ba
 import { addRESTCollection, addRESTFolder, cascadeParentCollectionForProperties, editRESTCollection, editRESTFolder, editRESTRequest, restCollectionStore, isRootRequestCollection, moveRESTFolder, moveRESTRequest, navigateToFolderWithIndexPath, removeRESTCollection, removeRESTFolder, removeRESTRequest, saveRESTRequestAs, setRESTCollections, sortRESTCollection, sortRESTFolder, updateRESTCollectionOrder, updateRESTRequestOrder } from "~/newstore/collections";
 import { platform } from "~/platform";
 import { runDispatchWithOutSyncing } from "..";
-import { importToPersonalWorkspace } from "./import";
 import { hasUnloadedCollectionRequests, isCollectionRequestSummary } from "~/helpers/collection-summary";
 function initCollectionsSync() {
   const authEvents$ = platform.auth.getAuthEventsStream()
@@ -1119,7 +1118,6 @@ function setupUserRequestDeletedSubscription() {
 export const def: CollectionsPlatformDef = {
   initCollectionsSync,
   loadUserCollections,
-  importToPersonalWorkspace,
 }
 function getCollectionPathFromCollectionID(
   collectionID: string,

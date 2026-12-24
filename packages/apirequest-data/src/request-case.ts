@@ -4,6 +4,7 @@ import { v4 as uuidV4 } from "uuid"
 import { z } from "zod"
 import { cloneDeep, isEqual, toPath } from "lodash"
 import type { HoppRESTRequest } from "./rest"
+import { RequestSourceSchema } from "./request-source"
 
 // Structural subset shared by the browser and background runners.
 export type CaseInheritedProperty = {
@@ -30,6 +31,7 @@ export const AssertionSchema = z.object({
     "contains",
     "exists",
     "not_exists",
+    "type",
     "lt",
     "lte",
     "gt",
@@ -95,28 +97,25 @@ export const CaseSchema = z
     id: z.string(),
     name: z.string().min(1),
     variables: z.record(z.string()),
+    source: RequestSourceSchema.optional(),
     environmentID: z.string().nullable().optional(),
     timeoutMs: z.number().int().positive().safe().optional(),
     stream: CaseStreamSchema.optional(),
-    expectedStatus: z.number().int().min(100).max(599).optional(),
-    overrides: OverridesSchema.optional(),
-    scripts: z.enum(["inherit", "disabled", "custom"]).optional(),
+    overrides: OverridesSchema.default(emptyOverrides),
+    scripts: z.enum(["inherit", "disabled", "custom"]).default("inherit"),
     preRequestScript: z.string().default(""),
     testScript: z.string().default(""),
     assertions: z.array(AssertionSchema).min(1).optional(),
   })
   .transform((entry) => ({
     ...entry,
-    overrides: entry.overrides ?? emptyOverrides(),
-    // 旧用例一直跳过脚本，迁移时保留原行为。
-    scripts: entry.scripts ?? ("disabled" as const),
     assertions: entry.assertions ?? [
       {
         id: `${entry.id}-status`,
         target: "status" as const,
         path: "",
         operator: "eq" as const,
-        expected: String(entry.expectedStatus ?? (entry.stream?.type === "websocket" ? 101 : 200)),
+        expected: entry.stream?.type === "websocket" ? "101" : "200",
       },
     ],
   }))
@@ -138,7 +137,6 @@ export function newRequestCase(): RequestCase {
     id: uuidV4(),
     name: "New case",
     variables: {},
-    scripts: "inherit",
   })
 }
 
@@ -340,6 +338,11 @@ export function formatAssertionValue(value: unknown) {
 
 export function expectedValue(assertion: CaseAssertion) {
   if (["exists", "not_exists"].includes(assertion.operator)) return undefined
+  if (assertion.operator === "type") {
+    if (!["string", "number", "boolean", "object", "array", "null"].includes(assertion.expected))
+      throw new Error("case_type_expected")
+    return assertion.expected
+  }
   if (
     ["status", "duration"].includes(assertion.target) ||
     ["lt", "lte", "gt", "gte"].includes(assertion.operator)
@@ -443,6 +446,13 @@ export function evaluateAssertions(
       } else actual = response[assertion.target]
       let passed = false
       switch (assertion.operator) {
+        case "type": {
+          // 大整数由无损 JSON 解析器表示成 bigint，仍属于 JSON number。
+          const kind = actual === null ? "null" : Array.isArray(actual) ? "array"
+            : typeof actual === "bigint" ? "number" : typeof actual
+          passed = exists && kind === expected
+          break
+        }
         case "exists":
           passed = exists
           break

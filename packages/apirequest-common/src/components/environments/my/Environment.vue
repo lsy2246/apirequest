@@ -70,7 +70,6 @@
               :icon="IconEdit"
               :label="`${t('action.edit')}`"
               :shortcut="['E']"
-              :disabled="duplicateGlobalEnvironmentLoading"
               @click="
                 async () => {
                   const ok = await emitEditEnvironment()
@@ -83,18 +82,16 @@
               :icon="IconCopy"
               :label="t('action.duplicate')"
               :shortcut="['D']"
-              :loading="duplicateGlobalEnvironmentLoading"
               @click="
                 () => {
                   duplicateEnvironments()
-                  !showContextMenuLoadingState && hide()
+                  hide()
                 }
               "
             />
             <HoppSmartItem
               :icon="IconImport"
               :label="t('environment.import_json')"
-              :disabled="duplicateGlobalEnvironmentLoading"
               @click="
                 () => {
                   showImport = true
@@ -107,7 +104,6 @@
               :icon="IconEdit"
               :label="`${t('export.as_json')}`"
               :shortcut="['J']"
-              :disabled="duplicateGlobalEnvironmentLoading"
               @click="
                 () => {
                   exportEnvironmentAsJSON()
@@ -121,7 +117,6 @@
               :icon="IconTrash2"
               :label="`${t('action.delete')}`"
               :shortcut="['⌫']"
-              :disabled="duplicateGlobalEnvironmentLoading"
               @click="
                 () => {
                   confirmRemove = true
@@ -154,7 +149,7 @@ import { useToast } from "@composables/toast"
 import { Environment } from "@apirequest/data"
 import { HoppSmartItem } from "@apirequest/ui"
 import { useService } from "dioc/vue"
-import { computed, ref, watch } from "vue"
+import { computed, ref } from "vue"
 import { TippyComponent } from "vue-tippy"
 import * as E from "fp-ts/Either"
 
@@ -164,7 +159,6 @@ import {
   duplicateEnvironment,
 } from "~/newstore/environments"
 import { handleTokenValidation } from "~/helpers/handleTokenValidation"
-import { SecretEnvironmentService } from "~/services/secret-environment.service"
 import IconCopy from "~icons/lucide/copy"
 import IconEdit from "~icons/lucide/edit"
 import IconMoreVertical from "~icons/lucide/more-vertical"
@@ -183,18 +177,10 @@ const emitEditEnvironment = async (): Promise<boolean> => {
   return true
 }
 
-const props = withDefaults(
-  defineProps<{
-    environment: Environment
-    environmentIndex: number | "Global" | null
-    duplicateGlobalEnvironmentLoading?: boolean
-    showContextMenuLoadingState?: boolean
-  }>(),
-  {
-    duplicateGlobalEnvironmentLoading: false,
-    showContextMenuLoadingState: false,
-  }
-)
+const props = defineProps<{
+  environment: Environment
+  environmentIndex: number | "Global" | null
+}>()
 
 const emit = defineEmits<{
   (e: "edit-environment"): void
@@ -204,17 +190,7 @@ const emit = defineEmits<{
 const confirmRemove = ref(false)
 const showImport = ref(false)
 
-const secretEnvironmentService = useService(SecretEnvironmentService)
 const currentEnvironmentValueService = useService(CurrentValueService)
-
-watch(
-  () => props.duplicateGlobalEnvironmentLoading,
-  (newDuplicateGlobalEnvironmentLoadingVal) => {
-    if (!newDuplicateGlobalEnvironmentLoadingVal) {
-      options?.value?.tippy?.hide()
-    }
-  }
-)
 
 const isGlobalEnvironment = computed(() => props.environmentIndex === "Global")
 const displayName = computed(() =>
@@ -243,7 +219,6 @@ const removeEnvironment = async () => {
   if (props.environmentIndex === null) return
   if (!isGlobalEnvironment.value) {
     deleteEnvironment(props.environmentIndex as number, props.environment.id)
-    secretEnvironmentService.deleteSecretEnvironment(props.environment.id)
     currentEnvironmentValueService.deleteEnvironment(props.environment.id)
   }
   toast.success(`${t("state.deleted")}`)

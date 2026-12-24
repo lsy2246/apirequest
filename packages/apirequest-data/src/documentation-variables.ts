@@ -3,10 +3,8 @@ import {
   publicationID,
   publicationInput,
   type PublicationVariableSetting,
-  type PublishedDocumentSection,
 } from "./documentation-publication"
 import { parseTemplateString, type EnvironmentVariable } from "./environment"
-import { GlobalEnvironment } from "./global-environment"
 
 export type PublicationVariable = {
   key: string
@@ -25,8 +23,9 @@ type VariableTree = {
 
 function referencedKeys(value: unknown, keys: Set<string>) {
   if (typeof value === "string") {
-    for (const [, key] of value.matchAll(/<<([^<>]{1,256})>>/g)) keys.add(key)
+    for (const [, key] of value.matchAll(/<<([^<>]+)>>/g)) keys.add(key)
   } else if (value && typeof value === "object") {
+    if ("active" in value && value.active === false) return
     Object.values(value).forEach((item) => referencedKeys(item, keys))
   }
 }
@@ -41,30 +40,6 @@ function folderProperties(
   } catch {
     return {}
   }
-}
-
-function publicationVariableSources(
-  environment: EnvironmentVariable[],
-  globals: unknown
-) {
-  const globalList =
-    globals == null ? [] : GlobalEnvironment.parse(globals).variables
-  const sources = new Map(
-    publicationEnvironmentVariables(globalList).map((variable) => [
-      variable.key,
-      variable,
-    ])
-  )
-  for (const variable of environment) {
-    if (
-      variable.secret ||
-      variable.currentValue ||
-      variable.initialValue ||
-      !sources.has(variable.key)
-    )
-      sources.set(variable.key, variable)
-  }
-  return sources
 }
 
 function collectPublicationVariables(
@@ -159,97 +134,14 @@ function collectPublicationVariables(
 
 export function publicationVariables(
   root: VariableTree,
-  environment: unknown,
-  globals: unknown
+  environment: unknown
 ): PublicationVariable[] {
-  const selected = publicationEnvironmentVariables(environment)
-  return collectPublicationVariables(
-    root,
-    publicationVariableSources(selected, globals)
-  )
-}
-
-export function publicationVariableSnapshot(
-  root: VariableTree,
-  environment: unknown,
-  globals: unknown
-) {
-  const selected = publicationEnvironmentVariables(environment)
-  const sources = publicationVariableSources(selected, globals)
-  const variables = collectPublicationVariables(root, sources)
-  const snapshot = new Map(selected.map((variable) => [variable.key, variable]))
-  for (const { key } of variables) {
-    const source = sources.get(key)
-    if (source) snapshot.set(key, source)
-  }
-  return { variables, environmentVariables: [...snapshot.values()] }
+  const sources = publicationEnvironmentVariables(environment).map((v) => [v.key, v] as const)
+  return collectPublicationVariables(root, new Map(sources))
 }
 
 export function readPublicationVariableSettings(
   value: unknown
 ): PublicationVariableSetting[] {
-  const parsed = publicationInput.shape.variableSettings.safeParse(value)
-  return parsed.success ? (parsed.data ?? []) : []
-}
-
-export function scopedPublicationVariableSettings(
-  settings: PublicationVariableSetting[],
-  variables: PublicationVariable[]
-): PublicationVariableSetting[] {
-  const byKey = new Map(variables.map((variable) => [variable.key, variable]))
-  const unique = new Map(settings.map((setting) => [setting.key, setting]))
-  return [...unique.values()].flatMap(({ key, value, enabled, requests }) => {
-    const variable = byKey.get(key)
-    if (!variable) return []
-    const used = new Set(variable.uses.map(({ id }) => id))
-    const overrides = variable.secret
-      ? []
-      : (requests ?? []).filter(({ id, value }) => used.has(id) && value)
-    const shared = variable.secret ? undefined : value
-    if (enabled !== false && !shared && !overrides.length) return []
-    return [
-      {
-        key,
-        ...(enabled === false ? { enabled } : {}),
-        ...(shared ? { value: shared } : {}),
-        ...(overrides.length ? { requests: overrides } : {}),
-      },
-    ]
-  })
-}
-
-type PublicationOverrides = NonNullable<
-  PublishedDocumentSection["variableOverrides"]
->
-
-export function publicationVariableOverrides(
-  settings: PublicationVariableSetting[],
-  id: string
-): PublicationOverrides {
-  return settings.flatMap<PublicationOverrides[number]>(
-    ({ key, enabled, value, requests }) => {
-      if (enabled === false) return [{ key, value: null }]
-      const override =
-        requests?.find((request) => request.id === id)?.value || value
-      return override ? [{ key, value: override }] : []
-    }
-  )
-}
-
-export function applyPublicationVariableOverrides(
-  variables: EnvironmentVariable[],
-  overrides: PublicationOverrides
-): EnvironmentVariable[] {
-  if (!overrides.length) return variables
-  const result = new Map(variables.map((variable) => [variable.key, variable]))
-  for (const { key, value } of overrides) {
-    if (result.get(key)?.secret) continue
-    result.set(key, {
-      key,
-      currentValue: value ?? `<<${key}>>`,
-      initialValue: "",
-      secret: false,
-    })
-  }
-  return [...result.values()]
+  return publicationInput.shape.variableSettings.parse(value) ?? []
 }

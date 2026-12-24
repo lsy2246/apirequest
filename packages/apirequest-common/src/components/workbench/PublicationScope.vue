@@ -83,6 +83,12 @@
           {{ row.name }}
         </span>
         <span
+          v-if="row.kind === 'folder' && row.checked"
+          :title="t('workbench_publications.follow_folders')"
+        >
+          <IconRefreshCw class="svg-icons shrink-0 text-accent" />
+        </span>
+        <span
           v-if="row.kind === 'folder'"
           class="ml-auto shrink-0 text-tiny text-secondaryLight"
         >
@@ -98,6 +104,7 @@ import { computed, ref } from "vue"
 import type { PublicationFolder } from "@apirequest/data"
 import { useI18n } from "~/composables/i18n"
 import IconChevronRight from "~icons/lucide/chevron-right"
+import IconRefreshCw from "~icons/lucide/refresh-cw"
 import IconFolder from "~icons/lucide/folder"
 
 const props = defineProps<{

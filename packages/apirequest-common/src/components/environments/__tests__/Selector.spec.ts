@@ -1,10 +1,5 @@
-import { createApp, h, nextTick, reactive } from "vue"
+import { createApp, h, nextTick } from "vue"
 import { expect, it, vi } from "vitest"
-import { getDefaultRESTRequest } from "@apirequest/data"
-import {
-  chooseDebugEnvironment,
-  debugEnvironmentID,
-} from "~/helpers/request-environment"
 import Selector from "../Selector.vue"
 
 vi.mock("~/newstore/environments", async () => {
@@ -39,17 +34,8 @@ vi.mock("~/services/secret-environment.service", () => ({
 }))
 vi.mock("~/services/workspace.service", () => ({ WorkspaceService: class {} }))
 
-it("keeps global selection available independently of request debug and design choices", async () => {
-  const doc = reactive({
-    type: "request" as const,
-    request: getDefaultRESTRequest(),
-    isDirty: false,
-    requestModePreference: "debug" as "debug" | "design",
-  })
-  const app = createApp({
-    render: () =>
-      h("div", [h(Selector), h(Selector, { requestDocument: doc })]),
-  })
+it("右上角切换工作区环境，无需逐个接口选择", async () => {
+  const app = createApp({ render: () => h("div", [h(Selector)]) })
   app.directive("tippy", {})
   app.component("tippy", {
     template: '<div><slot/><slot name="content" :hide="() => {}"/></div>',
@@ -70,7 +56,7 @@ it("keeps global selection available independently of request debug and design c
   })
   const el = document.createElement("div")
   app.mount(el)
-  const [global, local] = Array.from(el.firstElementChild!.children)
+  const [global] = Array.from(el.firstElementChild!.children)
   const title = (root: Element) =>
     root.querySelector("button[aria-haspopup]")?.getAttribute("title")
   const choose = async (root: Element, label: string) => {
@@ -84,46 +70,12 @@ it("keeps global selection available independently of request debug and design c
     expect(
       global.querySelector("button[aria-haspopup]")?.textContent?.trim()
     ).toBe("Sandbox")
-    expect(local.querySelector("button[aria-haspopup]")?.textContent).toContain(
-      "workbench.debug_environment"
-    )
     expect(title(global)).toBe("workbench.global_environment · Sandbox")
-    expect(title(local)).toContain("workbench.follow_global Sandbox")
-    expect(debugEnvironmentID(doc.request)).toBeUndefined()
-    await choose(local, "Production")
-    expect(title(global)).toContain("Sandbox")
-    expect(debugEnvironmentID(doc.request)).toBe("two")
-    expect(title(local)).toBe("workbench.debug_environment · Production")
-    doc.requestModePreference = "design"
-    await nextTick()
-    await choose(local, "Sandbox")
     await choose(global, "Production")
-    expect(title(global)).toContain("Production")
-    expect(title(local)).toBe("workbench.design_environment · Sandbox")
-    expect(doc.request.designEnvironmentID).toBe("one")
-    doc.requestModePreference = "debug"
-    await nextTick()
+    expect(title(global)).toBe("workbench.global_environment · Production")
     await choose(global, "environment.no_environment")
-    expect(title(local)).toBe("workbench.debug_environment · Production")
-    await choose(local, "workbench.follow_global environment.no_environment")
-    expect(title(local)).toContain(
-      "workbench.follow_global environment.no_environment"
-    )
-    expect(debugEnvironmentID(doc.request)).toBeUndefined()
-    await choose(global, "Sandbox")
-    expect(title(local)).toContain("workbench.follow_global Sandbox")
-    await choose(local, "environment.no_environment")
-    expect(debugEnvironmentID(doc.request)).toBe("")
-    expect(title(local)).toBe(
-      "workbench.debug_environment · environment.no_environment"
-    )
-    await choose(global, "Production")
-    expect(title(local)).toBe(
-      "workbench.debug_environment · environment.no_environment"
-    )
-    expect(doc.request.designEnvironmentID).toBe("one")
+    expect(title(global)).toBe("workbench.global_environment · environment.no_environment")
   } finally {
-    chooseDebugEnvironment(doc.request)
     app.unmount()
   }
 })

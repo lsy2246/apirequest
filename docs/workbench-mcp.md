@@ -6,7 +6,7 @@
 
 个人读取、MCP 调用和 Web 转发默认不限频。公开 Mock 的请求频率单独设置。审批历史总量和资源翻页位置没有上限，单页大小只决定每次返回多少条。转发和脚本并发满时会排队，等待期间可取消。
 
-Web 转发默认不额外设置超时，单次请求、脚本和 MCP 桥接仍使用各自的超时。JSON 请求大小默认 100 MiB，包含封装字段和编码后的内容。取消正文的单独上限后仍需满足传输大小。更新本机 stdio 脚本后请重启对应的 MCP 客户端。
+Web 转发默认不额外设置超时，单次请求、脚本和 MCP 请求仍使用各自的超时。JSON 请求大小默认 100 MiB，包含封装字段和编码后的内容。取消正文的单独上限后仍需满足传输大小。
 
 ## 全局提示词
 
@@ -14,23 +14,28 @@ Web 转发默认不额外设置超时，单次请求、脚本和 MCP 桥接仍�
 
 关闭后保存会保留原文，重新启用即可恢复。关闭或只填写空白时，客户端只收到内置说明。只有工作台用户能修改提示词，提示词不会改变令牌权限或审批策略。所有已授权的客户端都能读取启用的内容，请勿填写密钥。
 
-保存后，调用 `workbench_help` 可读取最新的 `instructions`。重新连接 MCP 即可在初始化时收到新说明，无需更换令牌或重新复制配置。Web 桥接的 `apirequest://guide` 和 `manage-workbench` 也会读取最新说明。客户端自行决定如何采用这些说明。
+保存后，调用 `workbench_help` 可读取最新的 `instructions`。重新连接 MCP 即可在初始化时收到新说明，无需更换令牌或重新复制配置。Web 端的 `apirequest://guide` 和 `manage-workbench` 也会读取最新说明。客户端自行决定如何采用这些说明。
 
 ## 接入
 
-在「AI 接入」中新建连接令牌，选择需要的资源和权限，复制界面生成的 MCP 客户端配置。Web 使用本机 Node.js 24 运行 `scripts/workbench-mcp.mjs`，同目录要有 `workbench-tools.json`。检查配置中的脚本绝对路径、后端地址、前端 Origin 和令牌。桌面版使用应用提供的 Streamable HTTP 地址和认证头，运行期间需保持应用打开。
+在「AI 接入」中新建连接令牌，选择需要的资源和权限。点击「复制 JSON」，将配置粘贴到支持 Streamable HTTP 和自定义请求头的 MCP 客户端，重新连接。Web 和桌面版均可直接连接，无需在客户端安装 Node.js 或复制脚本。使用桌面版时需保持应用打开。
 
-本机可使用回环地址。内网部署需在服务端显式启用 `APIREQUEST_ALLOW_LAN_ACCESS=true`。桥接的 `APIREQUEST_BACKEND` 与 `APIREQUEST_ORIGIN` 必须指向同一 HTTPS 源，使用私有 IPv4 地址且端口一致。桥接拒绝重定向，必须通过证书校验。
+Web 端点为后端地址下的 `/mcp`。本机示例使用回环地址，实际配置以「复制 JSON」为准。
 
-在不同机器上运行服务端和客户端时，可在服务端设置下列变量，指定「复制 JSON」生成的客户端配置。路径应在实际运行 MCP 客户端的机器上有效。
+```json
+{
+  "mcpServers": {
+    "apirequest": {
+      "url": "http://127.0.0.1:3170/mcp",
+      "headers": { "Authorization": "Bearer <令牌>" }
+    }
+  }
+}
+```
 
-| 服务端变量 | 客户端用途 |
-| --- | --- |
-| `APIREQUEST_MCP_CLIENT_NODE` | Node.js 可执行文件路径 |
-| `APIREQUEST_MCP_CLIENT_SCRIPT` | 客户端的 `workbench-mcp.mjs` 路径，同目录放置 `workbench-tools.json` |
-| `APIREQUEST_MCP_CLIENT_CA` | 可选，已核实的公开 CA 或自签名证书 PEM 路径，通过 `NODE_EXTRA_CA_CERTS` 传给桥接进程 |
+内网部署需在服务端显式启用 `APIREQUEST_ALLOW_LAN_ACCESS=true`，前端和后端须使用相同的私有 IPv4 地址和 HTTPS 端口。客户端需信任该站点的证书。服务端校验连接来源、Host 和令牌。客户端如果发送 Origin，必须与配置的前端来源一致。
 
-更换客户端机器或轮换自签名证书后，核对这些路径和证书，重新复制配置并重启客户端中的 MCP 连接。无需更改现有令牌的权限。
+升级后请在「AI 接入」重新复制配置，替换原来的整段配置。旧的 stdio 脚本和调用入口已移除。已保存且可复制的令牌仍可使用。
 
 **读取权限允许获取资源的原始值**，包括认证头、密钥、脚本、请求正文、响应和保存的报告。连接配置本身也包含令牌。请只把配置交给受信任的客户端，避免提交到仓库。历史上未保存、已清理或已被替换的值无法恢复。
 
@@ -132,13 +137,10 @@ Mock 的 `sse` 步骤将空行分隔的事件依次发送。`eventDelaysMs` 为�
 
 ### 报告和已保存的压力测试计划
 
-在自动化报告列表选择两份已结束的报告，或使用 `automation_report.compare`。`baseId` 是基准，变动值按目标减去基准计算。按请求、用例、迭代和重复出现的顺序配对。若任一份缺少步骤，仅比较汇总。`automation_report.export` 返回 `fileName`、`contentType` 和 `json` 字符串。导出排除恢复数据，隐藏环境变量值。请求和响应正文仍可能包含敏感信息。
+`automation_report.export` 返回 `fileName`、`contentType` 和 `json` 字符串。导出排除恢复数据，隐藏环境变量值。请求和响应正文仍可能包含敏感信息。
 
-在已保存的 HTTP 请求的压测页可保存新计划，再选择并启动。计划引用已保存的请求，记录保存时的环境 ID 和压测参数。`load_test.run` 需要压测和请求的执行权限、目录和环境的读取权限。用 `workbench_task` 和 `workbench_cancel` 查询和停止。
+HTTP 请求的「一键压测」直接使用当前接口和工作区环境。计划引用已保存的请求，记录保存时的环境 ID 和压测参数。`load_test.run` 需要压测和请求的执行权限、目录和环境的读取权限。用 `workbench_task` 和 `workbench_cancel` 查询和停止。
 
-```json
-{"action":"automation_report.compare","params":{"baseId":"run-1","id":"run-2"}}
-```
 ```json
 {"action":"automation_report.export","params":{"id":"run-2"}}
 ```

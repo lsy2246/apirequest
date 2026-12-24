@@ -1,7 +1,7 @@
 import { UseGuards } from '@nestjs/common';
 import { Args, ID, Mutation, Parent, ResolveField, Resolver, Query } from '@nestjs/graphql';
 import { GqlThrottlerGuard } from 'src/guards/gql-throttler.guard';
-import { PublishedDocs, PublishedDocsCollection, PublishedDocsVersion } from './published-docs.model';
+import { PublishedDocs, PublishedDocsCollection } from './published-docs.model';
 import { GqlAuthGuard } from 'src/guards/gql-auth.guard';
 import { GqlUser } from 'src/decorators/gql-user.decorator';
 import { CreatePublishedDocsArgs, UpdatePublishedDocsArgs } from './input-type.args';
@@ -30,6 +30,7 @@ export class PublishedDocsResolver {
     return creator.right;
   }
   @ResolveField(() => PublishedDocsCollection, {
+    nullable: true,
     description: 'Returns the collection of the published document',
   })
   async collection(
@@ -42,19 +43,6 @@ export class PublishedDocsResolver {
       );
     if (E.isLeft(collection)) throwErr(collection.left);
     return collection.right;
-  }
-  @ResolveField(() => [PublishedDocsVersion], {
-    description: 'Returns all versions of the published document (same slug)',
-  })
-  async versions(
-    @Parent()
-    publishedDocs: PublishedDocs,
-  ): Promise<PublishedDocsVersion[]> {
-    const versions = await this.publishedDocsService.getPublishedDocsVersions(
-      publishedDocs.slug,
-    );
-    if (E.isLeft(versions)) throwErr(versions.left);
-    return versions.right;
   }
   // Queries
   @Query(() => PublishedDocs, {

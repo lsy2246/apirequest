@@ -32,7 +32,6 @@ export async function runScriptedRequest(
   )
     throw new BadRequestException('Invalid scripted request');
 
-  const started = Date.now();
   const limits = capacity.current;
   const scriptSignal = () => AbortSignal.any([cancel, AbortSignal.timeout(limits.executionTimeoutMs)]);
   const prepared = await prepareInWorker(body, scriptSignal(), limits.relayConcurrency);
@@ -43,7 +42,7 @@ export async function runScriptedRequest(
     { ...options, ...current.relay },
     limits,
     cancel,
-    async (result) => {
+    async (result, started) => {
       const chunks: Buffer[] = [];
       let length = 0;
       if (result.body)
@@ -54,6 +53,7 @@ export async function runScriptedRequest(
           chunks.push(Buffer.from(chunk));
         }
       return {
+        duration: Math.round(performance.now() - started),
         status: result.status,
         statusText: result.statusText,
         headers: Object.fromEntries(result.headers),
@@ -63,7 +63,7 @@ export async function runScriptedRequest(
     getLocalWorkspaceConfig(config).origins[0],
     config.get<string>('APIREQUEST_TLS_CERT'),
   );
-  const duration = Date.now() - started;
+  const { duration } = upstream;
   archive?.(upstream, duration);
   const headers = Object.entries(upstream.headers).map(([key, value]) => ({ key, value }));
   const text = upstream.body.toString('utf8');

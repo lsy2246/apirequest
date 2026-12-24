@@ -30,7 +30,6 @@ import {
   stripClientLocalValuesForWire,
 } from "~/helpers/clientLocalVariables"
 import { getService } from "~/modules/dioc"
-import { SecretEnvironmentService } from "~/services/secret-environment.service"
 import { CurrentValueService } from "~/services/current-environment-value.service"
 import { useWorkbenchRequestCases } from "~/composables/workbenchRequestCases"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
@@ -69,20 +68,12 @@ export const kindLabels: Record<Entry["kind"], string> = {
 }
 
 function hydrate(id: string, vars: any[]) {
-  const secrets = getService(SecretEnvironmentService),
-    current = getService(CurrentValueService)
-  return vars.map((v, i) => {
-    const s = v.secret
-      ? secrets.getSecretEnvironmentVariableValue(id, i)
-      : undefined
-    return {
-      ...v,
-      initialValue: s?.initialValue ?? v.initialValue ?? "",
-      currentValue: v.secret
-        ? (s?.value ?? v.currentValue ?? "")
-        : (current.getEnvironmentVariableValue(id, i) ?? v.currentValue ?? ""),
-    }
-  })
+  const current = getService(CurrentValueService)
+  return vars.map((variable, index) => ({
+    ...variable,
+    secret: false,
+    currentValue: current.getEnvironmentVariableValue(id, index) ?? variable.currentValue ?? "",
+  }))
 }
 export type CatalogCounts = Partial<Record<ModuleID, number>>
 
@@ -202,7 +193,7 @@ export async function snapshot(
       data: {
         name: "Global",
         global: true,
-        variables: hydrate(globalID ?? "", getGlobalVariables()),
+        variables: hydrate("Global", getGlobalVariables()),
       },
       omitted: [],
     })
@@ -488,7 +479,7 @@ export async function importEntries(
           ? (getGlobalVariableID() ?? "global")
           : entry.id.slice(12)),
       variables = entry.data.variables as Environment["variables"]
-    populateLocalStoresFromVariables(id, variables)
+    populateLocalStoresFromVariables(entry.id === eid("global") ? "Global" : id, variables)
     if (entry.id === eid("global")) {
       setGlobalEnvID(id)
       setGlobalEnvVariables({

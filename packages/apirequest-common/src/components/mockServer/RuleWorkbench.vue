@@ -1043,6 +1043,7 @@
     <MockTools
       v-if="toolsServer"
       :server="toolsServer"
+      :initial-rule="linkedRule"
       :mode="toolsMode"
       @close="toolsServer = undefined"
       @changed="refresh"
@@ -1112,6 +1113,7 @@ import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"
 import { takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 import WorkbenchState from "~/components/workbench/State.vue"
 import { computed, onMounted, ref, watch } from "vue"
+import { useRoute } from "vue-router"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import { useI18n } from "~/composables/i18n"
 import RuleSelect from "~/components/workbench/Select.vue"
@@ -1278,6 +1280,8 @@ const toolsMode = ref<"logs" | "settings">("logs")
 const name = ref("")
 const newKind = ref<"single" | "collection">("single")
 const showCreate = ref(false)
+const route = useRoute()
+const linkedRule = ref<string>()
 const initialServers = takeWorkbenchPageData("/mock")
 const servers = ref<RuleServer[]>(initialServers ?? [])
 const selected = ref<RuleServer>()
@@ -1587,12 +1591,29 @@ useWorkbenchLiveQuery(
     ),
   }
 )
+import { takeRules } from "~/helpers/mockServer/pending-rules"
 type MockPanel = Extract<WorkbenchUpdateIntent, { kind: "mock" }>["panel"]
 
 watch(initialLoading, (loading) => {
   if (loading) return
   const intent = takeWorkbenchUpdateIntent("mock")
-  if (!intent) return
+  if (!intent) {
+    const query = route?.query
+    if (!query?.server || !["logs", "edit", "draft"].includes(String(query.panel))) return
+    const server = servers.value.find(item => item.id === query.server)
+    if (!server || (query.rule && !server.rules.some(item => item.id === query.rule))) {
+      error.value = t("app.update_target_missing")
+      return
+    }
+    if (query.panel === "draft") {
+      const rules = server.kind === "collection" && takeRules(server.id, String(query.token))
+      if (rules && rules.length) void captureRules(server, rules)
+      return
+    }
+    if (query.panel === "logs") showTools(server, "logs", String(query.rule || ""))
+    else void run(() => openEditor(server, String(query.rule ?? "")))
+    return
+  }
   const server = servers.value.find(({ id }) => id === intent.serverID)
   if (!server) {
     error.value = t("app.update_target_missing")
@@ -1807,12 +1828,15 @@ const previewRules = computed(() => {
     return undefined
   }
 })
-async function captureRule(server: RuleServer, captured: MockRule) {
+function captureRule(server: RuleServer, captured: MockRule) {
+  return captureRules(server, [captured])
+}
+async function captureRules(server: RuleServer, rules: MockRule[]) {
   toolsServer.value = undefined
   await run(async () => {
     await openEditor(server)
     if (server.kind === "single") drafts.value = []
-    drafts.value.push({
+    for (const captured of rules) drafts.value.push({
       ...captured,
       steps: captured.steps.map(({ headers, delayMs, ...step }) => ({
         ...step,
@@ -1822,7 +1846,7 @@ async function captureRule(server: RuleServer, captured: MockRule) {
         delayMs: delayMs ?? "",
       })),
     })
-    activeID.value = captured.id
+    activeID.value = rules[0].id
   })
 }
 function save() {
@@ -1875,7 +1899,8 @@ function resetRow(row: Row) {
     await loadEntries()
   })
 }
-function showTools(server: RuleServer, mode: "logs" | "settings") {
+function showTools(server: RuleServer, mode: "logs" | "settings", ruleID?: string) {
+  linkedRule.value = ruleID
   toolsMode.value = mode
   toolsServer.value = server
 }

@@ -31,12 +31,5 @@ const hasVariables = computed(() => {
   return trimmed.length > 0 && trimmed !== "{}"
 })
 
-const formatted = computed(() => {
-  if (!props.variables) return ""
-  try {
-    return JSON.stringify(JSON.parse(props.variables), null, 2)
-  } catch {
-    return props.variables
-  }
-})
+const formatted = computed(() => props.variables ?? "")
 </script>

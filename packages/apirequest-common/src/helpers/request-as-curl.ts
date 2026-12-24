@@ -4,13 +4,12 @@ import { parse, type ParseError } from "jsonc-parser";
 import { isRESTRequest } from "~/helpers/request-type";
 import { getDefaultRESTRequest } from "~/helpers/rest/default";
 import { getEffectiveRESTRequest, resolvesEnvsInBody } from "~/helpers/utils/EffectiveURL";
-import { getEffectiveVariablesForRequest } from "~/helpers/utils/environments";
-import { debugVariables } from "~/helpers/request-environment";
+import { getAggregateEnvsWithCurrentValue } from "~/newstore/environments";
 
 export async function requestAsCurl(request: HoppRESTRequest | HoppGQLRequest) {
   let rest: HoppRESTRequest
   if (isRESTRequest(request)) {
-    rest = request
+    rest = { ...request, requestVariables: [] }
   } else {
     const errors: ParseError[] = []
     const variables = parse(request.variables.trim() || "{}", errors)
@@ -28,15 +27,9 @@ export async function requestAsCurl(request: HoppRESTRequest | HoppGQLRequest) {
   }
 
   const environment = {
-
     id: "share",
     name: "Share",
-    variables: getEffectiveVariablesForRequest(
-      rest.requestVariables,
-      undefined,
-      debugVariables(rest),
-      false
-    ),
+    variables: getAggregateEnvsWithCurrentValue(),
   }
   const [effective, { generateCode }] = await Promise.all([
     getEffectiveRESTRequest(rest, environment, true, true),

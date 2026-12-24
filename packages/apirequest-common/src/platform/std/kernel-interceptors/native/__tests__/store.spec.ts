@@ -42,7 +42,7 @@ it("restores the current network settings without rewriting them", async () => {
   const store = new TestContainer().bind(KernelInterceptorNativeStore)
   await store.whenReady()
 
-  expect(get).toHaveBeenCalledWith("interceptors.native.v1", "requestSettings")
+  expect(get).toHaveBeenCalledWith("interceptors.native", "requestSettings")
   expect(set).not.toHaveBeenCalled()
   for (const url of ["https://api.example.test:8443/test", "https://other.example.test/"]) {
     const request = {

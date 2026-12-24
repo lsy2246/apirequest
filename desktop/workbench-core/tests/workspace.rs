@@ -11,7 +11,7 @@ use std::{
 fn entry(key: &str, value: serde_json::Value) -> StoreEntry {
     StoreEntry {
         scope: "workspace".into(),
-        namespace: "persistence.v1".into(),
+        namespace: "persistence".into(),
         key: key.into(),
         value,
     }
@@ -220,7 +220,7 @@ fn full_backup_restores_store_history_and_bytes_and_rejects_corruption() {
     let restored = Workspace::open(&active).unwrap();
     assert_eq!(
         restored
-            .store_get("workspace", "persistence.v1", "env")
+            .store_get("workspace", "persistence", "env")
             .unwrap(),
         Some(json!({"name":"original"}))
     );
@@ -230,7 +230,7 @@ fn full_backup_restores_store_history_and_bytes_and_rejects_corruption() {
     );
     assert_eq!(
         workspace
-            .store_get("workspace", "persistence.v1", "env")
+            .store_get("workspace", "persistence", "env")
             .unwrap(),
         Some(json!({"name":"current"}))
     );

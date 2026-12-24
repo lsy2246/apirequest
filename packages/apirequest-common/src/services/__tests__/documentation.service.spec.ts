@@ -14,7 +14,6 @@ import {
   RequestDocumentationItem,
   SetCollectionDocumentationOptions,
   SetRequestDocumentationOptions,
-  isLiveVersion,
 } from "../documentation.service"
 import { platform } from "~/platform"
 
@@ -472,8 +471,6 @@ describe("DocumentationService", () => {
         {
           id: "doc-1",
           title: "Doc 1",
-          version: "v1",
-          autoSync: true,
           url: "http://example.com/doc-1",
           collection: { id: "coll-1" },
           createdOn: new Date().toISOString(),
@@ -492,8 +489,6 @@ describe("DocumentationService", () => {
         {
           id: "doc-1",
           title: "Doc 1",
-          version: "v1",
-          autoSync: true,
           url: "http://example.com/doc-1",
           collection: { id: "coll-1" },
           createdOn: mockDocs[0].createdOn, // Use the generated date for comparison
@@ -521,8 +516,6 @@ describe("DocumentationService", () => {
       const info = {
         id: "doc-3",
         title: "Doc 3",
-        version: "v3",
-        autoSync: true,
         url: "url-3",
         collection: { id: "col-3" },
         createdOn: "2023-01-03",
@@ -538,8 +531,6 @@ describe("DocumentationService", () => {
       const info = {
         id: "doc-3",
         title: "Doc 3",
-        version: "v3",
-        autoSync: true,
         url: "url-3",
         collection: { id: "col-3" },
         createdOn: "2023-01-03",
@@ -558,8 +549,6 @@ describe("DocumentationService", () => {
         {
           id: "doc-slow",
           title: "Slow Doc",
-          version: "v1",
-          autoSync: true,
           url: "url-slow",
           collection: { id: "col-1" },
           createdOn: "2023-01-01",
@@ -571,8 +560,6 @@ describe("DocumentationService", () => {
         {
           id: "doc-fast",
           title: "Fast Doc",
-          version: "v2",
-          autoSync: true,
           url: "url-fast",
           collection: { id: "col-1" },
           createdOn: "2023-01-02",
@@ -604,8 +591,6 @@ describe("DocumentationService", () => {
         {
           id: "doc-fast",
           title: "Fast Doc",
-          version: "v2",
-          autoSync: true,
           url: "url-fast",
           collection: { id: "col-1" },
           createdOn: "2023-01-02",
@@ -622,8 +607,6 @@ describe("DocumentationService", () => {
         {
           id: "doc-fast",
           title: "Fast Doc",
-          version: "v2",
-          autoSync: true,
           url: "url-fast",
           collection: { id: "col-1" },
           createdOn: "2023-01-02",
@@ -632,12 +615,10 @@ describe("DocumentationService", () => {
       ])
     })
 
-    it("should get published doc by version", () => {
+    it("只移除指定的发布记录", () => {
       const info1 = {
         id: "doc-1",
         title: "Doc 1",
-        version: "v1",
-        autoSync: true,
         url: "url-1",
         collection: { id: "col-1" },
         createdOn: "2023-01-01",
@@ -646,38 +627,6 @@ describe("DocumentationService", () => {
       const info2 = {
         id: "doc-2",
         title: "Doc 2",
-        version: "v2",
-        autoSync: true,
-        url: "url-2",
-        collection: { id: "col-1" },
-        createdOn: "2023-01-02",
-        updatedOn: "2023-01-02",
-      }
-
-      service.setPublishedDocStatus("col-1", info1)
-      service.setPublishedDocStatus("col-1", info2)
-
-      expect(service.getPublishedDocByVersion("col-1", "v1")).toEqual(info1)
-      expect(service.getPublishedDocByVersion("col-1", "v2")).toEqual(info2)
-      expect(service.getPublishedDocByVersion("col-1", "v3")).toBeUndefined()
-    })
-
-    it("should remove specific published doc version", () => {
-      const info1 = {
-        id: "doc-1",
-        title: "Doc 1",
-        version: "v1",
-        autoSync: true,
-        url: "url-1",
-        collection: { id: "col-1" },
-        createdOn: "2023-01-01",
-        updatedOn: "2023-01-01",
-      }
-      const info2 = {
-        id: "doc-2",
-        title: "Doc 2",
-        version: "v2",
-        autoSync: true,
         url: "url-2",
         collection: { id: "col-1" },
         createdOn: "2023-01-02",
@@ -695,15 +644,5 @@ describe("DocumentationService", () => {
       expect(status).toHaveLength(1)
       expect(status![0]).toEqual(info2)
     })
-  })
-})
-
-describe("isLiveVersion", () => {
-  it("returns true when autoSync is true", () => {
-    expect(isLiveVersion({ autoSync: true })).toBe(true)
-  })
-
-  it("returns false when autoSync is false", () => {
-    expect(isLiveVersion({ autoSync: false })).toBe(false)
   })
 })

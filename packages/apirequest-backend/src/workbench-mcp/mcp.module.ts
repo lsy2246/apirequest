@@ -13,6 +13,7 @@ import { WorkbenchAutomationService } from './automation.service';
 import { WorkbenchCloudSync } from './workbench-cloud-sync';
 import { WorkbenchLoadTests } from './workbench-load-tests';
 import { WorkbenchSockets } from './workbench-sockets';
+import { McpHttpController } from './mcp-http.controller';
 import { WorkbenchMcpController } from './mcp.controller';
 import { WorkbenchDataSyncService } from './data-sync.service';
 import { WorkspaceIndexService } from './workspace-index.service';
@@ -45,6 +46,6 @@ import { McpResourcesService } from './mcp-resources.service';
     WorkbenchRequestCasesService,
     McpResourcesService,
   ],
-  controllers: [WorkbenchMcpController],
+  controllers: [WorkbenchMcpController, McpHttpController],
 })
 export class WorkbenchMcpModule {}

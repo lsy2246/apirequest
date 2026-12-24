@@ -11,14 +11,10 @@
         :placeholder="t('request_case.key')"
         class="case-field min-w-0 w-full"
       />
-      <CaseVariableInput
+      <input
         v-model="row.value"
-        :label="`${label} ${index + 1} ${t('request_case.value')}`"
-        :variables="
-          (variables || []).filter(
-            (variable) => !excludeSelf || variable.key !== row.key
-          )
-        "
+        :aria-label="`${label} ${index + 1} ${t('request_case.value')}`"
+        class="case-field min-w-0 w-full"
         :placeholder="
           row.remove ? t('request_case.remove_field') : t('request_case.value')
         "
@@ -56,15 +52,12 @@
 import { computed } from "vue";
 import { useI18n } from "~/composables/i18n";
 import CaseSelect from "./Select.vue";
-import CaseVariableInput from "./CaseVariableInput.vue";
 import IconTrash from "~icons/lucide/trash-2";
 import IconPlus from "~icons/lucide/plus";
-import type { CasePatch, CaseVariableChoice } from "~/helpers/request-cases/model";
+import type { CasePatch } from "~/helpers/request-cases/model";
 defineProps<{
   label: string
   allowRemove?: boolean
-  variables?: CaseVariableChoice[]
-  excludeSelf?: boolean
 }>()
 const rows = defineModel<CasePatch[]>({ required: true })
 const t = useI18n()

@@ -53,7 +53,7 @@ export const syncBusy = ref(false),
 let loading: Promise<void> | undefined
 export async function loadSyncState() {
   loading ??= (async () => {
-    const saved = await readLocal<unknown>("workbench.data-sync.v1")
+    const saved = await readLocal<unknown>("workbench.data-sync")
     if (saved != null) syncState.value = StateSchema.parse(saved)
   })().catch((error) => {
     loading = undefined
@@ -69,7 +69,7 @@ export async function saveSyncState(input: State) {
       baseline: state.baseline[connectionKey(state)], lastSync: state.lastSync,
     })
   }
-  await writeLocal("workbench.data-sync.v1", state)
+  await writeLocal("workbench.data-sync", state)
   syncState.value = state
 }
 export const connection = (s: State) => s[s.provider]
@@ -148,7 +148,7 @@ export async function commitSync(state: State, preview: Preview) {
       choices: preview.rows.filter((row) => row.choice).map(({ id, choice }) => ({ id, choice })),
     })
     state.lastSync = status.lastSync
-    await writeLocal("workbench.data-sync.v1", JSON.parse(JSON.stringify(state)))
+    await writeLocal("workbench.data-sync", JSON.parse(JSON.stringify(state)))
     syncState.value = JSON.parse(JSON.stringify(state))
     syncMessage.value = "同步完成"
     return

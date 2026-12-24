@@ -1,69 +1,6 @@
 import { ObjectType, Field, ID } from '@nestjs/graphql';
 import { ApiProperty } from '@nestjs/swagger';
-import { Expose, Type } from 'class-transformer';
-
-@ObjectType()
-export class PublishedDocsVersion {
-  @Field(() => ID, {
-    description: 'ID of the published document version',
-  })
-  @ApiProperty({
-    description: 'ID of the published document version',
-    example: 'doc_12345',
-  })
-  @Expose()
-  id: string;
-
-  @Field(() => String, {
-    description: 'Slug of the published document',
-  })
-  @ApiProperty({
-    description: 'Slug of the published document',
-    example: 'abc-123-uuid',
-  })
-  @Expose()
-  slug: string;
-
-  @Field(() => String, {
-    description: 'Version string',
-  })
-  @ApiProperty({
-    description: 'Version string',
-    example: '1.0.0',
-  })
-  @Expose()
-  version: string;
-
-  @Field(() => String, {
-    description: 'Title of the API documentation',
-  })
-  @ApiProperty({
-    description: 'Title of the API documentation',
-    example: 'API Documentation v1.0',
-  })
-  @Expose()
-  title: string;
-
-  @Field(() => Boolean, {
-    description: 'Indicates if the documentation is set to auto-sync',
-  })
-  @ApiProperty({
-    description: 'Indicates if the documentation is set to auto-sync',
-    example: true,
-  })
-  @Expose()
-  autoSync: boolean;
-
-  @Field(() => String, {
-    description: 'URL where the published API documentation can be accessed',
-  })
-  @ApiProperty({
-    description: 'URL where the published API documentation can be accessed',
-    example: 'https://docs.example.com/api/v1.0',
-  })
-  @Expose()
-  url: string;
-}
+import { Expose } from 'class-transformer';
 
 @ObjectType()
 export class PublishedDocs {
@@ -79,11 +16,11 @@ export class PublishedDocs {
 
   @Field(() => ID, {
     description:
-      'Slug of the published API documentation (unique with version)',
+      'Slug of the published API documentation',
   })
   @ApiProperty({
     description:
-      'Slug of the published API documentation (unique with version)',
+      'Slug of the published API documentation',
     example: 'my-api-docs',
   })
   @Expose()
@@ -106,22 +43,6 @@ export class PublishedDocs {
   })
   @Expose()
   url: string;
-
-  @Field({ description: 'Version of the published API documentation' })
-  @ApiProperty({
-    description: 'Version of the published API documentation',
-    example: '1.0.0',
-  })
-  @Expose()
-  version: string;
-
-  @Field({ description: 'Indicates if the documentation is set to auto-sync' })
-  @ApiProperty({
-    description: 'Indicates if the documentation is set to auto-sync',
-    example: true,
-  })
-  @Expose()
-  autoSync: boolean;
 
   @Field({
     description: 'Document tree structure associated with the documentation',
@@ -206,18 +127,6 @@ export class PublishedDocs {
   })
   @Expose()
   updatedOn: Date;
-
-  @Field(() => [PublishedDocsVersion], {
-    description: 'All available versions of this published documentation',
-    nullable: true,
-  })
-  @ApiProperty({
-    description: 'All available versions of this published documentation',
-    type: [PublishedDocsVersion],
-  })
-  @Expose()
-  @Type(() => PublishedDocsVersion)
-  versions?: PublishedDocsVersion[];
 }
 
 @ObjectType()

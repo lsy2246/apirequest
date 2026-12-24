@@ -210,11 +210,7 @@
       ></div>
       <div class="flex flex-col w-full pl-3">
         <CollectionsExampleResponse
-          v-for="[index, [key, value]] of Object.entries(
-            Object.entries(
-              (request as HoppRESTRequest | HoppGQLRequest).responses
-            )
-          )"
+          v-for="{key, value, index} in sortedExamples"
           :key="key"
           :response-name="key"
           :response="value"
@@ -236,6 +232,7 @@
 </template>
 
 <script setup lang="ts">
+import { LATEST_RESPONSE_NAME } from "@apirequest/data"
 import IconCheckCircle from "~icons/lucide/check-circle"
 import IconMoreVertical from "~icons/lucide/more-vertical"
 import IconCopy from "~icons/lucide/copy"
@@ -363,6 +360,11 @@ const dragging = ref(false)
 const ordering = ref(false)
 const orderingLastItem = ref(false)
 
+// 目录按设计顺序展示，原集合的重命名、删除操作仍使用原始下标。
+const sortedExamples = computed(() => Object.entries(props.request.responses ?? {})
+  .map(([key,value], index) => ({key,value,index:String(index)}))
+  .filter(row => row.key !== LATEST_RESPONSE_NAME)
+  .sort((a,b) => (a.value.position ?? Infinity) - (b.value.position ?? Infinity)))
 const isResponseVisible = ref(false)
 
 const currentReorderingStatus = useReadonlyStream(currentReorderingStatus$, {

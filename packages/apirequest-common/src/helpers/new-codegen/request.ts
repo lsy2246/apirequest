@@ -2,7 +2,7 @@ import { type Environment, makeRESTRequest } from "@apirequest/data"
 import type { HoppRequestDocument } from "~/helpers/tab/document"
 import { type CodegenName, generateCode } from "~/helpers/new-codegen"
 import { getEffectiveRESTRequest, resolvesEnvsInBody } from "~/helpers/utils/EffectiveURL"
-import { debugVariables } from "~/helpers/request-environment"
+import { getAggregateEnvsWithCurrentValue } from "~/newstore/environments"
 import {
   getEffectiveVariablesForRequest,
   filterNonEmptyEnvironmentVariables,
@@ -40,11 +40,11 @@ const getFinalURL = (input: string): string => {
 export async function generateRequestCode(
   document: HoppRequestDocument,
   selectedCodegenType: CodegenName,
-  aggregateEnvs: AggregateEnvironment[] = debugVariables(document.request)
+  aggregateEnvs: AggregateEnvironment[] = getAggregateEnvsWithCurrentValue()
 ) {
   const inheritedVariables = document.inheritedProperties?.variables ?? []
   const resolvedEnvs = getEffectiveVariablesForRequest(
-    document.request?.requestVariables,
+    undefined,
     inheritedVariables,
     aggregateEnvs
   )
@@ -54,6 +54,7 @@ export async function generateRequestCode(
   const environment: Environment = { id: "env", name: "Env", variables: filteredVariables }
   const finalRequest = {
     ...document.request,
+    requestVariables: [],
     headers: [
       ...(document.inheritedProperties?.headers
         ?.flatMap((header) => header.inheritedHeader)

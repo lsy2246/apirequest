@@ -515,6 +515,7 @@ describe('UserRequestService', () => {
   });
 
   describe('deleteRequest', () => {
+    beforeEach(() => { mockPrisma.userRequest.findMany.mockResolvedValue([]); });
     test('Should resolve right and delete user request', () => {
       const id = userRequests[0].id;
 

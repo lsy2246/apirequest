@@ -7,7 +7,7 @@ import type {
 } from "@apirequest/common/platform/auth"
 
 const owner: HoppUser = {
-  uid: "workbench-local-owner-v1",
+  uid: "workbench-local-owner",
   displayName: "本地工作区",
   email: null,
   photoURL: null,

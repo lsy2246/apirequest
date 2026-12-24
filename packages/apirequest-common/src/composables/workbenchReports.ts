@@ -84,7 +84,7 @@ const reports = ref<WorkbenchReport[]>([])
 const storageError = ref("")
 let ready: Promise<void> | undefined
 let pendingWrite = Promise.resolve()
-const reportScope = `${NATIVE_STORE_SCOPE}.reports.v2`
+const reportScope = `${NATIVE_STORE_SCOPE}.reports`
 const deletedIDs = new Set<string>()
 let database: Promise<IDBDatabase> | undefined
 

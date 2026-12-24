@@ -307,6 +307,43 @@ describe("published documentation content", () => {
     ).toBe("page")
   })
 
+  it("浏览发布路径只切换当前章节，支持逐级选择、键盘跳转和退出", async () => {
+    const router = await mount(path + "?section=second&keep=1")
+    tool("workbench.request_path").click()
+    await nextTick()
+    const input = target.querySelector<HTMLInputElement>('input[aria-label="workbench.request_path"]')!
+    const type = async (value: string) => {
+      input.value = value
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+      await nextTick()
+    }
+    const key = async (key: string) => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+      await nextTick()
+    }
+    expect(input.value).toBe("Parent folder/Child folder/Second request")
+    await type("Parent folder/unknown")
+    await key("Enter")
+    expect(target.querySelector('[role="alert"]')?.textContent).toBe("workbench.path_not_found")
+    expect(router.currentRoute.value.query.section).toBe("second")
+    await type("")
+    target.querySelector<HTMLButtonElement>('button[title="Parent folder"]')!.click()
+    await nextTick()
+    expect(input.value).toBe("Parent folder/")
+    await type("parent folder\\child folder\\fir")
+    await key("ArrowDown")
+    await key("Enter")
+    await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ section: "first", keep: "1" }))
+    expect(requestPages()).toEqual(["First request"])
+    expect(navigationLabel("First request")).toBeDefined()
+    target.querySelector<HTMLButtonElement>('nav [aria-current="page"]')!.click()
+    await nextTick()
+    target.querySelector<HTMLInputElement>('input[aria-label="workbench.request_path"]')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+    await nextTick()
+    expect(target.querySelector('nav [aria-current="page"]')?.textContent).toBe("First request")
+  })
+
   it("restores expanded and collapsed directories after reload for each publication", async () => {
     await mount(path)
     expect(navigationLabel("Parent folder")).toBeDefined()

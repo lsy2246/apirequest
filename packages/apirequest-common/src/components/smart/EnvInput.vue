@@ -413,18 +413,15 @@ const envVars = computed(() => {
   const isExample = isRESTExample || isGQLExample
   const isGQLRequest = document.type === "gql-request"
 
-  const requestVariables = isRequest
-    ? document.request.requestVariables
-    : isRESTExample
-      ? document.response.originalRequest.requestVariables
-      : []
+  const requestVariables = isRESTExample
+    ? document.response.originalRequest.requestVariables
+    : undefined
 
   const inheritedVariables =
     isRequest || isExample || isGQLRequest
       ? document.inheritedProperties?.variables
       : []
 
-  // Merge in precedence order (request → collection → environment).
   // Collection secrets stay masked here (showSecretCollectionValues = false).
   return getEffectiveVariablesForRequest(
     requestVariables,

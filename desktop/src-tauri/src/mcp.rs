@@ -234,7 +234,7 @@ impl McpService {
 
     fn tokens(&self) -> CommandResult<Vec<StoredToken>> {
         self.database
-            .store_get("local", "mcp-access", "tokens-v2")
+            .store_get("local", "mcp-access", "tokens")
             .map_err(|error| error.to_string())?
             .map(serde_json::from_value)
             .transpose()
@@ -247,7 +247,7 @@ impl McpService {
             .store_put(&StoreEntry {
                 scope: "local".into(),
                 namespace: "mcp-access".into(),
-                key: "tokens-v2".into(),
+                key: "tokens".into(),
                 value: serde_json::to_value(tokens).map_err(|error| error.to_string())?,
             })
             .map_err(|error| error.to_string())
@@ -435,7 +435,7 @@ fn tools(permissions: &[Permission]) -> Vec<Value> {
     let records = permissions.iter().filter(|p| !matches!(p.resource.as_str(), "workspace" | "script" | "cookie" | "data_sync" | "preferences"));
     let readable: Vec<_> = records.clone().map(|p| &p.resource).collect();
     let writable: Vec<_> = records.filter(|p| matches!(p.access, PermissionAccess::Write | PermissionAccess::Full)).map(|p| &p.resource).collect();
-    let catalog: Vec<Value> = serde_json::from_str(include_str!("../../../scripts/workbench-tools.json"))
+    let catalog: Vec<Value> = serde_json::from_str(include_str!("../../../packages/apirequest-backend/src/workbench-mcp/workbench-tools.json"))
         .expect("invalid workbench tool catalog");
     catalog.into_iter().filter_map(|mut tool| {
         let name = tool["name"].as_str()?;

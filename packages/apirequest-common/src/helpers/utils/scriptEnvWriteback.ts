@@ -1,3 +1,5 @@
+import type { EnvironmentVariable } from "@apirequest/data"
+
 /**
  * Pure helpers for deciding what a post-request/test-script environment
  * writeback may send to the backend.
@@ -35,3 +37,43 @@ export const frozenInitialValueForWire = (
   existingNonSecretKeys: ReadonlySet<string>
 ): string =>
   existingNonSecretKeys.has(variable.key) ? (variable.initialValue ?? "") : ""
+
+// Apply only this script's delta to the latest values. If another request or
+// the editor changed the same key in the meantime, keep the newer live value.
+// Group duplicate keys so their individual defaults and order stay intact.
+export function mergeScriptVariables(
+  before: EnvironmentVariable[],
+  after: EnvironmentVariable[],
+  live: EnvironmentVariable[]
+): EnvironmentVariable[] {
+  const group = (rows: EnvironmentVariable[]) => {
+    const groups = new Map<string, EnvironmentVariable[]>()
+    for (const row of rows) {
+      const entries = groups.get(row.key)
+      if (entries) entries.push(row)
+      else groups.set(row.key, [row])
+    }
+    return groups
+  }
+  const original = group(before)
+  const updated = group(after)
+  const current = group(live)
+  const same = (a: EnvironmentVariable[] = [], b: EnvironmentVariable[] = []) =>
+    a.length === b.length && a.every((v, i) =>
+      v.currentValue === b[i].currentValue && v.secret === b[i].secret &&
+      v.initialValue === b[i].initialValue)
+  const changes = new Map<string, EnvironmentVariable[]>()
+  for (const key of new Set([...original.keys(), ...updated.keys()])) {
+    const previous = original.get(key)
+    if (!same(previous, updated.get(key)) && same(previous, current.get(key)))
+      changes.set(key, [...(updated.get(key) ?? [])])
+  }
+  if (!changes.size) return live
+  const merged = live.flatMap((v) => {
+    const entries = changes.get(v.key)
+    if (!entries) return [v]
+    const next = entries.shift()
+    return next ? [next] : []
+  })
+  return merged.concat(...changes.values())
+}

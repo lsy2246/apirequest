@@ -26,13 +26,11 @@ type GetTeamPublishedDocsError = "team/not_found" | "team/access_denied"
 export type PublishedDocListItem = {
   id: string
   title: string
-  version: string
-  autoSync: boolean
   url: string
   environmentName?: string | null
-  collection: {
+  collection?: {
     id: string
-  }
+  } | null
   createdOn: string
   updatedOn: string
 }
@@ -45,11 +43,10 @@ export type PublishedDoc = PublishedDocListItem & {
     email: string
     photoURL: string
   }
-  collection: {
+  collection?: {
     id: string
     title: string
-  }
-  versions?: PublishedDocListItem[]
+  } | null
 }
 // Type for the GraphQL query response
 export type PublishedDocQuery = {
@@ -68,36 +65,20 @@ export type CollectionFolder = {
 // using the same predicate the data package uses internally — `isGQLRequest`
 // is gated on `query` + `url` + no `endpoint`.
 export function translatePublishedRequest(req: any): HoppRESTRequest | HoppGQLRequest {
-  // Object check first — `in` throws on primitives
-  if (
-    !!req &&
-    typeof req === "object" &&
-    "query" in req &&
-    "url" in req &&
-    !("endpoint" in req)
-  ) {
-    return parseGQLRequest(req)
+  // 工作台的请求模型需要关联请求，所有响应均绑定同一份发布定义。
+  const { responses, ...definition } = req
+  const request = {
+    ...definition,
+    responses: Object.fromEntries(
+      Object.entries(responses).map(([key, response]) => [
+        key,
+        { ...Object(response), originalRequest: definition },
+      ])
+    ),
   }
-  return parseRESTRequest(req)
-}
-// Type for the versions list in the REST response source of truth: packages/apirequest-backend/src/published-docs/published-docs.model.ts
-export type PublishedDocsVersion = {
-  id: string
-  slug: string
-  version: string
-  title: string
-  autoSync: boolean
-  url: string
-  workspaceID: string
-  workspaceType: string
-  createdOn: string
-  updatedOn: string
-  creatorUid: string
-  metadata: string
-  documentTree: string
-}
-export type PublishedDocREST = PublishedDocsVersion & {
-  versions?: PublishedDocsVersion[]
+  return "query" in definition && "url" in definition && !("endpoint" in definition)
+    ? parseGQLRequest(request)
+    : parseRESTRequest(request)
 }
 /**
  * Parses the data field (stringified JSON) to extract auth, headers, variables, and description
@@ -226,7 +207,7 @@ export const findPublishedDocForCollection = (
       PublishedDocListItem
     > => {
       const publishedDoc = docs.find(
-        (doc) => doc.collection.id === collectionID
+        (doc) => doc.collection?.id === collectionID
       )
       return publishedDoc
         ? TE.right(publishedDoc)
@@ -260,30 +241,30 @@ export const getPublishedDocByID = (id: string) =>
 /**
  *
  * @param slug - The slug of the published doc to fetch
- * @param version - The version of the published doc to fetch
+ * @param hash - 指定已公开的历史快照
  * @returns The published doc with the specified slug
  */
 export const getPublishedDocBySlugREST = (
   slug: string,
-  version?: string
+  hash?: string
 ): TE.TaskEither<GetPublishedDocError, PublishedDocs> =>
-  readPublishedDocument(publishedDocumentURL(slug, version))
+  readPublishedDocument(publishedDocumentURL(slug, hash))
 
-export function publishedDocumentURL(slug: string, version?: string) {
+export function publishedDocumentURL(slug: string, hash?: string) {
   const backend = (import.meta.env.VITE_BACKEND_API_URL || "").replace(/\/$/, "")
   const base = `${backend}/published-docs/${encodeURIComponent(slug)}`
-  return version ? `${base}/${encodeURIComponent(version)}` : base
+  return hash ? `${base}/${encodeURIComponent(hash)}` : base
 }
 
-export function getPublishedDocOutline(slug: string, version: string, signal?: AbortSignal) {
+export function getPublishedDocOutline(slug: string, hash: string, signal?: AbortSignal) {
   return readPublishedDocument<PublishedDocumentOutline>(
-    `${publishedDocumentURL(slug, version)}/outline`, "outline", signal
+    `${publishedDocumentURL(slug, hash)}/outline`, "outline", signal
   )
 }
 
-export function getPublishedDocSection(slug: string, version: string, section: string, signal?: AbortSignal) {
+export function getPublishedDocSection(slug: string, hash: string, section: string, signal?: AbortSignal) {
   return readPublishedDocument<PublishedDocumentSection>(
-    `${publishedDocumentURL(slug, version)}/sections/${encodeURIComponent(section)}`, "section", signal
+    `${publishedDocumentURL(slug, hash)}/sections/${encodeURIComponent(section)}`, "section", signal
   )
 }
 

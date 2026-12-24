@@ -5,6 +5,7 @@ import {
 } from './mock-structure';
 import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
 import { BadRequestException } from '@nestjs/common';
+import { RequestSourceSchema, type RequestSource } from '@apirequest/data';
 import { randomUUID } from 'node:crypto';
 import { validateHeaderName, validateHeaderValue } from 'node:http';
 import { capacityLimit, KIB, MIB } from 'src/capacity/capacity.service';
@@ -89,6 +90,7 @@ export const defaultMockScriptTimeout = () =>
   );
 const mockFilesBytes = () => capacityLimit('mockFilesMiB') * MIB;
 export type Rule = {
+  source?: RequestSource;
   id: string;
   name: string;
   enabled: boolean;
@@ -140,7 +142,9 @@ export function summarizeMockRules(value: unknown) {
         enabled,
         exhausted,
         steps,
+        source,
       }) => ({
+        ...(source ? { source } : {}),
         pathMode,
         secure,
         priority,
@@ -510,7 +514,11 @@ export function parseMockRules(input: unknown): Rule[] {
     if (!steps.length) invalid('steps');
     if (!Number.isSafeInteger(steps.reduce((sum, step) => sum + step.times, 0)))
       invalid('times');
+    // 记录生成规则的来源，运行时仍只按本地匹配条件和响应步骤执行。
+    const source = RequestSourceSchema.optional().safeParse(rule.source);
+    if (!source.success) invalid('source');
     return {
+      ...(source.data ? { source: source.data } : {}),
       id,
       name,
       enabled,

@@ -1,5 +1,6 @@
 <template>
   <section ref="caseList" class="request-cases flex min-w-0 flex-col gap-4 p-4 sm:p-5">
+    <Plans v-if="choosingPlan && requestId" :entry="choosingPlan" :request-i-d="request.id || requestId" @close="choosingPlan = undefined" />
     <header class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
         <h2 class="font-semibold text-secondaryDark">
@@ -115,6 +116,7 @@
           </p>
         </div>
         <div class="flex items-center gap-1">
+          <button type="button" :disabled="locked || !!draft || !!running" class="px-2 text-accent" @click="choosingPlan = entry">{{ t('links.join') }}</button>
           <HoppButtonSecondary
             :icon="IconPlay"
             :label="running === entry.id ? t('state.loading') : t('test.run')"
@@ -138,7 +140,7 @@
             :title="t('action.delete')"
             :aria-label="t('action.delete')"
             :disabled="locked || !!running || !!draft"
-            @click="removeCase(entry.id)"
+            @click="confirmCaseDeletion(entry.id, entry.name)"
           />
         </div>
       </div>
@@ -330,6 +332,14 @@
                   <IconPlus />{{ t("request_case.add_assertion") }}
                 </button>
               </div>
+              <details v-if="suggested.length">
+                <summary class="cursor-pointer text-secondary">从响应添加断言</summary>
+                <button v-for="{assertion} in suggested" :key="assertion.id" type="button"
+                  class="case-add" :disabled="draft.assertions.some(a => a.id === assertion.id)"
+                  @click="draft.assertions.push({...assertion,expected:assertion.operator === 'exists' ? '' : assertion.expected})">
+                  <IconPlus />{{ assertion.target }} · {{ assertion.path }}
+                </button>
+              </details>
               <div
                 v-for="(assertion, index) in draft.assertions"
                 :key="assertion.id"
@@ -373,8 +383,11 @@
                     :options="operatorOptions"
                     :label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.operator')}`"
                   />
+                  <CaseSelect v-if="assertion.operator === 'type'"
+                    v-model="assertion.expected" :label="t('request_case.expected')"
+                    :options="['string','number','boolean','array','object','null'].map(value => ({value,label:value}))" />
                   <input
-                    v-if="!['exists', 'not_exists'].includes(assertion.operator)"
+                    v-else-if="!['exists', 'not_exists'].includes(assertion.operator)"
                     v-model="assertion.expected"
                     :aria-label="`${t('request_case.assertion_number', { number: index + 1 })} ${t('request_case.expected')}`"
                     :placeholder="t('request_case.expected')"
@@ -408,10 +421,10 @@
                       "
                   /></label>
                   <label class="case-label min-w-0 flex-1"
-                    >URL<CaseVariableInput
+                    >URL<input
                       v-model="draft.overrides.endpoint"
-                      label="URL"
-                      :variables="variableChoices"
+                      aria-label="URL"
+                      class="case-field min-w-0 w-full"
                       :placeholder="request.endpoint"
                   /></label>
                 </div>
@@ -420,7 +433,6 @@
                   <CaseFields
                     v-model="draft.overrides.params"
                     label="Query"
-                    :variables="variableChoices"
                     allow-remove
                   />
                 </div>
@@ -432,7 +444,6 @@
                   <CaseFields
                     v-model="draft.overrides.headers"
                     :label="t('tab.headers')"
-                    :variables="variableChoices"
                     allow-remove
                   />
                 </div>
@@ -453,11 +464,12 @@
                     "
                     class="case-label"
                     >{{ t("request_case.body_content")
-                    }}<CaseVariableInput
+                    }}<textarea
                       v-model="draft.overrides.body.text"
-                      :label="t('request_case.body_content')"
-                      :variables="variableChoices"
-                      multiline
+                      :aria-label="t('request_case.body_content')"
+                      rows="5"
+                      spellcheck="false"
+                      class="case-field min-w-0 w-full font-mono"
                     />
                   </label>
                   <CaseFilePicker
@@ -502,11 +514,11 @@
                         v-model="field.file"
                         @busy="uploading += $event ? 1 : -1"
                       />
-                      <CaseVariableInput
+                      <input
                         v-else
                         v-model="field.value"
-                        :label="`${t('request_case.form_value')} ${index + 1}`"
-                        :variables="variableChoices"
+                        class="case-field min-w-0 w-full"
+                        :aria-label="`${t('request_case.form_value')} ${index + 1}`"
                         :placeholder="t('request_case.value')"
                       />
                     </div>
@@ -535,9 +547,6 @@
                     :label="t('request_case.run_environment')"
                   />
                 </label>
-                <p class="text-tiny leading-relaxed text-secondaryLight">
-                  {{ t("request_case.variable_hint") }}
-                </p>
                 <label class="case-label">
                   {{ t("request_case.timeout_label") }}
                   <input
@@ -562,8 +571,6 @@
                 <CaseFields
                   v-model="variableRows"
                   :label="t('request_case.variables')"
-                  :variables="variableChoices"
-                  exclude-self
                 />
               </div>
             </details>
@@ -629,10 +636,17 @@
         </footer>
       </form>
     </dialog>
+    <HoppSmartConfirmModal
+      :show="!!pendingDeletion"
+      :title="pendingDeletion?.message"
+      @hide-modal="pendingDeletion = undefined"
+      @resolve="acceptCaseDeletion"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
+import { deletionImpact } from "~/helpers/request-cases/deletion"
 import { serviceLimits } from "~/helpers/service-limits"
 import { v4 as uuidV4 } from "uuid"
 import { useRouter } from "vue-router"
@@ -643,7 +657,7 @@ import { submitBackendRun } from "~/helpers/test-runner/backend-run"
 import { transformInheritedCollectionVariablesToAggregateEnv } from "~/helpers/utils/inheritedCollectionVarTransformer"
 import { useKeybindingDisabler } from "~/helpers/keybindings"
 import { useService } from "dioc/vue"
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue"
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue"
 import {
   checkWorkbenchVersion,
   currentWorkbenchPath,
@@ -668,7 +682,6 @@ import {
   type RequestCase,
   type CasePatch,
   type CaseBody,
-  type CaseVariableChoice,
 } from "~/helpers/request-cases/model"
 import {
   executeRequestCase,
@@ -678,11 +691,9 @@ import { requestErrorFeedback } from "~/helpers/request-feedback"
 import { KernelInterceptorService } from "~/services/kernel-interceptor.service"
 import CaseSelect from "./Select.vue"
 import CaseFields from "./CaseFields.vue"
-import CaseVariableInput from "./CaseVariableInput.vue"
 import { useReadonlyStream } from "~/composables/stream"
 import {
   environments$,
-  globalEnv$,
   selectedEnvironmentIndex$,
 } from "~/newstore/environments"
 import CaseFilePicker from "./CaseFilePicker.vue"
@@ -696,9 +707,11 @@ import IconX from "~icons/lucide/x"
 const props = defineProps<{
   request: HoppRESTRequest
   requestId?: string
+  caseIntent?: string | RequestCase
   inherited?: HoppInheritedProperty
   initialLoad?: PromiseSettledResult<unknown>
 }>()
+const emit = defineEmits<{ consumed: [] }>()
 const t = useI18n(),
   interceptor = useService(KernelInterceptorService)
 const { cases: stored, ready, loadRequest, update } = useWorkbenchRequestCases()
@@ -759,12 +772,13 @@ const cases = computed(() =>
     ? stored.value[props.requestId].map((entry) => CaseSchema.parse(entry))
     : []
 )
+const Plans = defineAsyncComponent(() => import("./links/Plans.vue"))
+const choosingPlan = shallowRef<RequestCase>()
 const draft = ref<RequestCase>()
 const editingExistingCase = ref(false)
 let editorTrigger: HTMLElement | undefined
 const variableRows = ref<CasePatch[]>([])
 const availableEnvironments = useReadonlyStream(environments$, [])
-const globals = useReadonlyStream(globalEnv$, { variables: [] })
 const currentEnvironmentIndex = useReadonlyStream(selectedEnvironmentIndex$, {
   type: "NO_ENV_SELECTED",
 })
@@ -811,40 +825,6 @@ const environmentOptions = computed(() => [
       ]
     : []),
 ])
-const variableChoices = computed<CaseVariableChoice[]>(() => {
-  const choices = new Map<string, CaseVariableChoice>()
-  for (const variable of globals.value.variables)
-    if (variable.key)
-      choices.set(variable.key, {
-        key: variable.key,
-        source: t("request_case.global_variables"),
-        scope: "global",
-      })
-  const environment =
-    draft.value?.environmentID === undefined
-      ? currentEnvironment.value
-      : availableEnvironments.value.find(
-          (environment) => environment.id === draft.value?.environmentID
-        )
-  for (const variable of environment?.variables ?? [])
-    if (variable.key)
-      choices.set(variable.key, {
-        key: variable.key,
-        source: `${t("request_case.environment_variables")} · ${environment?.name}`,
-        scope: "environment",
-      })
-  for (const variable of [
-    ...props.request.requestVariables.filter((variable) => variable.active),
-    ...variableRows.value,
-  ])
-    if (variable.key.trim())
-      choices.set(variable.key.trim(), {
-        key: variable.key.trim(),
-        source: t("request_case.variables"),
-        scope: "case",
-      })
-  return [...choices.values()].sort((a, b) => a.key.localeCompare(b.key))
-})
 const results = ref<
   Record<
     string,
@@ -903,6 +883,7 @@ const operatorOptions = computed(() =>
       "contains",
       "exists",
       "not_exists",
+      "type",
       "lt",
       "lte",
       "gt",
@@ -950,8 +931,24 @@ async function startEditing(event: MouseEvent, entry?: RequestCase) {
   }
 }
 
-watch([locked, () => props.requestId], ([isLocked, requestID]) => {
+const suggested = ref<ReturnType<typeof import("~/helpers/request-cases/conversions").suggestions>>([])
+watch([locked, () => props.requestId, () => props.caseIntent], ([isLocked, requestID]) => {
   if (isLocked || !requestID) return
+  if (props.caseIntent) {
+    const incoming = props.caseIntent
+    emit("consumed")
+    if (typeof incoming !== "string") {
+      const { suggestions = [], ...entry } = incoming as RequestCase & {suggestions?: typeof suggested.value}
+      suggested.value = suggestions
+      showEditor(undefined, entry)
+      editingExistingCase.value = false
+    } else {
+      const entry = cases.value.find(row => row.id === incoming)
+      if (entry) showEditor(undefined, entry)
+      else error.value = t("app.update_target_missing")
+    }
+    return
+  }
   const intent = takeWorkbenchUpdateIntent("case", (entry) => entry.requestID === requestID)
   if (!intent) return
   const entry = cases.value.find(({ id }) => id === intent.caseID)
@@ -969,6 +966,7 @@ function cancelEditing() {
   closeEditor()
 }
 function closeEditor(createdCaseID?: string) {
+  suggested.value = []
   const trigger = editorTrigger
   editorTrigger = undefined
   draft.value = undefined
@@ -1094,6 +1092,34 @@ async function saveCase() {
   } finally {
     saving.value = false
   }
+}
+const pendingDeletion = ref<{ requestID: string; id: string; message: string }>()
+watch(() => props.requestId, () => { pendingDeletion.value = undefined })
+function acceptCaseDeletion() {
+  const target = pendingDeletion.value
+  if (target && target.requestID === props.requestId) void removeCase(target.id)
+}
+async function confirmCaseDeletion(id: string, name: string) {
+  const requestID = props.requestId
+  if (!requestID || locked.value) return
+  saving.value = true
+  try {
+    const impact = await deletionImpact({ kind: "case", requestID, id })
+    if (requestID !== props.requestId) return
+    if (impact.plans) {
+      pendingDeletion.value = {
+        requestID, id,
+        message: t("workbench_schedule.delete_case_impact", { name, ...impact }),
+      }
+      return
+    }
+  } catch {
+    error.value = t("workbench_schedule.impact_failed")
+    return
+  } finally {
+    saving.value = false
+  }
+  await removeCase(id)
 }
 async function removeCase(id: string) {
   if (!props.requestId || locked.value) return

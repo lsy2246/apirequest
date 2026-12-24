@@ -37,6 +37,7 @@
             @click="select(row.revision)"
           >
             <strong>V{{ row.revision }}</strong>
+            <code v-if="row.hash" class="ml-2 text-xs">{{ row.hash.slice(0, 8) }}</code>
             <span v-if="!index" class="ml-2 text-xs text-accent">当前版</span>
             <span class="ml-2 text-xs">{{ labels[row.trigger] }}</span>
             <time
@@ -52,6 +53,11 @@
             class="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-divider bg-primary py-4"
           >
             <strong class="text-secondaryDark">第 {{ selected }} 版</strong>
+            <code v-if="active?.hash" class="select-all text-xs">{{ active.hash }}</code>
+            <template v-if="active?.hash && documentUrl && historyShared">
+              <button class="text-xs text-accent" @click="copy(documentUrl + '/' + active.hash)">复制 HTML 链接</button>
+              <button class="text-xs text-accent" @click="copy(documentUrl + '.json/' + active.hash)">复制 JSON 链接</button>
+            </template>
             <WorkbenchSelect
               class="w-44 max-w-full"
               label="对比版本"
@@ -131,6 +137,7 @@ import {
   type RevisionInfo,
   type RevisionContent,
 } from "@apirequest/data"
+import { useClipboard } from "@vueuse/core"
 import WorkbenchSelect from "../workbench/Select.vue"
 import PublicationHistoryTree from "./PublicationHistoryTree.vue"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
@@ -138,12 +145,15 @@ import type { NotificationChannel } from "~/helpers/notification-channels"
 
 const props = defineProps<{
   title: string
+  documentUrl?: string
   publicationId?: string
   publicURL?: string
   initialRevision?: number
 }>()
 const emit = defineEmits<{ close: [] }>()
+const { copy } = useClipboard()
 const rows = shallowRef<RevisionInfo[]>([])
+const historyShared = ref(false)
 const selected = ref(0)
 const before = ref(0)
 const comparisonOptions = computed(() => [
@@ -163,7 +173,6 @@ const labels = {
   refresh: "更新快照",
   publish: "首次发布",
   settings: "修改发布",
-  baseline: "初始快照",
 }
 const statuses = {
   pending: "待发送",
@@ -201,6 +210,7 @@ async function load(refresh = false) {
   try {
     const list = await read<PublicationHistory>("", lifetime.signal)
     if (lifetime.signal.aborted) return
+    historyShared.value = !!list.options?.shareHistory
     rows.value = list.revisions
     if (!refresh) {
       if (selected.value) void loadContent()

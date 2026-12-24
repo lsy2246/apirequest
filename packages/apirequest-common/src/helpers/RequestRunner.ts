@@ -9,7 +9,6 @@ import {
   HoppCollectionVariable,
   HoppRESTHeaders,
   HoppRESTRequest,
-  HoppRESTRequestVariable,
 } from "@apirequest/data"
 import {
   SandboxPreRequestResult,
@@ -37,7 +36,6 @@ import { KernelInterceptorService } from "~/services/kernel-interceptor.service"
 import {
   environmentsStore,
   getCurrentEnvironment,
-  getEnvironment,
   getGlobalVariables,
   SelectedEnvironmentIndex,
   setGlobalEnvVariables,
@@ -69,13 +67,14 @@ import {
   filterNonEmptyEnvironmentVariables,
 } from "./utils/environments"
 import {
+  mergeScriptVariables,
   nonSecretKeysOf,
   frozenInitialValueForWire,
 } from "./utils/scriptEnvWriteback"
 import { transformInheritedCollectionVariablesToAggregateEnv } from "./utils/inheritedCollectionVarTransformer"
 import { applyScriptRequestUpdates } from "./experimental-sandbox-integration"
 import { runDispatchWithOutSyncing } from "~/lib/sync"
-import { debugEnvironmentID, requestEnvironment } from "./request-environment"
+import { requestEnvironment } from "./request-environment"
 const secretEnvironmentService = getService(SecretEnvironmentService)
 const currentEnvironmentValueService = getService(CurrentValueService)
 // `getService(CookieJarService)` at module top level would construct
@@ -410,11 +409,11 @@ export type RequestExecutionScope = {
 
 export async function runRESTRequest(
   document: HoppRequestDocument,
-  { isolatedEnvs, scope }: { isolatedEnvs?: boolean; scope?: RequestExecutionScope } = {}
+  { isolatedEnvs, scope, input }: { isolatedEnvs?: boolean; scope?: RequestExecutionScope; input?: HoppRESTRequest } = {}
 ) {
   if (document.cancelFunction) return
 
-  const { request } = document
+  const request = input ?? document.request
   const abort = new AbortController()
   document.cancelFunction = () => {
     abort.abort()
@@ -430,7 +429,7 @@ export async function runRESTRequest(
   document.testResults = null
 
   try {
-    const response = await executeRESTRequest(document, abort.signal, isolatedEnvs, scope)
+    const response = await executeRESTRequest(document, abort.signal, isolatedEnvs, scope, request)
     if (abort.signal.aborted) return
     document.response = response
     document.testResults ??= {
@@ -453,9 +452,12 @@ async function executeRESTRequest(
   document: HoppRequestDocument,
   signal: AbortSignal,
   isolatedEnvs = false,
-  scope?: RequestExecutionScope
+  scope?: RequestExecutionScope,
+  input = document.request
 ): Promise<HoppRESTResponse> {
-  const { request, inheritedProperties } = document
+  // 普通调试不读取已隐藏的单接口变量。独立执行的草稿仍使用调用方显式传入的参数。
+  const { inheritedProperties } = document
+  const request = scope ? document.request : { ...input, requestVariables: [] }
   const inheritedHeaders = inheritedProperties?.headers
     ?.filter((header) => header.inheritedHeader)
     .map((header) => header.inheritedHeader!)
@@ -470,7 +472,7 @@ async function executeRESTRequest(
   const inheritedScripts = inheritedProperties?.scripts ?? []
   const environment = scope?.environment ?? (isolatedEnvs
     ? emptyInitialEnvironmentState()
-    : captureInitialEnvironmentState(debugEnvironmentID(request)))
+    : captureInitialEnvironmentState())
   const {
     initialGlobalEnvs,
     initialEnvID,
@@ -509,7 +511,7 @@ async function executeRESTRequest(
       updateEnvsAfterTestScript(tests.envs, initialEnvironmentIndex, initialEnvName,
         initialEnvsForComparison, initialEnvID)
     }
-    if (response.requestVariables && document.request === request)
+    if (scope && response.requestVariables && document.request === request)
       document.request.requestVariables = response.requestVariables
     const bytes = decodeExecutionBody(response.body)
     document.testResults = {
@@ -550,12 +552,6 @@ async function executeRESTRequest(
     }
   }
 
-  const finalRequestVariables = request.requestVariables.map((v: HoppRESTRequestVariable) => {
-    if (v.active) {
-      return { key: v.key, initialValue: v.value, currentValue: v.value, secret: false }
-    }
-    return []
-  })
   const collectionVariables = transformInheritedCollectionVariablesToAggregateEnv(
     inheritedProperties?.variables ?? []
   ).map(({ key, initialValue, currentValue, secret }) => ({
@@ -568,12 +564,14 @@ async function executeRESTRequest(
     resolvedRequest,
     preRequestScriptResult.right.updatedRequest
   )
-  if (document.request === request) {
+  if (scope && document.request === request) {
     document.request.requestVariables = finalRequest.requestVariables
   }
   const finalEnvs = {
     environments: preRequestScriptResult.right.updatedEnvs,
-    requestVariables: finalRequestVariables as Environment["variables"],
+    requestVariables: finalRequest.requestVariables
+      .filter(({ active }) => active)
+      .map(({ key, value }) => ({ key, initialValue: value, currentValue: value, secret: false })),
     collectionVariables,
   }
   const finalEnvsWithNonEmptyValues = filterNonEmptyEnvironmentVariables(
@@ -680,34 +678,24 @@ export function updateEnvsAfterTestScript(
     finalEnvs.selected
   )
   if (globalChanged) {
-    const globalEnvVariables = updateEnvironments(
-      finalEnvs.global,
-      "global",
-      undefined,
-      nonSecretKeysOf(initialEnvsForComparison.global)
-    )
-    writeScriptEnvironment(() => setGlobalEnvVariables({
-
-      variables: globalEnvVariables,
-    }))
+    const { global } = getCombinedEnvVariables()
+    const merged = mergeScriptVariables(initialEnvsForComparison.global, finalEnvs.global, global)
+    if (merged !== global) {
+      const variables = updateEnvironments(merged, "global", undefined, nonSecretKeysOf(global))
+      writeScriptEnvironment(() => setGlobalEnvVariables({ variables }))
+    }
   }
   if (selectedChanged && initialEnvironmentIndex.type === "MY_ENV") {
-    const selectedEnvVariables = updateEnvironments(
-      cloneDeep(finalEnvs.selected),
-      "selected",
-      initialEnvID,
-      nonSecretKeysOf(initialEnvsForComparison.selected)
-    )
     const index = initialEnvID
       ? environmentsStore.value.environments.findIndex(env => env.id === initialEnvID)
       : initialEnvironmentIndex.index
-    if (index < 0) return
-    const env = getEnvironment({ type: "MY_ENV", index })
-    writeScriptEnvironment(() => updateEnvironment(index, {
-      name: env.name,
-      id: initialEnvID ?? ('id' in env ? env.id : ''),
-      variables: selectedEnvVariables,
-    }))
+    const env = environmentsStore.value.environments[index]
+    if (!env) return
+    const { selected } = getCombinedEnvVariables(undefined, env)
+    const merged = mergeScriptVariables(initialEnvsForComparison.selected, finalEnvs.selected, selected)
+    if (merged === selected) return
+    const variables = updateEnvironments(merged, "selected", env.id, nonSecretKeysOf(selected))
+    writeScriptEnvironment(() => updateEnvironment(index, { ...env, variables }))
   }
 }
 const hasScopeChanges = (

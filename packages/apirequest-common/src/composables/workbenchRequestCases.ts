@@ -1,3 +1,7 @@
+import type {
+  AutomationDeletionTarget,
+  AutomationTarget,
+} from "@apirequest/data"
 import { readonly, shallowRef } from "vue"
 import { cloneDeep } from "lodash-es"
 import { Store } from "~/kernel/store"
@@ -11,7 +15,7 @@ import {
 } from "~/helpers/request-cases/model"
 export type { RequestCase } from "~/helpers/request-cases/model"
 
-const KEY = "workbench.request-cases.v1"
+const KEY = "workbench.request-cases"
 const cases = shallowRef<CaseMap>({})
 let loading: Promise<void> | undefined
 let pending = Promise.resolve()
@@ -30,6 +34,54 @@ async function load() {
     cases.value = CaseMapSchema.parse(result.right ?? {})
   }
 }
+function enqueue<T>(operation: () => Promise<T>) {
+  const current = pending.then(operation)
+  pending = current.then(
+    () => undefined,
+    () => undefined
+  )
+  return current
+}
+
+async function desktopDeletion(
+  target: AutomationDeletionTarget,
+  apply: boolean,
+  replacement?: RequestCase[]
+) {
+  const { restCollectionStore, setRESTCollections } =
+    await import("~/newstore/collections")
+  const { localDeletion } = await import("~/helpers/request-cases/deletion")
+  const planKey = "workbench-native-config.automation"
+  const stored = await Store.get<AutomationTarget[]>(STORE_NAMESPACE, planKey)
+  if (stored._tag === "Left") throw new Error(stored.left.message)
+  const { nextPlans, nextCases, nextTree, impact } = localDeletion(
+    restCollectionStore.value.state,
+    cases.value,
+    stored.right ?? [],
+    target,
+    replacement
+  )
+  if (apply) {
+    const { writeDesktopEntries } = await import("@apirequest/kernel")
+    const { NATIVE_STORE_SCOPE } = await import("~/kernel/store")
+    const { STORE_KEYS } = await import("~/services/persistence")
+    const { notifyWorkbenchChange } =
+      await import("~/services/workbench-realtime.service")
+    await writeDesktopEntries(NATIVE_STORE_SCOPE, STORE_NAMESPACE, {
+      [KEY]: nextCases,
+      ...(impact.plans ? { [planKey]: nextPlans } : {}),
+      ...(target.kind !== "case"
+        ? { [STORE_KEYS.REST_COLLECTIONS]: nextTree }
+        : {}),
+    })
+    cases.value = nextCases
+    if (target.kind !== "case") setRESTCollections(nextTree)
+    if (impact.plans) notifyWorkbenchChange("plans")
+    notifyWorkbenchChange("request-cases")
+  }
+  return impact
+}
+
 export function useWorkbenchRequestCases() {
   loading ??= load().catch((error) => {
     loading = undefined
@@ -43,7 +95,11 @@ export function useWorkbenchRequestCases() {
     const result = await workbenchMcpAPI<{
       revision: number
       cases: RequestCase[]
-    }>(`request-cases/requests/${encodeURIComponent(requestId)}`, undefined, signal)
+    }>(
+      `request-cases/requests/${encodeURIComponent(requestId)}`,
+      undefined,
+      signal
+    )
     signal?.throwIfAborted()
     revisions.set(requestId, result.revision)
     const entries = CaseMapSchema.parse({ [requestId]: result.cases })[
@@ -56,6 +112,20 @@ export function useWorkbenchRequestCases() {
     cases: readonly(cases),
     ready,
     loadRequest,
+    previewDeletion(target: AutomationDeletionTarget) {
+      return enqueue(async () => {
+        await ready
+        return desktopDeletion(target, false)
+      })
+    },
+    removeLocalTarget(
+      target: Exclude<AutomationDeletionTarget, { kind: "case" }>
+    ) {
+      return enqueue(async () => {
+        await ready
+        return desktopDeletion(target, true)
+      })
+    },
     async loadRequests(requestIDs: string[]) {
       await ready
       if (platform.localDesktop) return cases.value
@@ -79,7 +149,7 @@ export function useWorkbenchRequestCases() {
       requestId: string,
       mutate: (entries: RequestCase[]) => RequestCase[]
     ) {
-      const operation = pending.then(async () => {
+      return enqueue(async () => {
         await ready
         if (!platform.localDesktop && !revisions.has(requestId))
           await loadRequest(requestId)
@@ -88,8 +158,17 @@ export function useWorkbenchRequestCases() {
         const next = CaseMapSchema.parse({
           [requestId]: mutate(cloneDeep(existing)),
         })[requestId]
-        if (platform.localDesktop) await write({ ...value, [requestId]: next })
-        else {
+        if (platform.localDesktop) {
+          const kept = new Set(next.map((entry) => entry.id))
+          const removed = existing.find((entry) => !kept.has(entry.id))
+          if (removed)
+            await desktopDeletion(
+              { kind: "case", id: removed.id, requestID: requestId },
+              true,
+              next
+            )
+          else await write({ ...value, [requestId]: next })
+        } else {
           const result = await workbenchMcpAPI<{
             revision: number
             cases: RequestCase[]
@@ -101,8 +180,6 @@ export function useWorkbenchRequestCases() {
           cases.value = { ...cases.value, [requestId]: result.cases }
         }
       })
-      pending = operation.catch(() => undefined)
-      return operation
     },
   }
 }

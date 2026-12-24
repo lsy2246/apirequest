@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { RequestSourceSchema } from "../request-source"
 import { HoppRESTResponseOriginalRequest } from "./original-request"
 
 export const ValidCodes = z.number().int().min(1).max(999)
@@ -15,6 +16,11 @@ export type HoppRESTResponseHeader = z.infer<typeof HoppRESTResponseHeaders>
 export const HoppRESTRequestResponse = z.object({
   name: z.string(),
   originalRequest: HoppRESTResponseOriginalRequest,
+  // 排序和默认项随示例保存，避免依赖 JSON 对象键的存储顺序。
+  description: z.string().optional(),
+  position: z.number().int().nonnegative().optional(),
+  source: RequestSourceSchema.optional(),
+  exampleID: z.string().optional(),
   status: z.string(),
   code: z.optional(ValidCodes).nullable(),
   headers: HoppRESTResponseHeaders,

@@ -23,7 +23,7 @@
         scope: "localhost.apirequest.store",
         key: "data",
       },
-    }).then((value) => value?.["persistence.v1"]?.[key]?.data)
+    }).then((value) => value?.["persistence"]?.[key]?.data)
   const exactText = (root, selector, label) =>
     [...root.querySelectorAll(selector)].find(
       (node) => node.textContent.trim() === label
@@ -298,7 +298,7 @@
           key: "data",
         }
         const saved = await invoke("workbench_store", { action })
-        return saved?.["persistence.v1"]?.restCollections?.data?.some(
+        return saved?.["persistence"]?.restCollections?.data?.some(
           (item) => item.name === collection
         )
       })
@@ -639,7 +639,7 @@
         exactText(document, "strong", savedCase)?.closest("article")
       )
       await until(async () =>
-        (await store("workbench.request-cases.v1"))?.[refId]?.some(
+        (await store("workbench.request-cases"))?.[refId]?.some(
           (entry) => entry.name === savedCase
         )
       )
@@ -671,7 +671,7 @@
         (item) => item.name === collection
       )
       const refId = saved?.requests[0]?._ref_id
-      const persisted = await store("workbench.request-cases.v1")
+      const persisted = await store("workbench.request-cases")
       if (
         !refId ||
         !persisted?.[refId]?.some((entry) => entry.name === savedCase)
@@ -800,7 +800,7 @@
         key: "data",
       },
     })
-    const saved = state?.["persistence.v1"]?.restCollections?.data
+    const saved = state?.["persistence"]?.restCollections?.data
     const tree = document.querySelector(".collection-tree")
     await invoke("workbench_smoke_finish", {
       passed: false,

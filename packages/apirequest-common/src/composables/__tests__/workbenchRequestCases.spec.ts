@@ -3,7 +3,7 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }))
 vi.mock("~/kernel/store", () => ({ Store: { get: mocks.get, set: mocks.set } }))
 vi.mock("~/platform", () => ({ platform: { localDesktop: true } }))
 vi.mock("~/services/persistence", () => ({
-  STORE_NAMESPACE: "persistence.v1",
+  STORE_NAMESPACE: "persistence",
   PersistenceService: class {},
 }))
 vi.mock("~/modules/dioc", () => ({ getService: vi.fn() }))
@@ -14,14 +14,16 @@ beforeEach(() => {
     _tag: "Right",
     right: {
       request: [
-        { id: "legacy", name: "Old case", expectedStatus: 401, variables: {} },
+        { id: "case", name: "Old case", variables: {}, assertions: [
+          { id: "status", target: "status", path: "", operator: "eq", expected: "401" },
+        ] },
       ],
     },
   })
   mocks.set.mockResolvedValue({ _tag: "Right", right: undefined })
 })
 describe("persisted request cases", () => {
-  it("reads legacy desktop cases and writes complete cases under the existing key", async () => {
+  it("round-trips assertions and script settings", async () => {
     const { useWorkbenchRequestCases } =
       await import("../workbenchRequestCases")
     const storage = useWorkbenchRequestCases()
@@ -31,11 +33,11 @@ describe("persisted request cases", () => {
       entries.map((entry) => ({ ...entry, name: "Updated" }))
     )
     expect(mocks.set).toHaveBeenCalledWith(
-      "persistence.v1",
-      "workbench.request-cases.v1",
+      "persistence",
+      "workbench.request-cases",
       expect.objectContaining({
         request: [
-          expect.objectContaining({ name: "Updated", scripts: "disabled" }),
+          expect.objectContaining({ name: "Updated", scripts: "inherit" }),
         ],
       })
     )

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  mergeScriptVariables,
   nonSecretKeysOf,
   frozenInitialValueForWire,
 } from "../scriptEnvWriteback"
@@ -75,5 +76,30 @@ describe("frozenInitialValueForWire", () => {
     expect(frozenInitialValueForWire({ key: "host" }, new Set(["host"]))).toBe(
       ""
     )
+  })
+})
+
+describe("parallel script writeback", () => {
+  const row = (key: string, currentValue: string, secret = false) =>
+    ({ key, currentValue, initialValue: "", secret })
+
+  it("merges independent changes, additions and deletions from the same snapshot", () => {
+    const initial = [row("a", "1"), row("b", "1"), row("old", "1")]
+    const first = mergeScriptVariables(initial, [row("a", "2"), initial[1], row("c", "3")], initial)
+    expect(mergeScriptVariables(initial, [initial[0], row("b", "2"), initial[2]], first))
+      .toEqual([row("a", "2"), row("b", "2"), row("c", "3")])
+  })
+
+  it("does not overwrite a concurrent update, deleted key or secret change", () => {
+    const initial = [row("id", "1"), row("old", "1"), row("token", "1")]
+    const live = [row("id", "2"), row("token", "1", true)]
+    const after = initial.map(v => ({ ...v, currentValue: "late" }))
+    expect(mergeScriptVariables(initial, after, live)).toBe(live)
+  })
+
+  it("preserves duplicate rows and distinct defaults", () => {
+    const initial = [row("x", "1"), row("y", "2"), { ...row("x", "3"), initialValue: "default" }]
+    const after = [row("x", "4"), ...initial.slice(1)]
+    expect(mergeScriptVariables(initial, after, initial)).toEqual(after)
   })
 })

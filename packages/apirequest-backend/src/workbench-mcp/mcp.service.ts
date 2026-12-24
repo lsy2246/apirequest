@@ -1,3 +1,4 @@
+import { getMcpConfig } from './mcp-endpoint';
 import { workbenchSessions } from './workbench-sessions';
 import { emptyMcpPrompt, mcpInstructions, mcpPromptSchema, type McpPrompt } from '@apirequest/data';
 import { proposalTask, bindWorkspaceCommand, readWorkbenchChunk, isTaskQuery, actionTools, actionToolInput, controlResources, workbenchActions, parseWorkbenchAction, type ActionCall } from '@apirequest/data';
@@ -15,8 +16,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { isMcpResource, mcpHasPermission, mcpResourceGuide, type McpPermission, mcpScopedGuide, mcpWebResources, parseMcpPermissions, parseMcpToken, type McpResource, type McpResourceChange, type McpTokenSummary } from '@apirequest/data';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
-import { existsSync } from 'fs';
-import { resolve } from 'path';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { AuthUser } from 'src/types/AuthUser';
 import { decrypt, encrypt } from 'src/utils';
@@ -107,7 +106,7 @@ export const MCP_GUIDE = {
     collection:
       'title:string; parentID:string|null (null=root); type:REST|GQL; data:{auth,headers,variables,description,...} preserves original collection properties. Reads include children and, with request access, direct requests.',
     request:
-      'title:string, collectionID:string, type:REST|GQL, request:{endpoint,method,headers,params,body,requestVariables,description,preRequestScript,testScript,responses,designEnvironmentID,designVariables,curlOptions,queryEncoding}. REST sends credentials via explicit headers or query parameters. GraphQL uses url,query,variables (JSON string) and can configure auth. Create supplies defaults; only patch fields to change.',
+      'title:string, collectionID:string, type:REST|GQL, request:{endpoint,method,headers,params,body,requestVariables,description,preRequestScript,testScript,responses,curlOptions,queryEncoding}. REST sends credentials via explicit headers or query parameters. GraphQL uses url,query,variables (JSON string) and can configure auth. Create supplies defaults; only patch fields to change.',
     keyValueRows:
       'headers/params/requestVariables:[{key:string,value:string,active:boolean,description?:string}]. Arrays replace the entire list.',
     environment:
@@ -119,7 +118,7 @@ export const MCP_GUIDE = {
     load_test:
       'requestID:string (HTTP only), environmentID?:string, config:{mode:requests|duration,concurrency,requests,durationSeconds,timeoutMs}. Bounds come from service capacity settings. Run saved plans with load_test.run {planId}. Use load_test.start for a draft.',
     documentation:
-      'title,collectionID,version:string; autoSync:boolean; metadata:object; environmentID?:string|null. Reads include saved documentTree, environmentVariables and revisions. Creating publishes a public document according to the owner approval policy. Version defaults to CURRENT.',
+      'title,collectionID:string; environmentID?:string|null. Creates a snapshot of the selected collection. Updates retain the published request selection.',
     websocket:
       'name:string,url:ws:// or wss:// URL,protocols:string[]. Loading does not connect automatically.',
   },
@@ -196,9 +195,6 @@ export const MCP_GUIDE = {
       data: {
         title: '接口文档',
         collectionID: '<id>',
-        version: 'CURRENT',
-        autoSync: true,
-        metadata: {},
       },
     },
 
@@ -275,6 +271,9 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
   private async customPrompt(uid: string): Promise<McpPrompt> {
     const stored = await this.load(`mcp-prompt-${uid}`, uid, 'mcp-prompt');
     return stored ? mcpPromptSchema.parse(stored.value) : emptyMcpPrompt;
+  }
+  async instructions(uid: string) {
+    return mcpInstructions('web', await this.customPrompt(uid));
   }
   async setCustomPrompt(uid: string, input: unknown) {
     const prompt = mcpPromptSchema.safeParse(input);
@@ -436,30 +435,11 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
     });
   }
   private connectionConfig(secret: string) {
-    const script = [
-      resolve(process.cwd(), '../../scripts/workbench-mcp.mjs'),
-      resolve(process.cwd(), 'scripts/workbench-mcp.mjs'),
-    ].find(existsSync);
-    const origin = new URL(this.config.get<string>('VITE_BASE_URL')).origin;
-    const base = new URL(this.config.get<string>('VITE_BACKEND_GQL_URL')).origin;
-    // A LAN client's executable, script and trust store live on the client machine.
-    const lan = this.config.get('APIREQUEST_ALLOW_LAN_ACCESS') === 'true'
-      && base === origin && base.startsWith('https://');
-    const client = (key: string) => lan ? this.config.get<string>('APIREQUEST_MCP_CLIENT_' + key) : undefined;
-    const ca = client('CA');
     return {
       mcpServers: {
         apirequest: {
-          command: client('NODE') || process.execPath,
-          args: [
-            client('SCRIPT') || script || 'REPLACE_WITH_ABSOLUTE_PATH/scripts/workbench-mcp.mjs',
-          ],
-          env: {
-            ...(ca ? { NODE_EXTRA_CA_CERTS: ca } : {}),
-            APIREQUEST_BACKEND: base,
-            APIREQUEST_ORIGIN: origin,
-            APIREQUEST_MCP_TOKEN: secret,
-          },
+          url: getMcpConfig(this.config).url,
+          headers: { Authorization: `Bearer ${secret}` },
         },
       },
     };
@@ -506,7 +486,7 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
       timingSafeEqual(hash, Buffer.from(tokenHash, 'hex'))
     );
     if (!access) throw new UnauthorizedException('MCP access is disabled or token is invalid');
-    return { uid, epoch: access.id };
+    return { uid, epoch: access.id, permissions: access.permissions };
   }
   private async read(kind: Entity | McpResource, id: string, uid: string, grants: readonly McpPermission[], scope?: string) {
     const value = isMcpResource(kind) ? await this.resources.get(kind, id, uid, scope) : await this.domain.get(kind, id, uid, grants);
@@ -718,19 +698,13 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
       catch(error) { if(error instanceof Error && error.name==="ZodError") throw new BadRequestException(error.message); throw error; }
     }
     if (name === 'workbench_help') {
-      const [approvalRequired, prompt] = await Promise.all([
+      const [approvalRequired, instructions] = await Promise.all([
         this.approvalRequired(auth.uid),
-        this.customPrompt(auth.uid),
+        this.instructions(auth.uid),
       ]);
       return {
         ...mcpScopedGuide(MCP_GUIDE, token.permissions),
-        instructions: mcpInstructions('web', prompt),
-        // 只提供桥接自身需要的传输参数，无需授予读取后台配置的权限。
-        bridge: {
-          concurrency: capacityLimit('mcpBridgeConcurrency'),
-          timeoutMs: capacityLimit('mcpBridgeTimeoutMs'),
-          inputChars: capacityLimit('jsonBodyMaxMiB') * 1024 * 1024,
-        },
+        instructions,
         approvalRequired,
       };
     }

@@ -21,6 +21,7 @@ function fixture() {
     config: { iterations: 1, delay: 0, persistResponses: true },
   };
   const tx = {
+    $queryRaw: jest.fn(),
     workbenchConfig: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findFirst: jest
@@ -193,7 +194,7 @@ describe('combined automation settings', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('keeps legacy schedule-only saves compatible', async () => {
+  it('preserves execution options when editing only the schedule', async () => {
     const { service, tx } = fixture();
     await service.save('owner', { environmentID: null, rule: null }, 'plan');
     expect(tx.workbenchConfig.updateMany).toHaveBeenCalledTimes(2);
@@ -204,7 +205,7 @@ describe('combined automation settings', () => {
   });
 
   it('creates a manual plan with all shared defaults and no next run', async () => {
-    const { service, prisma, domain } = fixture();
+    const { service, prisma, domain, tx } = fixture();
     const result = await service.save('owner', {
       collectionID: 'collection',
       environmentID: null,
@@ -216,7 +217,7 @@ describe('combined automation settings', () => {
       'owner',
     );
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    const writes = prisma.workbenchConfig.create.mock.calls.map(([row]) => ({
+    const writes = tx.workbenchConfig.create.mock.calls.map(([row]) => ({
       ...row.data,
       value: JSON.parse(row.data.value),
     }));
@@ -712,7 +713,6 @@ describe('report deletion', () => {
 describe('resuming persisted background reports', () => {
   it('loads the frozen snapshot, requires a choice for an unknown request and keeps the report ID', async () => {
     const recovery = {
-      version: 1,
       input: { collection: {}, envs: { selected: [], global: [] }, config: {} },
       envs: { selected: [], global: [] },
       results: [],
@@ -778,5 +778,51 @@ describe('resuming persisted background reports', () => {
     });
     await service.deleteReport('owner', 'run');
     expect(order).toEqual(['discard', 'delete']);
+  });
+});
+
+describe('批量调整用例所属计划', () => {
+  function setup() {
+    const { tx, prisma, domain } = fixture();
+    const plan = {
+      environmentID: 'dev',
+      config: { iterations: 3, selectedRequestIDs: ['orders'], selectedCaseIDs: ['a'] },
+    };
+    const row = { id: 'p', value: JSON.stringify(plan), revision: 3 };
+    Object.assign(tx, {
+      userCollection: { findMany: jest.fn().mockResolvedValue([{ id: 'shop' }]) },
+      userRequest: {
+        count: jest.fn().mockResolvedValue(1),
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'orders', collectionID: 'shop', workbenchCases: { summary: [{id:'a'}, {id:'b'}] },
+        }]),
+      },
+    });
+    Object.assign(tx.workbenchConfig, { findMany: jest.fn().mockResolvedValue([row]) });
+    const requestCases = { batchSnapshot: jest.fn().mockResolvedValue({
+      cases: { orders: [{id:'a'}, {id:'b'}] }, revisions: {orders:1},
+    }) };
+    const service = new WorkbenchAutomationService(prisma as any, domain as any, {} as any, undefined, requestCases as any);
+    const save = (caseID: string, include: boolean) => service.changeCaseMembership('me', {
+      requestID:'orders', caseID, changes:[{id:'p',include}],
+    });
+    return {save, write:tx.workbenchConfig.updateMany};
+  }
+  it('只修改用例选择，保留调度、环境和迭代次数', async () => {
+    const {save,write}=setup();
+    await save('b',true);
+    expect(write).toHaveBeenCalledTimes(1);
+    const [{where,data}]=write.mock.calls[0];
+    expect(where).toEqual({ownerUid:'me',kind:'automation',id:'p',revision:3});
+    expect(JSON.parse(data.value)).toEqual({environmentID:'dev',config:{
+      iterations:3,selectedCaseIDs:['a','b'],selectedRequestIDs:['orders'],
+      followSelection: {folderIDs:['shop'],requestIDs:['orders']},
+    }});
+  });
+  it('拒绝移除最后一条和添加其他接口的用例', async () => {
+    const {save,write}=setup();
+    await expect(save('a',false)).rejects.toThrow('至少保留');
+    await expect(save('unknown',true)).rejects.toThrow('no longer exists');
+    expect(write).not.toHaveBeenCalled();
   });
 });

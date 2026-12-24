@@ -72,6 +72,7 @@ export function convertRESTToGQL(
   return {
     type: "gql-request",
     request: gqlRequest,
+    ...(gqlDraft?.debugRequest ? { debugRequest: restoreDraftIdentity(gqlDraft.debugRequest, gqlRequest) } : {}),
     // A fresh conversion diverges from the saved entry, so it's dirty. A
     // restored draft carries the flag it was snapshotted with — round-tripping
     // a saved request back to its original shape leaves it clean
@@ -132,6 +133,7 @@ export function convertGQLToREST(
   return {
     type: "request",
     request: restRequest,
+    ...(restDraft?.debugRequest ? { debugRequest: restoreDraftIdentity(restDraft.debugRequest, restRequest) } : {}),
     // Same reasoning as `convertRESTToGQL`
     isDirty: restDraft?.isDirty ?? true,
     saveContext: doc.saveContext,

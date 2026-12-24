@@ -86,7 +86,6 @@
       :action="action"
       :editing-environment-index="editingEnvironmentIndex"
       :editing-variable-name="editingVariableName"
-      :is-secret-option-selected="secretOptionSelected"
       @hide-modal="displayModalEdit(false)"
     />
     <EnvironmentsImportExport
@@ -142,7 +141,6 @@ const showModalDetails = ref(false)
 const action = ref<"new" | "edit">("edit")
 const editingEnvironmentIndex = ref<number | null>(null)
 const editingVariableName = ref("")
-const secretOptionSelected = ref(false)
 
 const displayModalAdd = async (shouldDisplay: boolean) => {
   const isValidToken = await handleTokenValidation()
@@ -173,19 +171,17 @@ const editEnvironment = (environmentIndex: number) => {
 const resetSelectedData = () => {
   editingEnvironmentIndex.value = null
   editingVariableName.value = ""
-  secretOptionSelected.value = false
 }
 
 defineActionHandler(
   "modals.my.environment.edit",
-  ({ envName, variableName, isSecret }) => {
+  ({ envName, variableName }) => {
     if (variableName) editingVariableName.value = variableName
     const env = filteredAndAlphabetizedPersonalEnvs.value.find(
       ({ env }) => env.name === envName
     )
     if (envName !== "Global" && env) {
       editEnvironment(env.index)
-      secretOptionSelected.value = isSecret ?? false
     }
   }
 )

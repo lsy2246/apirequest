@@ -40,7 +40,7 @@ export class PublicationNotifications implements OnModuleInit, OnModuleDestroy {
         orderBy: { createdOn: 'asc' },
         include: {
           publication: {
-            select: { creatorUid: true, slug: true, version: true, metadata: true },
+            select: { creatorUid: true, slug: true, metadata: true },
           },
         },
       });
@@ -84,7 +84,7 @@ export class PublicationNotifications implements OnModuleInit, OnModuleDestroy {
       if (!lock.count) return;
       delete current.claimedUntil;
       const link = this.site.url(
-        `view/${encodeURIComponent(publication.slug)}/${encodeURIComponent(publication.version)}`,
+        `view/${encodeURIComponent(publication.slug)}`,
       );
       const payload = revisionPayload(
         publicationID,

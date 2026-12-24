@@ -278,6 +278,7 @@
                 </select>
               </div>
               <AutomationReportStep
+                @navigate="emit('close')"
                 :key="selection.attempt.index"
                 v-model:tab="tab"
                 :step="selection.attempt.step"

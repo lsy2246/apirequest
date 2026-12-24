@@ -1,0 +1,49 @@
+/* 表头和编辑行共享列宽，末列给工具按钮留出空间。 */
+.body-form-table {
+  container-type: inline-size;
+  min-width: 0;
+  --action-width: 6rem;
+}
+.body-form-table.multipart {
+  --kind: 5rem;
+  --action-width: 8rem;
+}
+.body-form-table.with-content-type { --part-type: minmax(0, 1fr); }
+.body-form-table.with-description { --description: minmax(0, 1fr); }
+.body-form-head, .body-form-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) var(--kind, ) minmax(0, 1.5fr)
+    var(--part-type, ) var(--description, ) var(--action-width);
+  min-height: 2.5rem;
+}
+.body-form-head {
+  @apply items-center text-secondary;
+}
+.body-form-head > span {
+  @apply truncate px-4 text-xs font-medium;
+}
+.body-form-head > span.kind-label { padding-inline: .5rem; }
+.body-form-head > span.part-description { padding-inline: .25rem; }
+.body-form-head .bulk-label { grid-column: 1 / -2; }
+.form-actions {
+  @apply flex items-center justify-end;
+  grid-column: -2 / -1;
+}
+.body-form-row > *, .body-form-row :deep(input) { min-width: 0; }
+.body-form-row > span:first-child { @apply flex items-center justify-center; }
+.body-form-row > span:not(:first-child) { min-height: 2.5rem; }
+.body-form-row :deep(.autocomplete-wrapper) { padding-block: 0; }
+.body-form-row :deep(.cm-scroller) { align-items: center; }
+@container (max-width: 47rem) {
+  .body-form-head > span, .body-form-row :deep(.cm-line) { padding-inline: .5rem; }
+}
+@container (max-width: 40rem) {
+  .body-form-head, .body-form-row {
+    grid-template-columns: 1.75rem minmax(0, 1fr) var(--kind, ) minmax(0, 1.4fr) var(--action-width);
+  }
+  .body-form-head .part-description, .body-form-head .part-content-type { display: none; }
+  .body-form-row .part-content-type, .body-form-row .part-description { grid-area: 2/2/3/-1; }
+  .with-content-type .body-form-row .part-description { grid-column-start: 4; }
+  .with-description .body-form-row .part-content-type { grid-column-end: 4; }
+  .body-form-row .part-description:empty { display: none; }
+}

@@ -684,8 +684,6 @@ describe("AIChatService collection safety", () => {
           createPublishedDoc: {
             id: "d1",
             title: "A",
-            version: "CURRENT",
-            autoSync: true,
             url: "https://docs.example/a",
             environmentName: "Staging",
             createdOn: "",
@@ -697,7 +695,6 @@ describe("AIChatService collection safety", () => {
       const done = inner(chat).publishDocumentation(
         "A",
         undefined,
-        undefined,
         "staging"
       )
       for (let i = 0; i < 50 && !chat.pendingConfirmation.value; i++)
@@ -705,7 +702,6 @@ describe("AIChatService collection safety", () => {
       expect(chat.pendingConfirmation.value).toMatchObject({
         kind: "publish-docs",
         name: "A",
-        version: "CURRENT",
         environment: "Staging",
       })
       chat.resolveConfirmation(true)
@@ -723,8 +719,6 @@ describe("AIChatService collection safety", () => {
           createPublishedDoc: {
             id: "d1",
             title: "v1",
-            version: "CURRENT",
-            autoSync: true,
             url: "https://docs.example/v1",
             environmentName: null,
             createdOn: "",
@@ -751,8 +745,6 @@ describe("AIChatService collection safety", () => {
           {
             id: "d1",
             title: "A",
-            version: "CURRENT",
-            autoSync: true,
             url: "https://docs.example/a",
             collection: { id: "srv_A" },
             createdOn: "",
@@ -766,7 +758,6 @@ describe("AIChatService collection safety", () => {
         await tick()
       expect(chat.pendingConfirmation.value).toMatchObject({
         kind: "unpublish-docs",
-        version: "CURRENT",
       })
       chat.resolveConfirmation(false)
       await done

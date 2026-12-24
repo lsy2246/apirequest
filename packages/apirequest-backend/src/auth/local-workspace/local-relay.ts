@@ -87,7 +87,7 @@ export async function withLocalRelayResponse<T>(
   input: unknown,
   capacity: RelayCapacity,
   callerSignal: AbortSignal,
-  handle: (upstream: Awaited<ReturnType<typeof fetch>>) => Promise<T>,
+  handle: (upstream: Awaited<ReturnType<typeof fetch>>, started: number) => Promise<T>,
   ownOrigin?: string,
   ownCertificatePath?: string,
 ): Promise<T> {
@@ -178,6 +178,7 @@ export async function withLocalRelayResponse<T>(
     );
     // 只转发请求编辑器里的头部。工作台会话、请求地址和响应数据不写入日志。
     // 浏览器取消时中止上游读取。每次点击只发起一次请求。
+    const started = performance.now();
     const upstream = await fetch(target, {
       method,
       headers: Object.fromEntries(requestHeaders),
@@ -186,7 +187,7 @@ export async function withLocalRelayResponse<T>(
       dispatcher,
       redirect: followRedirects === false ? 'manual' : 'follow',
     });
-    return await handle(upstream);
+    return await handle(upstream, started);
   } catch (error) {
     if (callerSignal.aborted) throw callerSignal.reason;
     if (

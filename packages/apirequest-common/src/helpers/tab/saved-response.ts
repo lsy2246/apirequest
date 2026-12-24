@@ -11,16 +11,15 @@ import { getResponseBodyText } from "~/composables/lens-actions"
 import type { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse"
 import { getStatusCodeReasonPhrase } from "~/helpers/utils/statusCodes"
 import type { GQLResponseEvent } from "~/services/gql-tab-connection.service"
-import type { HoppGQLRequestDocument, HoppRequestDocument } from "./document"
+import { cloneDeep } from "lodash-es"
 
-// 用固定键更新自动保存的响应，切换语言或修改请求名称都不会另建一份。
+// 旧版本自动保存的最新响应仍可读取，只有显式保存的命名示例参与发布。
 export { LATEST_RESPONSE_NAME }
 
 export function makeRESTResponseExample(
   name: string,
   response: Extract<HoppRESTResponse, { type: "success" | "fail" }>,
-  body = getResponseBodyText(response.body),
-  request = response.req
+  request: HoppRESTRequest
 ): HoppRESTRequestResponse {
   const {
     name: requestName,
@@ -28,22 +27,21 @@ export function makeRESTResponseExample(
     endpoint,
     headers,
     params,
-    requestVariables,
   } = request
   return {
     name,
     status: getStatusCodeReasonPhrase(response.statusCode, response.statusText),
     code: response.statusCode,
-    headers: response.headers,
-    body,
+    headers: cloneDeep(response.headers),
+    body: getResponseBodyText(response.body),
     originalRequest: makeHoppRESTResponseOriginalRequest({
       name: requestName,
       method,
       endpoint,
-      headers,
-      body: request.body,
-      params,
-      requestVariables,
+      headers: cloneDeep(headers),
+      body: cloneDeep(request.body),
+      params: cloneDeep(params),
+      requestVariables: [],
     }),
   }
 }
@@ -53,7 +51,7 @@ export function makeGQLResponseExample(
   request: HoppGQLRequest,
   event: Extract<GQLResponseEvent, { type: "response" }>
 ): HoppGQLRequestResponse {
-  const { url, query, variables, headers, auth } = request
+  const { url, query, variables, headers } = request
   return {
     name,
     originalRequest: makeHoppGQLResponseOriginalRequest({
@@ -61,8 +59,8 @@ export function makeGQLResponseExample(
       url,
       query,
       variables,
-      headers,
-      auth,
+      headers: cloneDeep(headers),
+      auth: { authType: "none", authActive: true },
     }),
     status: event.document?.statusText ?? "",
     code: event.document?.statusCode ?? null,
@@ -71,60 +69,5 @@ export function makeGQLResponseExample(
     body: event.data,
     operationName: event.operationName,
     operationType: event.operationType,
-  }
-}
-
-export function requestWithLatestRESTResponse(
-  document: HoppRequestDocument
-): HoppRESTRequest {
-  const { request, response } = document
-  if (
-    !response ||
-    (response.type !== "success" && response.type !== "fail") ||
-    !response.body.byteLength
-  )
-    return request
-
-  let body: string
-  try {
-    // 现有示例以文本存储。无法无损解码的正文继续由调试面板下载。
-    body = getResponseBodyText(response.body, { fatal: true })
-  } catch {
-    return request
-  }
-  if (!body || body.includes("\0")) return request
-
-  // 自动保存引用编辑器的请求配置，避免把脚本注入的运行时参数复制进示例。
-  return {
-    ...request,
-    responses: {
-      ...request.responses,
-      [LATEST_RESPONSE_NAME]: makeRESTResponseExample(
-        LATEST_RESPONSE_NAME,
-        response,
-        body,
-        request
-      ),
-    },
-  }
-}
-
-export function requestWithLatestGQLResponse(
-  document: HoppGQLRequestDocument
-): HoppGQLRequest {
-  const { request, response } = document
-  const event = response?.at(-1)
-  if (event?.type !== "response" || !event.data) return request
-
-  return {
-    ...request,
-    responses: {
-      ...request.responses,
-      [LATEST_RESPONSE_NAME]: makeGQLResponseExample(
-        LATEST_RESPONSE_NAME,
-        request,
-        event
-      ),
-    },
   }
 }

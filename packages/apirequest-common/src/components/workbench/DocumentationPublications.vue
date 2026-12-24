@@ -75,6 +75,7 @@
                 class="break-words font-medium text-secondaryDark hover:text-accent"
                 >{{ entry.title }}</a
               >
+              <p class="mt-1 select-all break-all font-mono text-xs text-secondaryLight">{{ entry.url }}</p>
               <p
                 v-if="entry.requestCount !== undefined"
                 class="mt-0.5 text-tiny text-secondaryLight"
@@ -90,6 +91,11 @@
               <HoppButtonSecondary
                 :label="t('action.copy_link')"
                 @click="copy(entry.url)"
+              />
+              <HoppButtonSecondary
+                v-if="webPublication"
+                label="复制 JSON 链接"
+                @click="copy(entry.url + '.json')"
               />
               <HoppButtonSecondary
                 v-if="entry.requestCount !== undefined"
@@ -129,6 +135,7 @@
       v-if="history"
       :title="history.title"
       :publication-id="history.id"
+      :document-url="history.url"
       @close="history = undefined"
     />
     <PublicationEditor
@@ -189,6 +196,7 @@ import type {
   PublicationFolder,
   PublicationOptions,
 } from "@apirequest/data"
+import { platform } from "~/platform"
 import { useClipboard } from "~/composables/clipboard"
 import { useI18n } from "~/composables/i18n"
 import { useDocumentationVisibility } from "~/composables/documentationVisibility"
@@ -206,6 +214,7 @@ import WorkbenchToggle from "./Toggle.vue"
 
 const t = useI18n()
 const toast = useToast()
+const webPublication = !import.meta.env.VITE_WORKBENCH_NATIVE && !platform.localDesktop
 const { copy } = useClipboard()
 const { isDocumentationVisible } = useDocumentationVisibility()
 const initialPublications = takeWorkbenchPageData("/documentation")
@@ -389,10 +398,13 @@ async function refreshSnapshot(entry: Publication) {
     const result = await workbenchMcpAPI<{
       revision: number
       changed: boolean
+      requestCount?: number
     }>(`publications/${encodeURIComponent(entry.id)}/refresh`, {})
     if (result.revision)
       publications.value = publications.value?.map((row) =>
-        row.id === entry.id ? { ...row, revision: result.revision } : row
+        row.id === entry.id
+          ? { ...row, revision: result.revision, requestCount: result.requestCount ?? row.requestCount }
+          : row
       )
     toast.success(
       result.changed === false
@@ -403,6 +415,7 @@ async function refreshSnapshot(entry: Publication) {
     toast.error(t("workbench_publications.snapshot_refresh_failed"))
   } finally {
     refreshing.delete(entry.id)
+    preparedScope = undefined
     clearDetails(entry.id)
     if (isDocumentationVisible.value && !preparedDetails)
       prepareSettings(entry.id)

@@ -10,7 +10,6 @@ import {
 import { getDefaultRESTRequest } from "~/helpers/rest/default"
 import type { HoppRequestDocument } from "~/helpers/tab/document"
 import {
-  requestWithLatestRESTResponse,
   LATEST_RESPONSE_NAME,
 } from "~/helpers/tab/saved-response"
 import Response from "../Response.vue"
@@ -52,7 +51,7 @@ async function mount(type: "success" | "fail" = "success") {
   }) as HoppRequestDocument
   target = document.createElement("div")
   app = createApp(Response, { document: doc, tabId: "test", isEmbed: false })
-  app.component("HttpResponseMeta", { render: () => null })
+  app.component("HttpResponseMeta", { render: () => h("div", { id: "meta" }) })
   app.component(
     "LensesResponseBodyRenderer",
     defineComponent({
@@ -102,6 +101,11 @@ const submit = async () => {
   target.querySelector<HTMLButtonElement>("#submit")!.click()
   await nextTick()
 }
+it.each(["success", "fail"] as const)("响应状态下方直接显示响应内容 (%s)", async (type) => {
+  await mount(type)
+  expect(target.querySelector("#meta")?.nextElementSibling?.id).toBe("open")
+})
+
 describe("response example failure recovery", () => {
   it("keeps the name without creating a phantom example on failed save, then retries", async () => {
     await mount()
@@ -121,6 +125,32 @@ describe("response example failure recovery", () => {
     expect(target.querySelector("#dialog")).toBeNull()
     expect(doc.request.responses.Example.body).toBe('{"ok":false}')
     expect(mocks.success).toHaveBeenCalledOnce()
+  })
+  it("保存发送时输入与结果，保留接口原始设计和后续的调试编辑", async () => {
+    await mount()
+    doc.request.endpoint = "/design"
+    doc.sentRequest = { ...getDefaultRESTRequest(), endpoint: "/sent" }
+    doc.debugRequest = { ...getDefaultRESTRequest(), endpoint: "/newer" }
+    await submit()
+    expect(doc.request.responses.Example.originalRequest.endpoint).toBe("/sent")
+    expect(doc.request.endpoint).toBe("/design")
+    expect(doc.debugRequest.endpoint).toBe("/newer")
+  })
+  it("同名更新保留顺序和说明，仅替换配对请求与响应", async () => {
+    await mount()
+    await submit()
+    Object.assign(doc.request.responses.Example, {
+      description: "内部示例", position: 2, body: "old",
+    })
+    doc.sentRequest = { ...getDefaultRESTRequest(), endpoint: "/updated" }
+    target.querySelector<HTMLButtonElement>("#open")!.click()
+    await nextTick()
+    expect(target.querySelector("#dialog")?.getAttribute("data-duplicate")).toBe("true")
+    await submit()
+    expect(doc.request.responses.Example).toMatchObject({
+      description: "内部示例", position: 2,
+      originalRequest: { endpoint: "/updated" }, body: '{"ok":false}',
+    })
   })
   it("saves an HTTP error response with its status and body", async () => {
     await mount("fail")
@@ -143,28 +173,15 @@ describe("response example failure recovery", () => {
     expect(mocks.error).toHaveBeenCalledWith("ui_detail.save_failed")
     expect(target.querySelector("#dialog")).not.toBeNull()
   })
-  it("keeps the design and scripts when saving the whole request after debugging", async () => {
-    await mount()
-    await submit()
-    doc.request.designEnvironmentID = "prod"
-    doc.request.description = "Example API"
-    doc.request.preRequestScript = "prepare()"
-    doc.request.responses.Example.body = "expected"
-    const saved = requestWithLatestRESTResponse(doc)
-    expect(saved).toMatchObject({
-      designEnvironmentID: "prod",
-      description: "Example API",
-      preRequestScript: "prepare()",
-      responses: {
-        Example: { body: "expected" },
-        [LATEST_RESPONSE_NAME]: { body: '{"ok":false}' },
-      },
-    })
-  })
-  it("includes HTTP error responses in the automatic latest-response example", async () => {
+  it("调试成功或失败都只保存明确命名的示例，示例请求保持独立", async () => {
     await mount("fail")
-    expect(
-      requestWithLatestRESTResponse(doc).responses[LATEST_RESPONSE_NAME]
-    ).toMatchObject({ code: 500, body: '{"ok":false}' })
+    doc.request.preRequestScript = "prepare()"
+    doc.request.body = { contentType: "text/plain", body: "original" }
+    await submit()
+    doc.request.body.body = "changed"
+    expect(doc.request.responses.Example.originalRequest.body.body).toBe("original")
+    expect(doc.request.responses.Example.code).toBe(500)
+    expect(doc.request.responses[LATEST_RESPONSE_NAME]).toBeUndefined()
+    expect(doc.request.preRequestScript).toBe("prepare()")
   })
 })

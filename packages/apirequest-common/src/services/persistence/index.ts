@@ -21,11 +21,6 @@ import { Store } from "~/kernel/store"
 import { platform } from "~/platform"
 import { diag } from "~/kernel/log"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
-import {
-  SecretEnvironmentService,
-  SecretVariable,
-} from "../secret-environment.service"
-
 import { useToast } from "~/composables/toast"
 import {
   restCollectionStore,
@@ -63,7 +58,6 @@ import {
   REST_COLLECTION_SCHEMA,
   REST_HISTORY_ENTRY_SCHEMA,
   WORKSPACE_TABS_STATE_SCHEMA,
-  SECRET_ENVIRONMENT_VARIABLE_SCHEMA,
   SELECTED_ENV_INDEX_SCHEMA,
   SETTINGS_SCHEMA,
 } from "./validation-schemas"
@@ -78,7 +72,7 @@ import {
   CurrentSortValuesService,
 } from "../current-sort.service"
 
-export const STORE_NAMESPACE = "persistence.v1"
+export const STORE_NAMESPACE = "persistence"
 
 export const STORE_KEYS = {
   SETTINGS: "settings",
@@ -90,7 +84,6 @@ export const STORE_KEYS = {
   SELECTED_ENV: "selectedEnv",
   GLOBAL_ENV: "globalEnv",
   REST_TABS: "restTabs",
-  SECRET_ENVIRONMENTS: "secretEnvironments",
   CURRENT_ENVIRONMENT_VALUE: "currentEnvironmentValue",
   CURRENT_SORT_VALUES: "currentSortValues",
 } as const
@@ -107,9 +100,6 @@ export class PersistenceService extends Service {
   public hoppLocalConfigStorage: StorageLike = localStorage
 
   private readonly workspaceTabsService = this.bind(WorkspaceTabsService)
-  private readonly secretEnvironmentService = this.bind(
-    SecretEnvironmentService
-  )
   private readonly currentEnvironmentValueService =
     this.bind(CurrentValueService)
 
@@ -225,22 +215,6 @@ export class PersistenceService extends Service {
     environments$.subscribe(async (envs) => {
       await Store.set(STORE_NAMESPACE, key, envs)
     })
-  }
-
-  private async setupSecretEnvironmentsPersistence() {
-    const key = STORE_KEYS.SECRET_ENVIRONMENTS
-    const loaded = await this.restoreStored(key, SECRET_ENVIRONMENT_VARIABLE_SCHEMA, (values) =>
-      this.secretEnvironmentService.loadSecretEnvironmentsFromPersistedState(values)
-    )
-    if (!loaded) return
-
-    watchDebounced(
-      this.secretEnvironmentService.persistableSecretEnvironments,
-      async (values: Record<string, SecretVariable[]>) => {
-        await Store.set(STORE_NAMESPACE, key, values)
-      },
-      { debounce: 500 }
-    )
   }
 
   private async setupCurrentEnvironmentValuePersistence() {
@@ -436,7 +410,6 @@ export class PersistenceService extends Service {
 
       window.__APIREQUEST_NATIVE__ ? this.setupWorkspaceTabsPersistence() : undefined,
 
-      this.setupSecretEnvironmentsPersistence(),
       this.setupCurrentEnvironmentValuePersistence(),
 
       this.setupCurrentSortValuesPersistence(),

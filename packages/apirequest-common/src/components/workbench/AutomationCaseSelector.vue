@@ -120,6 +120,12 @@
               >{{ row.node.name }}</span
             >
             <span
+              v-if="planEditor && row.node.kind !== 'case' && !filtering && groupChecked(row)"
+              :title="t('automation_cases.help')"
+            >
+              <IconRefreshCw class="svg-icons shrink-0 text-accent" />
+            </span>
+            <span
               v-if="row.node.timeoutMs"
               class="shrink-0 text-tiny text-secondaryLight"
               >{{ row.node.timeoutMs }} ms</span
@@ -140,7 +146,7 @@
         {{ t("automation_cases.no_matches") }}
       </p>
     </div>
-    <p class="text-xs leading-relaxed text-secondaryLight">
+    <p v-if="planEditor" class="text-xs leading-relaxed text-secondaryLight">
       {{ t("automation_cases.help") }}
     </p>
     <p role="status" class="min-h-5 text-xs leading-5 text-secondaryLight">
@@ -158,7 +164,7 @@
 <script setup lang="ts">
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
 import { computed, ref, watch } from "vue"
-import type { HoppCollection } from "@apirequest/data"
+import type { AutomationConfig, HoppCollection } from "@apirequest/data"
 import {
   automationCaseTree,
   type AutomationCaseGroup,
@@ -167,6 +173,7 @@ import {
 } from "~/helpers/request-cases/automation"
 import { useI18n } from "~/composables/i18n"
 import IconChevronRight from "~icons/lucide/chevron-right"
+import IconRefreshCw from "~icons/lucide/refresh-cw"
 import IconFolder from "~icons/lucide/folder"
 import IconFlaskConical from "~icons/lucide/flask-conical"
 
@@ -176,6 +183,8 @@ const props = defineProps<{
   modelValue?: string[]
   remote?: boolean
   complete?: boolean
+  planEditor?: boolean
+  followSelection?: AutomationConfig["followSelection"]
   loadedFolders?: ReadonlySet<string>
   loadedRequests?: ReadonlySet<string>
   loadingFolders?: ReadonlySet<string>
@@ -222,9 +231,15 @@ type CaseRow = {
   complete: boolean
   groupMatch: boolean
 }
+// On reopening a plan the server initially sends only selected cases.
+const followed = computed(() => new Set([
+  ...(props.followSelection?.folderIDs ?? []).map(id => "folder:" + id),
+  ...(props.followSelection?.requestIDs ?? []).map(id => "request:" + id),
+]))
 const canSelectGroup = (row: CaseRow) =>
   !!props.remote && !row.complete && !onlySelected.value &&
-  (!query.value || row.groupMatch)
+  (!query.value || row.groupMatch) &&
+  (filtering.value || !followed.value.has(row.node.key) || !allSelected(row.node))
 const groupChecked = (row: CaseRow) =>
   !canSelectGroup(row) && allSelected(row.node)
 function preventSelectionWhilePending(event: MouseEvent) {

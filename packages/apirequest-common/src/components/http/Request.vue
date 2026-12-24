@@ -17,11 +17,11 @@
               <input
                 id="method"
                 class="flex w-26 cursor-pointer rounded-l bg-primaryLight px-4 py-2 font-semibold text-secondaryDark transition"
-                :value="tab.document.request.method"
+                :value="activeRequest.method"
                 :readonly="!isCustomMethod"
                 :placeholder="`${t('request.method')}`"
                 :style="{
-                  color: getMethodLabelColor(tab.document.request.method),
+                  color: getMethodLabelColor(activeRequest.method),
                 }"
                 @input="onSelectMethod($event)"
               />
@@ -106,6 +106,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestForSave } from "~/helpers/tab/request-inheritance"
 import { InitializationService } from "~/services/initialization.service"
 import { useI18n } from "@composables/i18n";
 import { useReadonlyStream } from "@composables/stream";
@@ -116,7 +117,7 @@ import { defineActionHandler, invokeAction } from "~/helpers/actions";
 
 import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
 import { runRESTRequest } from "~/helpers/RequestRunner";
-import { requestWithLatestRESTResponse } from "~/helpers/tab/saved-response";
+import { debugDraft, editingRequest } from "~/helpers/tab/debug-draft"
 import { editRESTRequest } from "~/newstore/collections";
 import type { AggregateEnvironment } from "~/newstore/environments"
 import IconSend from "~icons/lucide/send";
@@ -161,6 +162,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits(["update:modelValue"])
 const tab = useVModel(props, "modelValue", emit)
+const activeRequest = computed(() => editingRequest(tab.value.document))
 const design = computed(() => tab.value.document.requestModePreference === "design")
 const formatURL = (request: HoppRESTRequest) => formatRequestQuery(request)
 // 保留正在输入的分隔符和编码，直到参数表或请求对象发生变更。
@@ -171,7 +173,7 @@ const urlDraft = ref<{
 }>()
 const endpointInput = computed({
   get() {
-    const request = tab.value.document.request
+    const request = activeRequest.value
     const formatted = formatURL(request)
     return urlDraft.value?.request === request &&
       urlDraft.value.formatted === formatted
@@ -179,7 +181,7 @@ const endpointInput = computed({
       : formatted
   },
   set(text: string) {
-    const request = tab.value.document.request
+    const request = activeRequest.value
     // 切换编码只更新地址显示，不能把原参数值中的 & 再拆成新字段。
     if (text === formatURL(request)) return
     if (isCURL(text)) {
@@ -206,7 +208,7 @@ const endpointInput = computed({
   },
 })
 const newMethod = computed(() => {
-  return tab.value.document.request.method
+  return activeRequest.value.method
 })
 const curlText = ref("")
 const isTabResponseLoading = computed(() => !!tab.value.document.cancelFunction)
@@ -239,18 +241,20 @@ const newSendRequest = async () => {
     if (!tabs.getActiveTabs().value.some((tab) => tab.document === document)) return
   }
   if (document.cancelFunction) return
-  if (!document.request.endpoint.trim()) {
+  const input = editingRequest(document)
+  if (!input.endpoint.trim()) {
     toast.error(t("empty.endpoint"))
     return
   }
-  ensureMethodInEndpoint(document.request)
+  ensureMethodInEndpoint(input)
+  document.sentRequest = debugDraft(input)
   platform.analytics?.logEvent({
     type: "HOPP_REQUEST_RUN",
     platform: "rest",
     strategy: interceptorService.current.value!.id,
     workspaceType: workspaceService.currentWorkspace.value.type,
   })
-  await runRESTRequest(document)
+  await runRESTRequest(document, { input: document.sentRequest })
 }
 const ensureMethodInEndpoint = (request: HoppRESTRequest) => {
   const endpoint = request.endpoint.trim()
@@ -270,7 +274,7 @@ const onPasteUrl = (e: { pastedValue: string; prevValue: string }) => {
   if (isCURL(pastedData)) {
     showCurlImportModal.value = true
     curlText.value = pastedData
-    const request = tab.value.document.request
+    const request = activeRequest.value
     urlDraft.value = {
       text: e.prevValue,
       formatted: formatURL(request),
@@ -283,7 +287,7 @@ function isCURL(curl: string) {
 }
 const cancelRequest = () => tab.value.document.cancelFunction?.()
 const updateMethod = (method: string) => {
-  tab.value.document.request.method = method
+  activeRequest.value.method = method
 }
 const onSelectMethod = (e: Event | any) => {
   // type any because of value property not being recognized by TS in the event.target object. It is a valid property though.
@@ -291,13 +295,16 @@ const onSelectMethod = (e: Event | any) => {
 }
 const clearContent = () => {
   cancelRequest()
-  tab.value.document.request = getDefaultRESTRequest()
+  const doc = tab.value.document
+  if (doc.debugRequest && activeRequest.value === doc.debugRequest)
+    doc.debugRequest = debugDraft({ ...doc.request, ...getDefaultRESTRequest(), id: doc.request.id, _ref_id: doc.request._ref_id, name: doc.request.name })
+  else doc.request = getDefaultRESTRequest()
   tab.value.document.response = null
   tab.value.document.requestCancelled = false
 }
 const shareRequest = () => {
   invokeAction("share.request", {
-    request: tab.value.document.request,
+    request: activeRequest.value,
   })
 }
 const cycleUpMethod = () => {
@@ -343,7 +350,7 @@ const saveCurrentRequest = async () => {
     return
   }
   if (saveCtx.originLocation === "user-collection") {
-    const req = requestWithLatestRESTResponse(document)
+    const req = requestForSave(document)
     try {
       if (saveCtx.requestIndex === undefined) {
         // requestIndex missing; prompt user to resave properly
@@ -404,7 +411,7 @@ defineActionHandler("request.focus-url", () => {
 })
 const isCustomMethod = computed(() => {
   return (
-    tab.value.document.request.method === "CUSTOM" ||
+    activeRequest.value.method === "CUSTOM" ||
     !methods.includes(newMethod.value)
   )
 })

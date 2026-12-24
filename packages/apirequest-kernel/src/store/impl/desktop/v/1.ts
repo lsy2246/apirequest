@@ -74,13 +74,21 @@ class TauriStoreManager {
       const updated = change(this.data)
       if (updated === this.data) return false
       await invoke("workbench_store", {
-        action: { type: "put", scope: this.storePath, key: "data", value: updated },
+        action: {
+          type: "put",
+          scope: this.storePath,
+          key: "data",
+          value: updated,
+        },
       })
       this.data = updated
       this.notifyListeners()
       return true
     })
-    this.pending = saved.then(() => undefined, () => undefined)
+    this.pending = saved.then(
+      () => undefined,
+      () => undefined
+    )
     return saved
   }
 
@@ -104,6 +112,23 @@ class TauriStoreManager {
       ...data,
       [namespace]: { ...data[namespace], [key]: snapshot },
     }))
+  }
+
+  // Commit related workspace keys in the same SQLite write.
+  async setTogether(namespace: string, entries: Record<string, unknown>) {
+    const snapshot = JSON.parse(JSON.stringify(entries))
+    await this.updateData((data) => {
+      const values = { ...data[namespace] }
+      const updatedAt = new Date().toISOString()
+      for (const [key, value] of Object.entries(snapshot)) {
+        const metadata = values[key]?.metadata ?? {
+          namespace,
+          createdAt: updatedAt,
+        }
+        values[key] = { metadata: { ...metadata, updatedAt }, data: value }
+      }
+      return { ...data, [namespace]: values }
+    })
   }
 
   async getRaw(
@@ -215,6 +240,14 @@ class TauriStoreManager {
       TauriStoreManager.instances.delete(this.storePath)
     }
   }
+}
+
+export function writeDesktopEntries(
+  scope: string,
+  namespace: string,
+  entries: Record<string, unknown>
+) {
+  return TauriStoreManager.new(scope).setTogether(namespace, entries)
 }
 
 export const implementation: VersionedAPI<StoreV1> = {

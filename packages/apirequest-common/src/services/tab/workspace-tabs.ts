@@ -292,6 +292,11 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
     } else {
       drafts.gql = { request: cloneDeep(request as HoppGQLRequest), isDirty }
     }
+    // 切换协议时保留用户尚未同步到接口定义的调试输入。
+    if (tab.document.type === "request" && kind === "rest" && drafts.rest && tab.document.debugRequest)
+      drafts.rest.debugRequest = cloneDeep(tab.document.debugRequest)
+    if (tab.document.type === "gql-request" && kind === "gql" && drafts.gql && tab.document.debugRequest)
+      drafts.gql.debugRequest = cloneDeep(tab.document.debugRequest)
     tab.protocolDrafts = drafts
   }
   /**
@@ -370,6 +375,10 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
         doc: {
           ...tab.document,
           response: null,
+          // 页面跳转只消费一次，刷新时保留调试草稿。
+          caseIntent: undefined,
+          exampleIntent: undefined,
+          replayNotice: undefined,
           requestStartedAt: undefined,
           cancelFunction: undefined,
           // `null` is the run-in-flight sentinel — persisting it verbatim

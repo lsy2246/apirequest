@@ -14,13 +14,22 @@
       class="flex min-h-0 flex-1 flex-col"
     >
       <HttpRequest v-model="tab" :envs="resolvedEnvs" />
+      <button
+        v-if="mode === 'debug' && tab.document.replayNotice"
+        type="button"
+        class="w-full px-4 pb-2 text-left text-xs text-amber-600"
+        @click="tab.document.replayNotice = undefined"
+      >
+        {{ tab.document.replayNotice }} ×
+      </button>
       <WorkbenchRequestDesign
+        :key="tab.id"
         v-if="mode === 'design'"
+        :example-intent="tab.document.exampleIntent"
+        @consumed="tab.document.exampleIntent = undefined"
         v-model="tab.document.request"
         :inherited="tab.document.inheritedProperties"
         :envs="resolvedEnvs"
-        :rows="designRows"
-        :variable-environment="variableEnvironment"
         class="request-detail-panes min-h-0 flex-1 overflow-auto"
       />
       <WorkbenchRequestCases
@@ -28,14 +37,14 @@
         :key="tab.id"
         :request="tab.document.request"
         :request-id="caseRequestId"
+        :case-intent="tab.document.caseIntent" @consumed="tab.document.caseIntent = undefined"
         :initial-load="initialCases?.id === caseRequestId ? initialCases?.result : undefined"
         :inherited="tab.document.inheritedProperties"
         class="overflow-auto"
       />
       <div v-else-if="mode === 'load'" class="min-h-0 overflow-auto">
         <WorkbenchLoadTestPanel
-          :key="loadRequestId ?? tab.id"
-          :request-id="loadRequestId"
+          :key="tab.document.request.id ?? tab.document.request._ref_id ?? tab.id"
           :request="tab.document.request"
           :inherited="tab.document.inheritedProperties"
         />
@@ -53,9 +62,9 @@
       >
         <template #primary>
           <HttpRequestOptions
-            v-model="tab.document.request"
-            v-model:option-tab="tab.document.optionTabPreference!"
-            :variable-environment="variableEnvironment"
+            v-model="draft"
+            v-model:option-tab="debugOption"
+            :properties="debugTabs"
             v-model:inherited-properties="tab.document.inheritedProperties"
             sync-query
             :envs="resolvedEnvs"
@@ -104,16 +113,18 @@ import { watch, computed, ref, shallowRef, onMounted, onBeforeUnmount } from "vu
 import type { RequestMode } from "~/components/workbench/RequestModes.vue"
 import { useVModel } from "@vueuse/core"
 import { cloneDeep } from "lodash-es"
-import { designVariables, isEqualHoppRESTRequest } from "@apirequest/data"
+import type { RESTOptionTabs } from "./RequestOptions.vue"
+import { inheritExamples } from "~/helpers/tab/request-inheritance"
+import { debugDraft, refreshDebugDraft } from "~/helpers/tab/debug-draft"
+import { isEqualHoppRESTRequest } from "@apirequest/data"
 import { HoppTab } from "~/services/tab"
 import { HoppRequestDocument } from "~/helpers/tab/document"
 import { useReadonlyStream } from "@composables/stream"
 import {
-  aggregateEnvsWithCurrentValue$, environments$,
+  aggregateEnvsWithCurrentValue$,
   getAggregateEnvsWithCurrentValue,
 } from "~/newstore/environments"
 import { getEffectiveVariablesForRequest } from "~/helpers/utils/environments"
-import { debugEnvironmentID, requestEnvironment } from "~/helpers/request-environment"
 import { platform } from "~/platform"
 import { prepareRequestOption } from "~/helpers/request-option-components"
 import { useI18n } from "~/composables/i18n"
@@ -140,10 +151,17 @@ const emit = defineEmits<{
 
 const tab = useVModel(props, "modelValue", emit)
 const mode = computed(() => tab.value.document.requestModePreference ?? "debug")
-const loadRequestId = computed(() => {
-  const { request, saveContext } = tab.value.document
-  if (saveContext && !saveContext.exampleID) return request.id ?? request._ref_id
+const draft = computed({
+  get: () => tab.value.document.debugRequest!,
+  set: value => { tab.value.document.debugRequest = value },
 })
+// 首次进入调试时初始化草稿，切换视图时沿用已有输入。
+watch([() => tab.value.document, mode], ([doc, target]) => {
+  if (doc.type === "request" && target === "debug" && !doc.debugRequest) {
+    doc.debugRequest = debugDraft(doc.request)
+  }
+}, { immediate: true, flush: "sync" })
+
 const caseRequestId = computed(() => {
   const { request, saveContext } = tab.value.document
   if (!saveContext || saveContext.exampleID) return undefined
@@ -198,7 +216,7 @@ function prepareReports() {
 
 async function prepareMode(target: RequestMode) {
   if (target === "debug") {
-    await prepareRequestOption(tab.value.document.optionTabPreference)
+    await prepareRequestOption(debugOption.value)
   } else {
     await panelLoaders[target]()
   }
@@ -269,54 +287,39 @@ watch(caseRequestId, () => {
   preparedCases = undefined
   initialCases.value = undefined
 })
-const environments = useReadonlyStream(environments$, [])
-const customDebug = computed(() => mode.value === "debug" && debugEnvironmentID(tab.value.document.request) !== undefined)
+const debugTabs: RESTOptionTabs[] = ["params", "bodyParams", "headers", "preRequestScript", "tests"]
+const debugOption = computed<RESTOptionTabs>({
+  get: () => {
+    const saved = tab.value.document.optionTabPreference
+    return saved && debugTabs.includes(saved) ? saved : debugTabs[0]
+  },
+  set: (value) => { tab.value.document.optionTabPreference = value },
+})
 const envs = useReadonlyStream(
   aggregateEnvsWithCurrentValue$,
   getAggregateEnvsWithCurrentValue()
 )
 
-const designEnvironment = computed(() => requestEnvironment(tab.value.document.request.designEnvironmentID ?? "", environments.value))
-const variableEnvironment = computed(() => {
-  const document = tab.value.document
-  const id = debugEnvironmentID(document.request)
-  const name = mode.value === "design"
-    ? designEnvironment.value.name
-    : id === undefined
-      ? ""
-      : requestEnvironment(id, environments.value).name || t("environment.no_environment")
-  return { document, name }
-})
-const designRows = computed(() => {
-  const { request, inheritedProperties } = tab.value.document
-  return designVariables(request, designEnvironment.value.variables, inheritedProperties?.headers?.map(h => h.inheritedHeader))
-})
-const resolvedEnvs = computed(() => {
-  const { request } = tab.value.document
-  if (mode.value === "design") {
-    const selected = designEnvironment.value
-    const keys = new Set(designRows.value.map(row => row.key))
-    const unused = selected.variables.filter(v => !keys.has(v.key)).map(v => ({
-      ...v, initialValue: v.secret ? "" : v.initialValue, currentValue: "",
-    }))
-    return [...designRows.value, ...unused].map(v => ({
-      ...v, sourceEnv: selected.name || t("workbench.design_environment"), sourceEnvID: "",
-    }))
-  }
-  const id = customDebug.value ? debugEnvironmentID(request) : undefined
-  return getEffectiveVariablesForRequest(
-    tab.value.document.request.requestVariables,
+// 设计与调试均使用右上角的工作区环境，发布配置只在生成文档快照时生效。
+const resolvedEnvs = computed(() =>
+  getEffectiveVariablesForRequest(
+    undefined,
     tab.value.document.inheritedProperties?.variables,
-    id === undefined ? envs.value : getAggregateEnvsWithCurrentValue(requestEnvironment(id, environments.value)),
+    envs.value,
     false
   )
-})
+)
 
 // TODO: Come up with a better dirty check
 let oldRequest = cloneDeep(tab.value.document.request)
+// 切换标签时重置比较基准，避免将上一接口的输入传到当前接口。
+watch(() => tab.value.document, doc => {
+  oldRequest = cloneDeep(doc.request)
+}, {flush:"sync"})
 watch(
   () => tab.value.document.request,
   (updatedValue) => {
+    if (tab.value.document.type !== "request") return
     if (
       !tab.value.document.isDirty &&
       !isEqualHoppRESTRequest(oldRequest, updatedValue)
@@ -324,6 +327,8 @@ watch(
       tab.value.document.isDirty = true
     }
 
+    inheritExamples(oldRequest, updatedValue)
+    refreshDebugDraft(tab.value.document, oldRequest)
     oldRequest = cloneDeep(updatedValue)
   },
   { deep: true }

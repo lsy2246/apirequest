@@ -157,7 +157,7 @@ describe("AIChatService turn lifecycle", () => {
         title: name,
       })
       inner(chat).loadPublishedDocs = async () => [
-        { id: "doc-1", version: "CURRENT" },
+        { id: "doc-1" },
       ]
       const done = inner(chat).executeToolCalls(
         [
@@ -174,7 +174,6 @@ describe("AIChatService turn lifecycle", () => {
         kind: "unpublish-docs",
         name: "Orders",
         workspace: null,
-        version: "CURRENT",
       })
       chat.resolveConfirmation(false)
       await done
@@ -268,7 +267,7 @@ describe("AIChatService turn lifecycle", () => {
       const { turn, servers } = await unpublishDocsTurn()
 
       chat.reset()
-      servers.resolve([{ id: "doc-1", version: "CURRENT" }])
+      servers.resolve([{ id: "doc-1" }])
       await turn
 
       expect(chat.pendingConfirmation.value).toBeNull()
@@ -290,7 +289,7 @@ describe("AIChatService turn lifecycle", () => {
       const live = chat.sendMessage("drop Staging", "")
       await until(() => chat.pendingConfirmation.value)
 
-      servers.resolve([{ id: "doc-1", version: "CURRENT" }])
+      servers.resolve([{ id: "doc-1" }])
       await turn
       expect(chat.pendingConfirmation.value).toMatchObject({
         kind: "collection",

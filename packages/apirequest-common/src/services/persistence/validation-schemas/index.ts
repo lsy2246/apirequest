@@ -78,10 +78,9 @@ const SettingsDefSchema = z.object({
 
   HAS_OPENED_SPOTLIGHT: z.optional(z.boolean()),
   ENABLE_AI_EXPERIMENTS: z.optional(z.boolean()),
-  AI_REQUEST_NAMING_STYLE: z
-    .string()
-    .optional()
-    .default("DESCRIPTIVE_WITH_SPACES"),
+  AI_REQUEST_NAMING_STYLE: z.enum([
+    "DESCRIPTIVE_WITH_SPACES", "camelCase", "snake_case", "PascalCase", "CUSTOM",
+  ]),
   CUSTOM_NAMING_STYLE: z.string().optional().default(""),
 
   ENABLE_EXPERIMENTAL_MOCK_SERVERS: z.optional(z.boolean()),
@@ -94,7 +93,7 @@ const HoppRESTRequestSchema = HoppRESTRequest
 const HoppGQLRequestSchema = HoppGQLRequest
 
 const ProtocolDraftSchema = <T extends z.ZodTypeAny>(requestSchema: T) =>
-  z.object({ request: requestSchema, isDirty: z.boolean() })
+  z.object({ request: requestSchema, isDirty: z.boolean(), debugRequest: requestSchema.optional() })
 
 const HoppRESTCollectionSchema = HoppCollection
 
@@ -239,24 +238,6 @@ const HoppTestDataSchema = z.lazy(() =>
     .strict()
 )
 
-export const SECRET_ENVIRONMENT_VARIABLE_SCHEMA = z.union([
-  z.object({}).strict(),
-
-  z.record(
-    z.string(),
-    z.array(
-      z
-        .object({
-          key: z.string(),
-          value: z.string(),
-          initialValue: z.string().optional().default(""),
-          varIndex: z.number(),
-        })
-        .strict()
-    )
-  ),
-])
-
 export const CURRENT_ENVIRONMENT_VALUE_SCHEMA = z.union([
   z.object({}).strict(),
 
@@ -293,6 +274,8 @@ const HoppTestResultSchema = z
     expectResults: z.array(HoppTestExpectResultSchema),
     description: z.string(),
     scriptError: z.boolean(),
+    // 请求执行器在成功时也会写入值为 undefined 的详情键，恢复时与 HoppTestResult 保持一致。
+    scriptErrorDetails: z.unknown().optional(),
     envDiff: z
       .object({
         global: z
@@ -585,6 +568,8 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
           }),
           z.object({
             request: HoppRESTRequest,
+            debugRequest: HoppRESTRequest.optional(),
+            sentRequest: HoppRESTRequest.optional(),
             type: z.literal("request"),
             isDirty: z.boolean(),
             saveContext: z.optional(HoppTabSaveContextSchema),
@@ -607,6 +592,9 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
           z.object({
             type: z.literal("gql-request"),
             request: HoppGQLRequest,
+            debugRequest: HoppGQLRequest.optional(),
+            sentRequest: HoppGQLRequest.optional(),
+            requestModePreference: z.enum(["design", "debug"]).optional(),
             isDirty: z.boolean(),
             cursorPosition: z.optional(z.number()),
             saveContext: z.optional(HoppTabSaveContextSchema),

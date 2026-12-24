@@ -32,6 +32,18 @@ describe('MCP request normalization', () => {
       'owner',
     );
 
+  test('allows reselecting the target of a plan emptied by deletion', async () => {
+    const change = {
+      entity: 'automation' as const, operation: 'update' as const, id:'plan',
+      data: {collectionID:'folder',config:{selectedRequestIDs:['request'],selectedCaseIDs:['case']}},
+      reason:'Select replacement cases',idempotencyKey:'reselect-automation-cases',
+    };
+    const before = {name:'Plan',config:{selectedRequestIDs:[],selectedCaseIDs:[]}};
+    await expect(service.normalize(change,before,'owner')).resolves.toMatchObject(change.data);
+    await expect(service.normalize(change,{...before,collectionID:'another'},'owner'))
+      .rejects.toThrow('Changing the type');
+  });
+
   test('accepts a request that the editor can parse', async () => {
     await expect(
       create({ endpoint: 'https://example.com', method: 'POST' }),
@@ -113,7 +125,7 @@ describe('MCP full reads', () => {
       mockExamples: [],
       request: {
         endpoint: '/test',
-        designVariables: { value: 'v' },
+        description: 'Example',
         responses: {
           test: { code: 201, originalRequest: { extension: false } },
         },

@@ -24,9 +24,7 @@ const getEnvironmentJSON = (
     : undefined
 }
 
-// Apply necessary transformations prior to environment exports.
-// Strips `initialValue` for `secret: true` variables AND clears
-// `currentValue` for all variables.
+// 导出所有变量的初始值，当前值按普通变量规则留在本机。
 export const transformEnvironmentVariables = ({
   id,
   name,

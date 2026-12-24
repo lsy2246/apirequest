@@ -4,8 +4,17 @@ import { WorkbenchAutomationService } from './automation.service';
 jest.mock('node:worker_threads', () => {
   const { EventEmitter } = require('node:events');
   return {
+    MessageChannel: class {
+      port1 = Object.assign(new EventEmitter(), {
+        postMessage: jest.fn(),
+        close: jest.fn(),
+      });
+      port2 = { peer: this.port1, close: jest.fn() };
+    },
     Worker: jest.fn().mockImplementation(() =>
       Object.assign(new EventEmitter(), {
+        ref: jest.fn(),
+        unref: jest.fn(),
         stdout: { resume: jest.fn() },
         stderr: { resume: jest.fn() },
         postMessage: jest.fn(),
@@ -54,26 +63,31 @@ describe('background worker pause checkpoints', () => {
       },
     );
     const worker = (Worker as unknown as jest.Mock).mock.results[0].value;
-    worker.emit('message', {
+    worker.emit('message', 'ready');
+    const port = worker.postMessage.mock.calls[0][0].port.peer;
+    port.emit('message', {
       progress: {
         completed: 1,
         total: 2,
         report: { steps: [{ errors: ['full failure'] }] },
       },
     });
-    expect(worker.postMessage).not.toHaveBeenCalledWith({ action: 'ack' });
+    expect(port.postMessage).not.toHaveBeenCalledWith({ action: 'ack' });
     save();
     await Promise.resolve();
-    expect(worker.postMessage).toHaveBeenCalledWith({ action: 'ack' });
+    expect(port.postMessage).toHaveBeenCalledWith({ action: 'ack' });
     (service as any).runActions.get('run')('pause');
     expect(statuses.at(-1)).toBe('pausing');
-    worker.emit('message', { paused: true });
+    port.emit('message', { paused: true });
     await jest.advanceTimersByTimeAsync(10 * 60_000);
     expect(statuses.at(-1)).toBe('paused');
     (service as any).runActions.get('run')('resume');
     expect(statuses.at(-1)).toBe('running');
-    worker.emit('message', { result: { completed: true } });
+    port.emit('message', { result: { completed: true } });
     await expect(run).resolves.toEqual({ completed: true });
+    expect(port.close).toHaveBeenCalled();
+    expect(worker.terminate).not.toHaveBeenCalled();
+    await service.onModuleDestroy();
     expect(worker.terminate).toHaveBeenCalled();
     expect((service as any).runActions.has('run')).toBe(false);
   });

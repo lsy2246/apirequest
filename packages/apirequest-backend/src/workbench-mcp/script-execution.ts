@@ -1,9 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
-import type { CapacityService } from 'src/capacity/capacity.service';
+import { capacitySnapshot, type CapacityService } from 'src/capacity/capacity.service';
 import { object } from './contract';
 import { ExecutionQueue } from 'src/capacity/execution-queue';
 import { join } from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { WorkerPool } from 'src/capacity/worker-pool';
 import type {
   executeWorkbenchScript,
   prepareWorkbenchRequest,
@@ -12,45 +12,18 @@ import type {
 } from '@apirequest/runner';
 
 const workers = new ExecutionQueue();
+export const scriptPool = new WorkerPool(join(__dirname, 'script-execution.worker.js'));
 
 async function execute<R>(operation: 'prepare' | 'script', input: unknown, signal: AbortSignal, concurrency: number): Promise<R> {
   signal.throwIfAborted();
   const release = await workers.acquire(concurrency, signal);
   try {
-    signal.throwIfAborted();
-    return await runWorker<R>(operation, input, signal);
+    return await scriptPool.run<R>({ operation, input, capacity: capacitySnapshot() }, signal);
   } finally {
     release();
   }
 }
 
-async function runWorker<R>(operation: 'prepare' | 'script', input: unknown, signal: AbortSignal): Promise<R> {
-  const worker = new Worker(join(__dirname, 'script-execution.worker.js'), {
-    workerData: { operation, input },
-    env: {},
-    stdout: true,
-    stderr: true,
-  });
-  worker.stdout.resume();
-  worker.stderr.resume();
-  let abort = () => {};
-  try {
-    return await new Promise<R>((resolve, reject) => {
-      abort = () => reject(signal.reason);
-      signal.addEventListener('abort', abort, { once: true });
-      worker.once('message', ({ result, error }: { result: R; error?: string }) => {
-        if (error) reject(new Error(error));
-        else resolve(result);
-      });
-      worker.once('error', reject);
-      worker.once('exit', () => reject(new Error('Script worker stopped')));
-      if (signal.aborted) abort();
-    });
-  } finally {
-    signal.removeEventListener('abort', abort);
-    await worker.terminate();
-  }
-}
 export const prepareInWorker = (input: WorkbenchRequestInput, signal: AbortSignal, concurrency: number) =>
   execute<Awaited<ReturnType<typeof prepareWorkbenchRequest>>>('prepare', input, signal, concurrency);
 

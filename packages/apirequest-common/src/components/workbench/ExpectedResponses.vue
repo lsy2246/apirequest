@@ -16,28 +16,41 @@
       v-if="current"
       class="overflow-hidden rounded-md border border-divider"
     >
-      <div
+      <draggable
+        :model-value="tabs"
+        item-key="id"
+        :animation="150"
+        ghost-class="opacity-40"
+        direction="horizontal"
+        :delay="160"
+        :delay-on-touch-only="true"
+        :disabled="tabs.length < 2"
         class="flex gap-1 overflow-x-auto border-b border-dividerLight bg-primaryLight px-2"
+        @update:model-value="reorder"
       >
-        <button
-          v-for="key in keys"
-          :key="key"
-          type="button"
-          :aria-pressed="key === active"
-          class="shrink-0 border-b-2 px-3 py-2.5 font-medium"
-          :class="
-            key === active
-              ? 'border-accent text-accent'
-              : 'border-transparent text-secondary hover:text-secondaryDark'
-          "
-          @click="select(key)"
-        >
-          {{ request.responses[key].code ?? 200
-          }}<template v-if="request.responses[key].name.trim()">
-            · {{ request.responses[key].name }}</template
+        <template #item="{ element: { id: key }, index }">
+          <button
+            title="拖动排序，或按 Alt + 左右方向键移动。首项为默认示例。"
+            aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+            @keydown.alt.left.prevent="shift(index, -1)"
+            @keydown.alt.right.prevent="shift(index, 1)"
+            type="button"
+            :aria-pressed="key === active"
+            class="shrink-0 cursor-grab active:cursor-grabbing border-b-2 px-3 py-2.5 font-medium"
+            :class="
+              key === active
+                ? 'border-accent text-accent'
+                : 'border-transparent text-secondary hover:text-secondaryDark'
+            "
+            @click="select(key)"
           >
-        </button>
-      </div>
+            {{ request.responses[key].code ?? 200
+            }}<template v-if="request.responses[key].name.trim()">
+              · {{ request.responses[key].name }}</template
+            >
+          </button>
+        </template>
+      </draggable>
       <div class="flex flex-wrap items-center gap-2 p-3">
         <input
           ref="nameField"
@@ -159,14 +172,15 @@
           {{ t(part === "body" ? "response.body" : "response.headers") }}
         </button>
       </div>
+      <template v-if="panel === 'body'">
       <textarea
-        v-if="panel === 'body'"
         v-model="current.body"
         rows="7"
         spellcheck="false"
         :aria-label="t('response.body')"
         class="block w-full resize-y bg-primary p-3 font-mono text-sm leading-6 text-secondaryDark"
       />
+      </template>
       <div v-else class="p-3">
         <div
           v-for="(header, index) in current.headers"
@@ -204,14 +218,21 @@
   </section>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue"
+import type { ExampleIntent } from "~/helpers/tab/document"
+import { computed, nextTick, ref, watch } from "vue"
+import draggable from "vuedraggable-es"
+import { v4 as uuid } from "uuid"
 import { cloneDeep } from "lodash-es"
 import {
   HoppRESTResponseOriginalRequest,
   LATEST_RESPONSE_NAME,
+  namedExamples,
   ValidCodes,
   type HoppRESTRequest,
   type HoppRESTRequestResponse,
+  type HoppGQLRequest,
+  type HoppGQLRequestResponse,
+  HoppGQLResponseOriginalRequest,
 } from "@apirequest/data"
 import { statusCodes } from "~/helpers/utils/statusCodes"
 import findStatusGroup from "~/helpers/findStatusGroup"
@@ -232,15 +253,35 @@ import IconPlus from "~icons/lucide/plus"
 import IconCopy from "~icons/lucide/copy"
 import IconTrash from "~icons/lucide/trash-2"
 
+type Example = HoppRESTRequestResponse | HoppGQLRequestResponse
+const props = defineProps<{ exampleIntent?: ExampleIntent; modelValue: HoppRESTRequest | HoppGQLRequest }>()
+const emit = defineEmits<{ consumed: [] }>()
 const t = useI18n()
-const request = defineModel<HoppRESTRequest>({ required: true })
+const request = computed(() => props.modelValue)
 const parts = ["body", "headers"] as const
 const panel = ref<(typeof parts)[number]>("body")
-const keys = computed(() =>
-  Object.keys(request.value.responses).filter(
-    (name) => name !== LATEST_RESPONSE_NAME
-  )
-)
+const keys = computed(() => namedExamples<Example>(request.value.responses).map(([id]) => id))
+function original(value: Example["originalRequest"] | HoppRESTRequest | HoppGQLRequest) {
+  return "query" in value ? HoppGQLResponseOriginalRequest.parse(value) : HoppRESTResponseOriginalRequest.parse(value)
+}
+const tabs = computed(() => keys.value.map((id) => ({ id })))
+// 编辑排序只改变示例位置，保留来源标识，排除自动保存的最近响应。
+function reorder(ordered: { id: string }[]) {
+  const ids = new Set(keys.value)
+  if (ordered.length !== ids.size || !ordered.every(({ id }) => ids.delete(id))) return
+  selected.value = active.value
+  ordered.forEach(({ id }, position) => {
+    const example = request.value.responses[id]
+    example.position = position
+  })
+}
+function shift(index: number, delta: number) {
+  const ordered = [...tabs.value]
+  const to = index + delta
+  if (to < 0 || to >= ordered.length) return
+  ordered.splice(to, 0, ...ordered.splice(index, 1))
+  reorder(ordered)
+}
 const selected = ref("")
 const active = computed(() =>
   keys.value.includes(selected.value) ? selected.value : keys.value[0]
@@ -254,7 +295,21 @@ function select(key: string) {
   selected.value = key
   panel.value = "body"
 }
-async function add(source?: HoppRESTRequestResponse) {
+// 从目录进入时操作当前标签中的示例，所有改动随接口一起保存。
+watch(() => props.exampleIntent, intent => {
+  if (!intent) return
+  emit("consumed")
+  if (typeof intent !== "string" && intent.action === "add") return void add()
+  const key = typeof intent === "string" ? intent : intent.key
+  if (!keys.value.includes(key)) return
+  select(key)
+  if (typeof intent !== "string") {
+    if (intent.action === "copy") return void add(current.value)
+    remove()
+  }
+  nextTick(() => nameField.value?.focus())
+}, { immediate: true })
+async function add(source?: Example) {
   const responses = request.value.responses
   const base = source
     ? source.name + " " + t("workbench.response_copy")
@@ -264,14 +319,17 @@ async function add(source?: HoppRESTRequestResponse) {
   while (Object.hasOwn(responses, name)) name = base + " " + n++
   responses[name] = {
     name,
+    exampleID: uuid(),
     code: source?.code ?? 200,
     status: source?.status ?? "OK",
     headers: source
       ? cloneDeep(source.headers)
       : [{ key: "Content-Type", value: "application/json" }],
     body: source?.body ?? "{\n  \n}",
-    originalRequest: HoppRESTResponseOriginalRequest.parse(request.value),
-  }
+    ...(source && "operationName" in source ? { operationName: source.operationName, operationType: source.operationType } : {}),
+    originalRequest: original(source?.originalRequest ?? request.value),
+  } as Example
+  reorder(tabs.value)
   select(name)
   await nextTick()
   nameField.value?.select()
@@ -295,6 +353,8 @@ const displayName = computed({
       key = base + " " + n++
     response.name = name
     if (key === previous) return
+    // 示例首次重命名时保留原标识，已有用例和规则仍能找到它。
+    response.exampleID ??= previous
     request.value.responses = Object.fromEntries(
       Object.entries(responses).map(([id, item]) => [
         id === previous ? key : id,
@@ -327,6 +387,7 @@ function remove() {
   const index = keys.value.indexOf(active.value)
   delete request.value.responses[active.value]
   select(keys.value[index] ?? keys.value[index - 1] ?? "")
+  if (keys.value.length) reorder(tabs.value)
 }
 </script>
 

@@ -3,7 +3,6 @@ import { environmentsStore, getCurrentEnvironment } from "~/newstore/environment
 import { captureInitialEnvironmentState } from "~/helpers/RequestRunner";
 import { getService } from "~/modules/dioc";
 import { CurrentValueService } from "~/services/current-environment-value.service";
-import { SecretEnvironmentService } from "~/services/secret-environment.service";
 
 export function caseEnvironment(environmentID?: string | null) {
   if (environmentID === undefined) return getCurrentEnvironment()
@@ -19,25 +18,11 @@ export function caseEnvironmentState(environmentID?: string | null) {
   const state = cloneDeep(captureInitialEnvironmentState().initialEnvs)
   if (environmentID === undefined) return state
   const environment = caseEnvironment(environmentID)
-  const current = getService(CurrentValueService),
-    secret = getService(SecretEnvironmentService)
-  state.selected =
-    environment?.variables.map((variable, index) => {
-      const local = variable.secret
-        ? secret.getSecretEnvironmentVariableValue(environment.id, index)
-        : undefined
-      return {
-        ...variable,
-        initialValue: variable.secret
-          ? (local?.initialValue ?? variable.initialValue)
-          : variable.initialValue,
-        currentValue: variable.secret
-          ? (local?.value ?? "")
-          : (current.getEnvironmentVariableValue(environment.id, index) ??
-            variable.currentValue ??
-            ""),
-      }
-    }) ?? []
+  const current = getService(CurrentValueService)
+  state.selected = environment?.variables.map((variable, index) => ({
+    ...variable,
+    currentValue: current.getEnvironmentVariableValue(environment.id, index) ?? variable.currentValue,
+  })) ?? []
   state.temp = []
   return state
 }

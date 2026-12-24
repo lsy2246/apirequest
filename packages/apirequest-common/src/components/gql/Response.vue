@@ -160,7 +160,7 @@ import IconSave from "~icons/lucide/save"
 import { computed, reactive, ref, watch } from "vue"
 import { useVModel } from "@vueuse/core"
 import { useService } from "dioc/vue"
-import { makeGQLResponseExample } from "~/helpers/tab/saved-response"
+import { LATEST_RESPONSE_NAME, makeGQLResponseExample } from "~/helpers/tab/saved-response"
 import { useCodemirror } from "@composables/codemirror"
 import { useI18n } from "@composables/i18n"
 import { useToast } from "@composables/toast"
@@ -179,7 +179,7 @@ import {
 import { editRESTRequest } from "~/newstore/collections"
 import { HoppGQLRequestDocument } from "~/helpers/tab/document"
 
-import * as E from "fp-ts/Either"
+import type { ConsoleEntry } from "~/components/console/Panel.vue"
 const t = useI18n()
 const toast = useToast()
 const props = withDefaults(
@@ -224,8 +224,8 @@ const showConsoleTab = computed(
 )
 const consoleEntries = computed(() => {
   const entries = doc.value?.testResults?.consoleEntries ?? []
-  return entries.filter(({ type }) =>
-    ["log", "warn", "debug", "error", "info"].includes(type)
+  return entries.filter((entry): entry is ConsoleEntry =>
+    ["log", "warn", "debug", "error", "info"].includes(entry.type)
   )
 })
 // The Console tab unmounts when a run produces no console output — a stale
@@ -352,7 +352,7 @@ const responseName = ref("")
 const showSaveResponseName = ref(false)
 const hasSameNameResponse = computed(() => {
   if (!responseName.value || !doc.value) return false
-  return responseName.value in doc.value.request.responses
+  return Object.hasOwn(doc.value.request.responses, responseName.value.trim())
 })
 const onSaveAsExampleClick = () => {
   if (!doc.value) return
@@ -364,10 +364,12 @@ const onSaveAsExample = () => {
   const event = props.response[0]
   if (event.type !== "response") return
   const resName = responseName.value.trim()
-  const responseObj = makeGQLResponseExample(resName, doc.value.request, event)
+  if (!resName || resName === LATEST_RESPONSE_NAME) return
+  const responseObj = makeGQLResponseExample(resName, doc.value.sentRequest ?? doc.value.request, event)
   doc.value.request.responses = {
     ...doc.value.request.responses,
-    [resName]: responseObj,
+    // 同名更新沿用示例的发布选择和展示顺序。
+    [resName]: { ...doc.value.request.responses[resName], ...responseObj },
   }
   showSaveResponseName.value = false
   const saveCtx = doc.value.saveContext

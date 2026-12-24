@@ -8,7 +8,7 @@ import {
   type InputRequestSettings,
 } from "~/helpers/functional/request-settings"
 
-const STORE_NAMESPACE = "interceptors.native.v1"
+const STORE_NAMESPACE = "interceptors.native"
 const SETTINGS_KEY = "requestSettings"
 
 const defaultSettings: InputRequestSettings = {

@@ -1,26 +1,39 @@
 import { capacityLimit } from 'src/capacity/capacity.service';
-import { Worker } from 'node:worker_threads';
+import { WorkerPool } from 'src/capacity/worker-pool';
 import { IncomingMock, Step, parseMockRules } from './mock-engine';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 
 const scriptWorker = String.raw`
 const { parentPort, workerData } = require('node:worker_threads');
-(async()=>{
-  let runtime,context;
+const engine = require(workerData.module).getQuickJS();
+parentPort.on('message', async ({ input, port }) => {
+  let runtime, context, result;
   try {
-    const { getQuickJS }=require(workerData.module);
-    const engine=await getQuickJS();runtime=engine.newRuntime();
+    runtime = (await engine).newRuntime();
     runtime.setMemoryLimit(32*1024*1024);runtime.setMaxStackSize(512*1024);
-    const deadline=Date.now()+workerData.timeout;
+    const deadline=Date.now()+input.timeout;
     runtime.setInterruptHandler(()=>Date.now()>=deadline);
     context=runtime.newContext();
-    const result=context.evalCode('JSON.stringify((function(request){"use strict";\n'+workerData.code+'\n})('+JSON.stringify(workerData.request)+'))');
-    const value=context.unwrapResult(result);
-    try {const text=context.getString(value);if(text.length>1048576)throw new Error('Response exceeds 1 MiB');parentPort.postMessage({value:JSON.parse(text)});}finally{value.dispose();}
-  } catch(error) {parentPort.postMessage({error:String(error.message??error)});}
-  finally {context?.dispose();runtime?.dispose();}
-})();`;
+    const evaluation=context.evalCode('JSON.stringify((function(request){"use strict";\n'+input.code+'\n})('+JSON.stringify(input.request)+'))');
+    const value=context.unwrapResult(evaluation);
+    try {const text=context.getString(value);if(text.length>1048576)throw new Error('Response exceeds 1 MiB');result = JSON.parse(text);}finally{value.dispose();}
+  } catch(error) {
+    port.postMessage({ error: 'Mock script: ' + String(error.message ?? error) });
+    return;
+  } finally {
+    context?.dispose();
+    runtime?.dispose();
+  }
+  port.postMessage({ result });
+  port.close();
+});
+engine.then(() => parentPort.postMessage('ready'));`;
+export const mockScriptPool = new WorkerPool(scriptWorker, {
+  eval: true,
+  workerData: { module: require.resolve('quickjs-emscripten') },
+  resourceLimits: { maxOldGenerationSizeMb: 64 },
+});
 let activeScripts = 0;
 const scriptQueue: (() => void)[] = [];
 export async function runMockScript(
@@ -34,44 +47,18 @@ export async function runMockScript(
       throw new Error('Too many pending Mock scripts');
     await new Promise<void>((resolve) => scriptQueue.push(resolve));
   } else activeScripts++;
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error('Mock script timed out')),
+    timeoutMs + 3000,
+  );
   try {
-    return await new Promise((resolve, reject) => {
-      const worker = new Worker(scriptWorker, {
-        eval: true,
-        workerData: {
-          module: require.resolve('quickjs-emscripten'),
-          code,
-          request: { ...request, params },
-          timeout: timeoutMs,
-        },
-        resourceLimits: { maxOldGenerationSizeMb: 64 },
-      });
-      let settled = false;
-      const finish = (error?: Error, value?: unknown) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        void worker.terminate();
-        error ? reject(error) : resolve(value);
-      };
-      const timer = setTimeout(
-        () => finish(new Error('Mock script timed out')),
-        timeoutMs + 3000,
-      );
-      worker.once('message', (message) =>
-        finish(
-          message.error
-            ? new Error('Mock script: ' + message.error)
-            : undefined,
-          message.value,
-        ),
-      );
-      worker.once('error', finish);
-      worker.once('exit', (code) => {
-        if (code !== 0) finish(new Error('Mock script worker exited'));
-      });
-    });
+    return await mockScriptPool.run(
+      { code, request: { ...request, params }, timeout: timeoutMs },
+      controller.signal,
+    );
   } finally {
+    clearTimeout(timer);
     // 容量下调时等待在途任务释放名额，上调时一次唤醒可运行的排队任务。
     activeScripts--;
     while (scriptQueue.length && activeScripts < capacityLimit('mockScriptConcurrency')) {

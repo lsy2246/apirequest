@@ -5,14 +5,14 @@ const { chromium } = require("playwright")
 const assert = require("node:assert/strict")
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const url = "http://127.0.0.1:3171/v1/workbench-mcp/"
-let token, tokenId, browser, policy
+let server, tokenId, browser, policy, sequence = 0
 async function api(path, body) {
   const response = await fetch(url + path, {
     method: body ? "POST" : "GET",
     headers: {
       Origin: "http://127.0.0.1:3000",
       "Content-Type": "application/json",
-      ...(path === "tool" ? { Authorization: "Bearer " + token } : { "X-Workbench-Local": "1" }),
+      "X-Workbench-Local": "1",
     },
     body: JSON.stringify(body),
   })
@@ -21,7 +21,15 @@ async function api(path, body) {
   return result
 }
 async function tool(name, args) {
-  return api("tool", { name, arguments: args })
+  const response = await fetch(server.url, {
+    method: "POST", redirect: "error",
+    headers: { ...server.headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++sequence, method: "tools/call", params: { name, arguments: args } }),
+  })
+  if (!response.ok) throw Error(name + " HTTP " + response.status)
+  const { result, error } = await response.json()
+  if (error || result.isError) throw Error(error?.message ?? result.content[0].text)
+  return JSON.parse(result.content[0].text)
 }
 const run = async (action, params = {}) => {
   const response = await tool("workbench_execute", { action, params })
@@ -45,8 +53,9 @@ const poll = async (fn) => {
       (resource) => ({ resource, access: "full" })
     ),
   })
-  token = grant.mcpServers.apirequest.env.APIREQUEST_MCP_TOKEN
   tokenId = grant.token.id
+  server = grant.mcpServers.apirequest
+  assert.equal(server.url, process.env.MCP_TEST_BACKEND + "/mcp")
   await api("approval-policy", { required: false })
   browser = await chromium.launch({ channel: "chrome", headless: true })
   const page = await browser.newPage({ serviceWorkers: "block" })

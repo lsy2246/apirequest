@@ -22,7 +22,7 @@ vi.mock("../remote-collection-cache", () => ({
 vi.mock("../service-capacity", () => ({ readServiceCapacity: vi.fn().mockResolvedValue({ values: { workspaceReads: 0, rateWindowSeconds: 10 } }) }))
 
 const snapshot = (): RemoteCollectionIndex => ({
-  schemaVersion: 1, revision: "index-1",
+  revision: "index-1",
   collections: [
     { id: "root", parentID: null, title: "Root", type: "REST", data: { _ref_id: "root-ref", preRequestScript: "before()", shareCaseVariables: true, auth: { authType: "bearer", authActive: true, token: "inherited" } }, orderIndex: 0, updatedOn: "v1" },
     { id: "folder", parentID: "root", title: "Child", type: "REST", data: {}, orderIndex: 0, updatedOn: "v1" },

@@ -29,8 +29,9 @@
 <script setup lang="ts">
 import { useVModel } from "@vueuse/core"
 import { computed, ref } from "vue"
+import { v4 as uuid } from "uuid"
 import { HoppRequestDocument } from "~/helpers/tab/document"
-import { makeRESTResponseExample } from "~/helpers/tab/saved-response"
+import { LATEST_RESPONSE_NAME, makeRESTResponseExample } from "~/helpers/tab/saved-response"
 import { editRESTRequest } from "~/newstore/collections"
 import { useToast } from "@composables/toast"
 import { useI18n } from "@composables/i18n"
@@ -62,7 +63,7 @@ const showSaveResponseName = ref(false)
 
 const hasSameNameResponse = computed(() => {
   return responseName.value
-    ? responseName.value in doc.value.request.responses
+    ? Object.hasOwn(doc.value.request.responses, responseName.value.trim())
     : false
 })
 
@@ -84,7 +85,7 @@ const onSaveAsExample = () => {
     return
 
   const resName = responseName.value.trim()
-  if (!resName) return
+  if (!resName || resName === LATEST_RESPONSE_NAME) return
 
   try {
     if (!saveCtx || saveCtx.requestIndex === undefined) {
@@ -94,7 +95,13 @@ const onSaveAsExample = () => {
       ...doc.value.request,
       responses: {
         ...doc.value.request.responses,
-        [resName]: makeRESTResponseExample(resName, response),
+        // 同名更新保留说明和排序。只替换发送时的输入及对应响应。
+        [resName]: {
+          ...doc.value.request.responses[resName],
+          exampleID: doc.value.request.responses[resName]?.exampleID ??
+            (Object.hasOwn(doc.value.request.responses, resName) ? resName : uuid()),
+          ...makeRESTResponseExample(resName, response, doc.value.sentRequest ?? doc.value.request),
+        },
       },
     }
     editRESTRequest(saveCtx.folderPath, saveCtx.requestIndex, req)

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { watch } from "vue";
 
 type BinaryBody = {
   contentType: "application/octet-stream"
@@ -13,30 +12,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "update:modelValue", value: BinaryBody): void
 }>()
-
-// in the parent component,
-// there's a invalid assignment happening
-// when switching between different body types only the content type is reset, not the body
-// need to look into this
-// eg: body: some-json-value-user-entered, contentType: "application/json" -> change content type-> body: some-json-value-user-entered, contentType: "application/octet-stream"
-// this is not caught by the type system
-// but this behavior right now gives us persistence, which will prevent unwanted data loss
-// eg: when the user comes back to the json body, the value is still there
-// so to solve this, we need to consider this too.
-watch(
-  props.modelValue,
-  (val) => {
-    if (!(val.body instanceof File)) {
-      emit("update:modelValue", {
-        body: null,
-        contentType: "application/octet-stream",
-      })
-    }
-  },
-  {
-    immediate: true,
-  }
-)
 
 const handleFileChange = (e: Event) => {
   const target = e.target as HTMLInputElement

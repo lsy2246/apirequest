@@ -1714,7 +1714,7 @@ describe("AIChatService run/save mechanics", () => {
     it("counts a sent run that got an error status as ran", async () => {
       response = {
         ...(ok200 as object),
-        type: "failure",
+        type: "fail",
         statusCode: 500,
         statusText: "Internal Server Error",
       }

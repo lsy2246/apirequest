@@ -3,7 +3,6 @@ const fixture = vi.hoisted(() => ({
   current: {
     id: "debug",
     name: "Debug",
-    v: 2,
     variables: [
       {
         key: "host",
@@ -16,10 +15,9 @@ const fixture = vi.hoisted(() => ({
   selected: {
     id: "chosen",
     name: "Chosen",
-    v: 2,
     variables: [
       { key: "host", initialValue: "initial", currentValue: "", secret: false },
-      { key: "token", initialValue: "", currentValue: "", secret: true },
+      { key: "token", initialValue: "", currentValue: "", secret: false },
     ],
   },
 }))
@@ -46,16 +44,9 @@ vi.mock("~/helpers/RequestRunner", () => ({
 vi.mock("~/services/current-environment-value.service", () => ({
   CurrentValueService: class {},
 }))
-vi.mock("~/services/secret-environment.service", () => ({
-  SecretEnvironmentService: class {},
-}))
 vi.mock("~/modules/dioc", () => ({
   getService: () => ({
-    getEnvironmentVariableValue: () => "current",
-    getSecretEnvironmentVariableValue: () => ({
-      value: "secret-current",
-      initialValue: "secret-initial",
-    }),
+    getEnvironmentVariableValue: (_id: string, index: number) => index ? "token-current" : "current",
   }),
 }))
 import { caseEnvironmentState } from "../environments"
@@ -66,10 +57,10 @@ describe("case environment selection", () => {
     state.selected[0].currentValue = "changed"
     expect(fixture.current.variables[0].currentValue).toBe("debug")
   })
-  it("resolves current and secret values from a selected environment without switching debug state", () => {
+  it("resolves current values from a selected environment without switching debug state", () => {
     const state = caseEnvironmentState("chosen")
     expect(state.selected[0].currentValue).toBe("current")
-    expect(state.selected[1].currentValue).toBe("secret-current")
+    expect(state.selected[1].currentValue).toBe("token-current")
     expect(state.global).toHaveLength(1)
     expect(state.temp).toEqual([])
     expect(fixture.current.id).toBe("debug")

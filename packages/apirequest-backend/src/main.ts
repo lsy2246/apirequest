@@ -1,3 +1,4 @@
+import { isMcpEndpoint } from './workbench-mcp/mcp-endpoint';
 import { CapacityService } from './capacity/capacity.service';
 import { PrismaService } from './prisma/prisma.service';
 import {
@@ -72,6 +73,14 @@ export async function bootstrap() {
   warnIfExampleSecrets(configService);
 
   const localWorkspace = getLocalWorkspaceConfig(configService);
+  // JSON 地址在单站部署的 SPA 回退前交给公开文档控制器，沿用原有访问限制。
+  app.use((req, _res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const match = /^\/view\/([\w-]+)\.json(?:\/([\w-]+))?\/?$/.exec(req.path);
+      if (match) req.url = '/v1/published-docs/' + match[1] + '/' + (match[2] || 'latest') + '/export/json';
+    }
+    next();
+  });
   // 固定单人工作区，所有会话和写操作使用同一份来源边界。
   app.use((req, res, next) => {
     try {
@@ -79,7 +88,7 @@ export async function bootstrap() {
         isMockEndpoint(req.path) ||
         req.path.startsWith('/v1/published-docs/');
       const needsOrigin =
-        !['GET', 'HEAD', 'OPTIONS'].includes(req.method) ||
+        (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !isMcpEndpoint(req.path)) ||
         req.path.startsWith('/v1/auth/');
       assertLocalWorkspaceRequest(
         req,
@@ -180,6 +189,7 @@ export async function bootstrap() {
     if (
       !isMockEndpoint(req.path) &&
       !req.path.startsWith('/v1/published-docs/') &&
+      !isMcpEndpoint(req.path) &&
       !req.headers.authorization
     ) {
       const localRequest = req as Request & {
@@ -229,7 +239,7 @@ export async function bootstrap() {
       },
     });
     app.use((req, res, next) => {
-      const apiPath = isMockEndpoint(req.path) || /^\/(v1|graphql|health|assets)(\/|$)/.test(req.path);
+      const apiPath = isMcpEndpoint(req.path) || isMockEndpoint(req.path) || /^\/(v1|graphql|health|assets)(\/|$)/.test(req.path);
       if (req.method === 'GET' && !apiPath && req.accepts('html'))
         return res.set('Cache-Control', 'no-cache').sendFile(resolve(root, 'index.html'));
       next();

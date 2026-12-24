@@ -106,11 +106,19 @@
     <div class="flex min-w-0 flex-1 flex-col">
       <div
         v-if="updateUrlOnSelect && activeSectionId"
-        class="flex items-center border-b border-divider px-3 py-2 sm:px-6"
+        class="relative z-20 flex items-center border-b border-divider bg-primary px-3 py-2 sm:px-6"
       >
+        <PathEditor
+          v-if="editingPath"
+          :root="collectionData"
+          :current-path="pathText"
+          @cancel="editingPath = false"
+          @select="jumpToSection"
+        />
         <nav
+          v-else
           :aria-label="t('workbench_publications.current_path')"
-          class="min-w-0"
+          class="flex min-w-0 flex-1 items-center gap-2"
         >
           <ol
             class="flex items-center gap-2 overflow-hidden whitespace-nowrap text-xs text-secondaryLight"
@@ -130,12 +138,14 @@
               class="flex min-w-0 items-center gap-2"
             >
               <IconChevronRight class="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span
+              <button
                 v-if="index === activePath.length - 1"
+                type="button"
                 aria-current="page"
-                class="truncate font-medium text-secondaryDark"
-                :title="entry.name"
-                >{{ entry.name }}</span
+                class="truncate font-medium text-secondaryDark hover:text-accent"
+                :title="pathText"
+                @click="editingPath = true"
+                >{{ entry.name }}</button
               >
               <button
                 v-else
@@ -148,6 +158,16 @@
               </button>
             </li>
           </ol>
+          <button
+            v-if="activePath.length"
+            type="button"
+            class="flex min-w-4 flex-1 justify-end text-secondaryLight hover:text-accent"
+            :aria-label="t('workbench.request_path')"
+            :title="t('workbench.request_path')"
+            @click="editingPath = true"
+          >
+            <IconPencil class="h-4 w-4" />
+          </button>
         </nav>
       </div>
 
@@ -201,15 +221,16 @@
               <CollectionsDocumentationRequestPreview
                 v-if="item.type === 'request'"
                 :request="item.item as DocRequest"
+                :request-i-d="item.id"
                 :documentation-description="
                   getRequestDescription(item.item as DocRequest)
                 "
                 :collection-i-d="collectionData.id"
                 :inherited-properties="getInheritedProperties(item)"
                 :read-only="true"
+                :public-page="updateUrlOnSelect"
                 :eager-code-sample="updateUrlOnSelect"
                 :environment-variables="environmentVariables"
-                :variable-overrides="item.variableOverrides"
               />
             </div>
           </div>
@@ -226,12 +247,13 @@ import type {
   HoppCollection,
   HoppGQLRequest,
   HoppRESTRequest,
-  PublicationVariableOverride,
 } from "@apirequest/data"
 import type { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
 import { useRouter, useRoute } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import IconChevronRight from "~icons/lucide/chevron-right"
+import IconPencil from "~icons/lucide/pencil"
+import PathEditor from "./PathEditor.vue"
 import DirectoryFilter from "./DirectoryFilter.vue"
 import IconSearch from "~icons/lucide/search"
 import IconX from "~icons/lucide/x"
@@ -248,7 +270,6 @@ type DocumentationItem = {
   type: "folder" | "request"
   item: HoppCollection | DocRequest
   inheritedProperties: HoppInheritedProperty
-  variableOverrides?: PublicationVariableOverride[]
 }
 
 const getRequestDescription = (req: DocRequest): string => req.description || ""
@@ -335,6 +356,22 @@ const activePath = computed<PathEntry[]>(() => {
 const selectedItem = computed(() =>
   props.allItems.find(({ id }) => id === activeSectionId.value)
 )
+
+const editingPath = ref(false)
+const pathText = computed(() => activePath.value.map(({ name }) => name).join("/"))
+watch(() => route.fullPath, () => { editingPath.value = false })
+
+const jumpTarget = ref<string>()
+function jumpToSection(id: string) {
+  editingPath.value = false
+  jumpTarget.value = id
+  selectSection(id)
+}
+watch([jumpTarget, activeSectionId, routeSectionId], ([id, active, routeId]) => {
+  if (!id || routeId !== id || active !== id) return
+  jumpTarget.value = undefined
+  void locateSection()
+}, { flush: "post" })
 
 const search = ref("")
 const selection = ref<Set<string>>()

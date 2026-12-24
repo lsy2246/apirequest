@@ -1,3 +1,4 @@
+import { automationSelection } from './automation-selection';
 import { requestPayload } from 'src/request-payload';
 import { workbenchEvents } from '../workbench-events';
 import {
@@ -7,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import * as E from 'fp-ts/Either';
-import { mcpHasPermission, type McpPermission, EnvironmentVariable, GlobalEnvironment, HoppGQLRequest, HoppRESTRequest } from '@apirequest/data';
+import { type AutomationTarget, emptyAutomationPlan, mcpHasPermission, type McpPermission, EnvironmentVariable, GlobalEnvironment, HoppGQLRequest, HoppRESTRequest } from '@apirequest/data';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { UserCollectionService } from 'src/user-collection/user-collection.service';
 import { UserRequestService } from 'src/user-request/user-request.service';
@@ -63,6 +64,16 @@ export class McpDomainService {
       revision: row.revision,
     };
   }
+  private async expandPlans(uid: string, items: AutomationTarget[]) {
+    const plans = items.filter(({ config }) => {
+      const follow = config?.followSelection;
+      return config?.selectedCaseIDs && config.selectedRequestIDs &&
+        follow && (follow.folderIDs.length || follow.requestIDs.length);
+    });
+    if (!plans.length) return;
+    const resolve = await automationSelection(this.prisma, uid);
+    for (const plan of plans) plan.config = resolve(plan.config);
+  }
   // Expand relations for tool reads only, keeping them out of write baselines.
   private relations(kind: Entity, uid: string, grants?: readonly McpPermission[]) {
     if (!grants) return {};
@@ -85,8 +96,10 @@ export class McpDomainService {
         take: limit + 1,
         skip: offset,
       });
+      const items = rows.slice(0, limit).map((row) => this.decode(row));
+      if (kind === 'automation') await this.expandPlans(uid, items);
       return {
-        items: rows.slice(0, limit).map((row) => this.decode(row)),
+        items,
         nextOffset: rows.length > limit ? offset + limit : null,
       };
     }
@@ -108,14 +121,7 @@ export class McpDomainService {
       collection: ['id', 'title', 'parentID', 'type'],
       request: ['id', 'title', 'collectionID', 'type'],
       environment: ['id', 'name', 'isGlobal'],
-      documentation: [
-        'id',
-        'title',
-        'version',
-        'slug',
-        'autoSync',
-        'collectionID',
-      ],
+      documentation: ['id', 'title', 'slug', 'collectionID', 'environmentID'],
     };
     return Object.fromEntries(keys[kind].map((key) => [key, row[key]]));
   }
@@ -140,7 +146,9 @@ export class McpDomainService {
         where: { id, ownerUid: uid, kind },
       });
       if (!row) throw new NotFoundException('Configuration not found');
-      return this.decode(row);
+      const item = this.decode(row);
+      if (kind === 'automation') await this.expandPlans(uid, [item]);
+      return item;
     }
     const row = await this.delegate(kind).findFirst({
       ...this.relations(kind, uid, grants),
@@ -205,7 +213,9 @@ export class McpDomainService {
       change.operation === 'update' &&
       ['type', 'parentID', 'collectionID', 'isGlobal'].some(
         (key) =>
-          change.data[key] !== undefined && change.data[key] !== before[key],
+          change.data[key] !== undefined && change.data[key] !== before[key] &&
+          !(key === 'collectionID' && change.entity === 'automation' &&
+            emptyAutomationPlan(before) && !before.collectionID),
       )
     )
       throw new BadRequestException(
@@ -248,13 +258,6 @@ export class McpDomainService {
       const parsed = schema.safeParse(result.variables ?? (result.isGlobal ? { variables: [] } : []));
       if (!parsed.success) throw new BadRequestException('Invalid environment variables');
       result.variables = parsed.data;
-    }
-    if (change.entity === 'documentation') {
-      result.version ??= 'CURRENT';
-      result.autoSync ??= true;
-      result.metadata ??= {};
-      if (!/^[\w.-]+$/.test(result.version))
-        throw new BadRequestException('Invalid document version');
     }
     if (change.entity === 'websocket') {
       if (typeof result.url !== 'string')
@@ -335,6 +338,10 @@ export class McpDomainService {
         return this.prisma.workbenchConfig
           .delete({ where: { id } })
           .then(() => ({ deleted: true, id }));
+      if (change.entity === 'automation' && data.config?.selectedCaseIDs) {
+        const resolve = await automationSelection(this.prisma, uid);
+        data = { ...data, config: resolve(data.config, true) };
+      }
       const value = encrypt(JSON.stringify(data));
       const row =
         change.operation === 'create'
@@ -419,7 +426,6 @@ export class McpDomainService {
                   ...data,
                   workspaceType: WorkspaceType.USER,
                   workspaceID: uid,
-                  metadata: JSON.stringify(data.metadata),
                 },
                 serviceUser,
               )
@@ -428,10 +434,7 @@ export class McpDomainService {
                   id,
                   {
                     title: data.title,
-                    version: data.version,
-                    autoSync: data.autoSync,
                     environmentID: data.environmentID,
-                    metadata: JSON.stringify(data.metadata),
                   },
                   serviceUser,
                 )

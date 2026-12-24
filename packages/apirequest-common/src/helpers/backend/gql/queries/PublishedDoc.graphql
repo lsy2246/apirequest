@@ -2,8 +2,6 @@ query PublishedDoc($id: ID!) {
   publishedDoc(id: $id) {
     id
     title
-    version
-    autoSync
     url
     metadata
     environmentName

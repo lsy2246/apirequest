@@ -97,3 +97,25 @@ it("collapses and re-expands filtered results", async () => {
   await nextTick()
   expect(rows()).toBeGreaterThan(1)
 })
+
+it("shows an already followed folder as checked before browsing and allows deselection", async () => {
+  const selected = ref(["gpt-normal", "gpt-error", "claude-normal"])
+  const target = document.createElement("div")
+  document.body.append(target)
+  app = createApp(defineComponent({
+    setup: () => () => h(AutomationCaseSelector, {
+      collections, cases, remote: true, planEditor: true, modelValue: selected.value,
+      followSelection: { folderIDs: ["root"], requestIDs: ["gpt", "claude"] },
+      "onUpdate:modelValue": (ids: string[]) => (selected.value = ids),
+    }),
+  }))
+  app.mount(target)
+  const folder = target.querySelector<HTMLInputElement>('[data-node-key="folder:root"]')!
+  expect(folder.checked).toBe(true)
+  expect(target.querySelector('[title="automation_cases.help"]')).not.toBeNull()
+  folder.click()
+  await nextTick()
+  expect(selected.value).toEqual([])
+  expect(folder.checked).toBe(false)
+  expect(target.querySelector('[title="automation_cases.help"]')).toBeNull()
+})

@@ -136,7 +136,7 @@ describe("workbench shared transport", () => {
     )
     stream.enqueue(
       new TextEncoder().encode(
-        `data: ${JSON.stringify({ schemaVersion: 1, source: "capture", epoch: "a", seq: 0, topic: "capture", kind: "resync" })}\n\n`
+        `data: ${JSON.stringify({ source: "capture", epoch: "a", seq: 0, topic: "capture", kind: "resync" })}\n\n`
       )
     )
     await vi.waitFor(() => expect(a).toHaveBeenCalledTimes(2))
@@ -168,7 +168,7 @@ describe("workbench shared transport", () => {
           start(controller) {
             options.signal.addEventListener("abort", () => controller.error(new Error("aborted")), { once: true })
             controller.enqueue(new TextEncoder().encode(
-              `data: ${JSON.stringify({ schemaVersion: 1, source: "capture", epoch: "a", seq: 0, topic: "*", kind: "resync" })}\n\n`
+              `data: ${JSON.stringify({ source: "capture", epoch: "a", seq: 0, topic: "*", kind: "resync" })}\n\n`
             ))
           },
         }),

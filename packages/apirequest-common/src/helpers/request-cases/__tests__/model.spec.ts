@@ -68,24 +68,14 @@ describe("request case model", () => {
     }
   })
 
-  it("migrates legacy variables/status without enabling previously skipped scripts", () => {
+  it("uses the same script and assertion defaults for new cases and API input", () => {
+    const entry = newRequestCase()
     const map = CaseMapSchema.parse({
-      request: [
-        {
-          id: "old",
-          name: "Legacy",
-          variables: { id: "1" },
-          expectedStatus: 401,
-        },
-      ],
+      request: [{ id: entry.id, name: entry.name, variables: {} }],
     })
-    expect(map.request[0].scripts).toBe("disabled")
-    expect(map.request[0].assertions[0]).toMatchObject({
-      target: "status",
-      expected: "401",
-    })
-    expect(map.request[0].overrides.headers).toEqual([])
-    expect(newRequestCase().scripts).toBe("inherit")
+    expect(map.request[0]).toEqual(entry)
+    expect(entry.scripts).toBe("inherit")
+    expect(entry.assertions[0].expected).toBe("200")
   })
   it("overrides inputs and removes inherited/inline fields without mutating the API", () => {
     const base = getDefaultRESTRequest()

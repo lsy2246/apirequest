@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-1 flex-col">
     <div
-      class="sticky z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4"
+      class="kv-tools sticky z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4"
       :class="[
         isCollectionProperty
           ? 'top-propertiesPrimaryStickyFold'
@@ -68,6 +68,7 @@
       >
         <template #item="{ element: header, index }">
           <HttpKeyValue
+            :class="{ 'design-row': fieldOwner }"
             v-model:name="header.key"
             v-model:value="header.value"
             v-model:description="header.description"
@@ -220,6 +221,10 @@
 </template>
 
 <script setup lang="ts">
+import { inject } from "vue"
+import { fieldOwnerKey } from "../workbench/reference/owner"
+const fieldOwner = inject(fieldOwnerKey, undefined)
+
 import { useCodemirror } from "@composables/codemirror";
 import { useI18n } from "@composables/i18n";
 import { useColorMode } from "@composables/theming";
@@ -540,7 +545,7 @@ const getInspectorResult = (results: InspectorResult[], index: number) => {
 // 自动头与可编辑头使用同一列宽，长值只在单元格内滚动，避免挤走右侧操作。
 .headers-table {
   min-width: 0;
-  :deep(.draggable-content) {
+  :deep(.draggable-content:not(.design-row)) {
     display: grid;
     grid-template-columns:
       2rem minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 0.7fr)

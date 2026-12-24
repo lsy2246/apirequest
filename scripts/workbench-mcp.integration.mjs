@@ -1,12 +1,10 @@
 // 仅针对显式指定的隔离本地测试后端；不连接默认预览实例，也不调用真实上游。
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
 const base = process.env.MCP_TEST_BACKEND
 if (!/^http:\/\/(?:127\.0\.0\.1|localhost):317[12]$/.test(base ?? '')) throw new Error('Set MCP_TEST_BACKEND to the isolated loopback test backend on port 3171 or 3172')
 const headers = { Origin: base.includes('localhost') ? 'http://localhost:3001' : 'http://127.0.0.1:3000', 'Content-Type': 'application/json', 'X-Workbench-Local': '1' }
-let token = '',tokenId='', child, count = 0
+let tokenId='', count = 0
 const check = (value, message) => { assert.ok(value, message); count++ }
 const http = async (path, body, extra = {}) => {
  const response = await fetch(`${base}/v1/${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { ...headers, ...extra }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
@@ -18,19 +16,30 @@ try {
  const enabled = await http('workbench-mcp/tokens',{name:"MCP isolated transport",permissions})
  check(enabled.response.ok && enabled.data.token, 'isolated MCP token created')
  tokenId=enabled.data.token.id
- token = enabled.data.mcpServers.apirequest.env.APIREQUEST_MCP_TOKEN
- check((await http('workbench-mcp/tool', { name: 'workbench_help' })).response.status === 401, 'local workspace cannot replace MCP token')
- check((await http('workbench-mcp/tokens', { name:'denied',permissions }, { Authorization: `Bearer ${token}` })).response.status === 401, 'MCP token cannot administer access')
- check((await http('workbench-mcp/tool', { name: 'workbench_help' }, { Origin: 'https://untrusted.example', Authorization: `Bearer ${token}` })).response.status === 403, 'wrong origin rejected')
- child = spawn(process.execPath, [fileURLToPath(new URL('./workbench-mcp.mjs', import.meta.url))], { env: { ...process.env, APIREQUEST_BACKEND: base, APIREQUEST_MCP_TOKEN: token, APIREQUEST_ORIGIN: headers.Origin }, stdio: ['pipe', 'pipe', 'pipe'] })
- let buffer = '', sequence = 0
- const pending = new Map()
- child.stdout.setEncoding('utf8')
- child.stdout.on('data', data => { buffer += data; let end; while ((end = buffer.indexOf('\n')) >= 0) { const message = JSON.parse(buffer.slice(0,end));buffer=buffer.slice(end+1);pending.get(message.id)?.(message);pending.delete(message.id) } })
- const rpc = (method, params = {}) => new Promise((resolve,reject) => { const id=++sequence; const timer=setTimeout(()=>reject(new Error(`MCP timeout: ${method}`)),15000);pending.set(id,msg=>{clearTimeout(timer);msg.error?reject(new Error(msg.error.message)):resolve(msg.result)});child.stdin.write(JSON.stringify({ jsonrpc:'2.0', id, method, params })+'\n') })
+ const copied = await http('workbench-mcp/tokens/'+tokenId+'/copy',{})
+ const server = copied.data.mcpServers.apirequest
+ check(server.headers.Authorization === enabled.data.mcpServers.apirequest.headers.Authorization, 'copied credentials match the new token')
+ check(server.url === base + '/mcp', 'copy points at the isolated backend')
+ check((await http('workbench-mcp/tokens', { name:'denied',permissions }, server.headers)).response.status === 401, 'MCP token cannot administer access')
+ let sequence = 0
+ const post = (method, params = {}, extra = server.headers) => fetch(server.url, {
+   method:'POST', redirect:'error', signal:AbortSignal.timeout(15000),
+   headers: { 'Content-Type':'application/json', Accept:'application/json, text/event-stream', ...extra },
+   body:JSON.stringify({ jsonrpc:'2.0', id:method.startsWith('notifications/') ? undefined : ++sequence, method, params }),
+ })
+ check((await fetch(base + '/v1/workbench-mcp/tokens', { method: 'POST', headers: { 'X-Workbench-Local': '1' } })).status === 403, 'owner writes still require an origin')
+ check((await post('ping', {}, {})).status === 401, 'local workspace cannot replace MCP token')
+ check((await post('ping', {}, { ...server.headers, Origin:'https://untrusted.example' })).status === 403, 'wrong origin rejected')
+ const rpc = async (method, params) => {
+   const response = await post(method, params)
+   if (!response.ok) throw Error(method + ' HTTP ' + response.status)
+   const msg = await response.json()
+   if (msg.error) throw Error(msg.error.message)
+   return msg.result
+ }
  const init = await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name:'local-integration',version:'1' } })
  check(init.capabilities.tools && init.instructions.includes('cannot approve'), 'MCP initialization describes approval boundary')
- child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n')
+ check((await post('notifications/initialized')).status === 202, 'notification accepted')
  check((await rpc('tools/list')).tools.some(tool => tool.name === 'workbench_execute'), 'self-describing MCP tool discovery')
  const call = async (name, args={}, error=false) => { const value=await rpc('tools/call',{name,arguments:args}); if (!error && value.isError) throw Error(name+" "+value.content[0].text); if (!error) check(!value.isError, `tool succeeded: ${name}`);return error?value:JSON.parse(value.content[0].text) }
  check((await call('workbench_help')).entities.length === 8, 'all configuration domains documented')
@@ -44,7 +53,7 @@ try {
  check((await call('workbench_list',{entity:'collection'})).items.length===baseline,'proposal does not mutate before approval')
  const duplicate=await call('workbench_propose_change',proposal.change)
  check(duplicate.id===proposal.id,'transport retry is idempotent')
- check((await http(`workbench-mcp/proposals/${proposal.id}/decision`,{approve:true},{Authorization:`Bearer ${token}`})).response.status===401,'MCP token cannot approve')
+ check((await http(`workbench-mcp/proposals/${proposal.id}/decision`,{approve:true},server.headers)).response.status===401,'MCP token cannot approve')
  const collection=await apply(proposal)
  check((await decide(proposal)).response.status===409,'approval cannot replay')
  const request=await apply(await propose('request','create',{title:'本地 HTTP',collectionID:collection,type:'REST',request:{endpoint:'http://127.0.0.1:3188/api/echo',method:'POST',headers:[{key:'Authorization',value:'Bearer mcp-only-test-secret',active:true,description:''}],body:{contentType:'application/json',body:'{"check":true}'}}}))
@@ -66,13 +75,13 @@ try {
  const mock=await apply(await propose('mock','create',{name:'MCP Test Mock',kind:'collection'}))
  await apply(await propose('mock','update',{isActive:false},mock))
  check((await get('mock',mock)).data.isActive===false,'inactive Mock creation uses actual server settings')
- const doc=await apply(await propose('documentation','create',{title:'MCP 文档',collectionID:collection,version:'CURRENT',autoSync:true,metadata:{}}))
+ const doc=await apply(await propose('documentation','create',{title:'MCP 文档',collectionID:collection}))
  await apply(await propose('documentation','update',{title:'MCP 文档更新'},doc))
  check((await get('documentation',doc)).data.title==='MCP 文档更新','documentation update is persisted')
  // 覆盖关闭审批后的策略边界、已排队变更和幂等重试。
  const queued = await propose('request','update',{title:'等待手工审批'},request)
  const policyPath = 'workbench-mcp/approval-policy'
- check((await http(policyPath,{required:false},{Authorization:`Bearer ${token}`})).response.status===401,'MCP token cannot change the approval policy')
+ check((await http(policyPath,{required:false},server.headers)).response.status===401,'MCP token cannot change the approval policy')
  check((await http(policyPath,{required:false})).data.approvalRequired===false,'owner can allow automatic changes')
  check((await call('workbench_change_status',{proposalID:queued.id})).status==='pending','existing proposals remain pending')
  const mockAction=async(action,data)=>{
@@ -156,10 +165,9 @@ try {
  const pendingProposal=await propose('environment','create',{name:'撤销后不应执行'})
  await http('workbench-mcp/tokens/'+tokenId+'/delete',{})
  check((await decide(pendingProposal)).response.status===409,'revoking access invalidates pending proposals')
- check((await call('workbench_help',{},true)).isError,'revoked token is rejected')
- console.log(JSON.stringify({status:'passed',assertions:count,transport:'MCP stdio 2025-11-25',domains:8,backend:base},null,2))
+ check((await post('tools/list')).status === 401,'revoked token is rejected')
+ console.log(JSON.stringify({status:'passed',assertions:count,transport:'MCP Streamable HTTP 2025-11-25',domains:8,backend:base},null,2))
 } finally {
- if (token) await http('workbench-mcp/approval-policy',{required:true}).catch(()=>{})
- if (token) await http('workbench-mcp/tokens/'+tokenId+'/delete',{}).catch(()=>{})
- if(child && child.exitCode===null) { child.kill('SIGTERM');await new Promise(resolve=>{child.once('exit',resolve);setTimeout(()=>{child.kill('SIGKILL');resolve()},1500).unref()}) }
+ if (tokenId) await http('workbench-mcp/approval-policy',{required:true}).catch(()=>{})
+ if (tokenId) await http('workbench-mcp/tokens/'+tokenId+'/delete',{}).catch(()=>{})
 }

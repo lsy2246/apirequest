@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-1 flex-col">
     <div
-      class="sticky top-upperMobileSecondaryStickyFold z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4 sm:top-upperSecondaryStickyFold"
+      class="kv-tools sticky top-upperMobileSecondaryStickyFold z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4 sm:top-upperSecondaryStickyFold"
     >
       <label class="truncate font-semibold text-secondaryLight">
         {{ t("request.parameter_list") }}
@@ -57,6 +57,7 @@
       >
         <template #item="{ element: param, index }">
           <HttpKeyValue
+            :class="{ 'design-row': fieldOwner }"
             v-model:name="param.key"
             v-model:value="param.value"
             v-model:description="param.description"
@@ -97,6 +98,10 @@
 </template>
 
 <script setup lang="ts">
+import { inject } from "vue"
+import { fieldOwnerKey } from "../workbench/reference/owner"
+const fieldOwner = inject(fieldOwnerKey, undefined)
+
 import IconTrash2 from "~icons/lucide/trash-2";
 import IconEdit from "~icons/lucide/edit";
 import IconPlus from "~icons/lucide/plus";

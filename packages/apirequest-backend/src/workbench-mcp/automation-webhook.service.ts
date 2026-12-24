@@ -105,7 +105,6 @@ export function automationWebhookPayload(
   reportURL.searchParams.set('report', report.id);
   const payload: Record<string, unknown> = {
     event: 'automation.completed',
-    version: 1,
     id: report.id,
     name: report.name,
     createdAt: report.createdAt,

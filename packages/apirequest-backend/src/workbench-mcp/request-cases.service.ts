@@ -1,3 +1,5 @@
+import { automationDeletion, publishDeletion } from './automation-deletion';
+import type { AutomationDeletionTarget } from '@apirequest/data';
 import {
   BadRequestException,
   ConflictException,
@@ -56,9 +58,13 @@ export class WorkbenchRequestCasesService {
     return (await this.batchSnapshot(ownerUid, rawIDs)).cases;
   }
 
-  async batchSnapshot(ownerUid: string, rawIDs: unknown) {
+  async batchSnapshot(
+    ownerUid: string,
+    rawIDs: unknown,
+    tx: Prisma.TransactionClient = this.prisma,
+  ) {
     const ids = this.ids(rawIDs);
-    const rows = await this.prisma.workbenchRequestCases.findMany({
+    const rows = await tx.workbenchRequestCases.findMany({
       where: { ownerUid, requestID: { in: ids } },
     });
     return {
@@ -124,12 +130,17 @@ export class WorkbenchRequestCasesService {
         let folderIDs = [scope.collectionID];
         if (scope.recursive) {
           catalogIndex = await this.workspaceIndex.index(ownerUid, true);
-          folderIDs = this.subtreeIDs(catalogIndex.collections, scope.collectionID);
+          folderIDs = this.subtreeIDs(
+            catalogIndex.collections,
+            scope.collectionID,
+          );
         }
         const requests = await this.prisma.userRequestSummary.findMany({
           where: {
             userUid: ownerUid,
-            collectionID: scope.recursive ? { in: folderIDs } : scope.collectionID,
+            collectionID: scope.recursive
+              ? { in: folderIDs }
+              : scope.collectionID,
             gql: false,
           },
           select: { id: true },
@@ -214,6 +225,19 @@ export class WorkbenchRequestCasesService {
     return [...visited];
   }
 
+  async deletionImpact(ownerUid: string, target: AutomationDeletionTarget) {
+    const valid = (id: unknown) =>
+      typeof id === 'string' && !!id && id.length <= 200;
+    if (
+      !target ||
+      !valid(target.id) ||
+      !['request', 'collection', 'case'].includes(target.kind) ||
+      (target.kind === 'case' && !valid(target.requestID))
+    )
+      throw new BadRequestException('Invalid deletion target');
+    return automationDeletion(this.prisma, ownerUid, target, false);
+  }
+
   async replace(ownerUid: string, requestID: string, body: unknown) {
     if (!body || typeof body !== 'object' || Array.isArray(body))
       throw new BadRequestException('Invalid cases');
@@ -249,12 +273,26 @@ export class WorkbenchRequestCasesService {
         throw error;
       }
     } else {
-      const updated = await this.prisma.workbenchRequestCases.updateMany({
-        where: { requestID, ownerUid, revision },
-        data: { value, summary, revision: { increment: 1 } },
+      const impact = await this.prisma.$transaction(async (tx) => {
+        const impact = await automationDeletion(
+          tx,
+          ownerUid,
+          {
+            kind: 'cases',
+            requestID,
+            keep: new Set(summary.map((entry) => entry.id)),
+          },
+          true,
+        );
+        const updated = await tx.workbenchRequestCases.updateMany({
+          where: { requestID, ownerUid, revision },
+          data: { value, summary, revision: { increment: 1 } },
+        });
+        if (!updated.count)
+          throw new ConflictException('Cases changed; reopen and try again');
+        return impact;
       });
-      if (!updated.count)
-        throw new ConflictException('Cases changed; reopen and try again');
+      if (impact.plans) publishDeletion(ownerUid);
     }
     workbenchEvents.publish(ownerUid, 'request-cases', requestID);
     return { requestID, revision: revision + 1, cases: parsed.data };

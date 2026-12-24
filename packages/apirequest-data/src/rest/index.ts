@@ -1,3 +1,4 @@
+import { Reference } from "../reference"
 import * as Eq from "fp-ts/Eq"
 import * as S from "fp-ts/string"
 import cloneDeep from "lodash/cloneDeep"
@@ -31,9 +32,8 @@ export const HoppRESTRequest = z.object({
   testScript: z.string(),
   body: HoppRESTReqBody,
   requestVariables: HoppRESTRequestVariables,
+  documentation: Reference.optional(),
   responses: HoppRESTRequestResponses,
-  designEnvironmentID: z.string().optional(),
-  designVariables: z.record(z.string()).optional(),
   description: z.string().nullable(),
   curlOptions: HoppRESTCurlOptions.optional(),
   queryEncoding: z.boolean().optional(),
@@ -61,9 +61,8 @@ const HoppRESTRequestEq = Eq.struct<HoppRESTRequest>({
     (arr) => arr.filter((v: any) => v.key !== "" && v.value !== ""),
     lodashIsEqualEq
   ),
+  documentation: lodashIsEqualEq,
   responses: lodashIsEqualEq,
-  designEnvironmentID: undefinedEq(S.Eq),
-  designVariables: lodashIsEqualEq,
   curlOptions: lodashIsEqualEq,
   queryEncoding: lodashIsEqualEq,
   _ref_id: undefinedEq(S.Eq),

@@ -433,3 +433,15 @@ it("shows deletion progress immediately and preserves the plan on failure", asyn
   expect(target.textContent).toContain("workbench_schedule.dimension_gateway")
   expect(target.textContent).toContain("network failed")
 })
+
+it("keeps an empty plan editable but disables running it", async () => {
+  const empty = { ...plan, config: { ...plan.config, selectedRequestIDs: [] } }
+  const target = mountPlans({ initialData: { plans: [empty], schedules: [] } })
+  expect(target.textContent).toContain("workbench_schedule.needs_setup")
+  const buttons = Array.from(target.querySelectorAll("button"))
+  const run = buttons.find(item => item.textContent === "test.run")!
+  expect(run.disabled).toBe(true)
+  run.click()
+  expect(mocks.api).not.toHaveBeenCalled()
+  expect(buttons.find(item => item.textContent === "workbench_schedule.settings")?.disabled).toBe(false)
+})

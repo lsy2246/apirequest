@@ -42,7 +42,7 @@
             interactive
             trigger="click"
             theme="popover"
-            :on-shown="() => saveTippyActions.focus()"
+            :on-shown="() => saveTippyActions?.focus()"
           >
             <HoppButtonSecondary
               v-tippy="{ theme: 'tooltip' }"
@@ -94,6 +94,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestForSave } from "~/helpers/tab/request-inheritance"
 import { platform } from "~/platform";
 import { useI18n } from "@composables/i18n";
 import { useToast } from "@composables/toast";
@@ -109,7 +110,6 @@ import { HoppGQLAuth, HoppGQLRequest } from "@apirequest/data";
 import { HoppTab } from "~/services/tab";
 import { HoppGQLRequestDocument } from "~/helpers/tab/document";
 import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
-import { requestWithLatestGQLResponse } from "~/helpers/tab/saved-response";
 import { editRESTRequest } from "~/newstore/collections";
 
 import IconSave from "~icons/lucide/save";
@@ -138,10 +138,14 @@ const connected = computed(() => tabCtx.value.state === "CONNECTED")
 // disconnect to retarget the tab. Keeping it read-only here is why there's no
 // "URL edited mid-connection" reconnect logic: that state isn't reachable.
 const connecting = computed(() => tabCtx.value.state === "CONNECTING")
+const active = computed(() => {
+  const doc = tab.value.document
+  return doc.requestModePreference === "design" ? doc.request : doc.debugRequest ?? doc.request
+})
 const url = computed({
-  get: () => tab.value.document.request.url,
+  get: () => active.value.url,
   set: (value) => {
-    tab.value.document.request.url = value
+    active.value.url = value
   },
 })
 const urlResults = inspectionService.getResultViewFor(
@@ -166,7 +170,7 @@ const saveRequest = async () => {
     return
   }
   if (saveCtx.originLocation === "user-collection") {
-    const req = requestWithLatestGQLResponse(document)
+    const req = requestForSave(document)
     if (saveCtx.requestIndex === undefined) {
       showSaveRequestModal.value = true
       return
@@ -202,7 +206,7 @@ const saveRequest = async () => {
 }
 const shareRequest = () => {
   invokeAction("share.request", {
-    request: tab.value.document.request,
+    request: active.value,
   })
 }
 const gqlConnect = () => {
@@ -218,7 +222,7 @@ const gqlConnect = () => {
   ) ?? []) as HoppGQLRequest["headers"]
   gqlTabConn.connectTab(tab.value.id, {
     url: url.value,
-    request: tab.value.document.request,
+    request: active.value,
     inheritedHeaders,
     inheritedAuth: tab.value.document.inheritedProperties?.auth
       .inheritedAuth as HoppGQLAuth,

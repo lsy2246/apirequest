@@ -1,7 +1,7 @@
 <template>
   <div>
     <div
-      class="px-2 py-1.5 flex items-center cursor-pointer group"
+      class="px-2 py-1 flex items-center cursor-pointer group"
       :class="{ 'bg-accent/10 text-accent': activeId === currentFolderId }"
       :aria-current="activeId === currentFolderId ? 'page' : undefined"
       @click.stop="emit('toggle-folder', currentFolderId)"

@@ -12,6 +12,13 @@ import { ThrottlerBehindProxyGuard } from 'src/guards/throttler-behind-proxy.gua
 export class PublishedDocsController {
   constructor(private readonly publishedDocsService: PublishedDocsService) {}
 
+  @Get(':slug/:hash/export/json')
+  @Header('Cache-Control', 'no-store')
+  @Header('Content-Type', 'application/json; charset=utf-8')
+  exportJSON(@Param('slug') slug: string, @Param('hash') hash: string) {
+    return this.publishedDocsService.publicJSONText(slug, hash);
+  }
+
   @Get(':slug')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -29,24 +36,15 @@ export class PublishedDocsController {
     description: 'Published documentation not found',
   })
   async getPublishedDocsBySlugLatest(@Param('slug') slug: string) {
-    const result = await this.publishedDocsService.getPublishedDocBySlugPublic(
-      slug,
-      null,
-    );
-
-    if (E.isLeft(result)) {
-      throwHTTPErr({ message: result.left, statusCode: HttpStatus.NOT_FOUND });
-    }
-
-    return result.right;
+    return this.publishedDocsService.publicDocument(slug);
   }
 
-  @Get(':slug/:version')
+  @Get(':slug/:hash')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Get published documentation by slug and version',
+    summary: 'Get published documentation by slug and snapshot hash',
     description:
-      'Returns published collection documentation by slug and version for unauthenticated users.',
+      'Returns published collection documentation by slug and snapshot hash for unauthenticated users.',
   })
   @ApiResponse({
     status: 200,
@@ -59,45 +57,36 @@ export class PublishedDocsController {
   })
   async getPublishedDocsBySlug(
     @Param('slug') slug: string,
-    @Param('version') version: string,
+    @Param('hash') hash: string,
   ) {
-    const result = await this.publishedDocsService.getPublishedDocBySlugPublic(
-      slug,
-      version,
-    );
-
-    if (E.isLeft(result)) {
-      throwHTTPErr({ message: result.left, statusCode: HttpStatus.NOT_FOUND });
-    }
-
-    return result.right;
+    return this.publishedDocsService.publicDocument(slug, hash);
   }
 
-  @Get(':slug/:version/history')
+  @Get(':slug/:hash/history')
   @Header('Cache-Control', 'no-store')
-  history(@Param('slug') slug: string, @Param('version') version: string) {
-    return this.publishedDocsService.history({ slug, version });
+  history(@Param('slug') slug: string) {
+    return this.publishedDocsService.history({ slug });
   }
 
-  @Get(':slug/:version/history/:revision')
+  @Get(':slug/:hash/history/:revision')
   @Header('Cache-Control', 'no-store')
-  revision(@Param('slug') slug: string, @Param('version') version: string, @Param('revision') revision: string) {
-    return this.publishedDocsService.history({ slug, version }, Number(revision));
+  revision(@Param('slug') slug: string, @Param('revision') revision: string) {
+    return this.publishedDocsService.history({ slug }, Number(revision));
   }
 
-  @Get(':slug/:version/outline')
-  @Header('Cache-Control', 'no-cache')
-  async outline(@Param('slug') slug: string, @Param('version') version: string) {
-    const result = await this.publishedDocsService.publishedOutline(slug, version);
+  @Get(':slug/:hash/outline')
+  @Header('Cache-Control', 'no-store')
+  async outline(@Param('slug') slug: string, @Param('hash') hash: string) {
+    const result = await this.publishedDocsService.publishedOutline(slug, hash);
     if (E.isLeft(result))
       throwHTTPErr({ message: result.left, statusCode: HttpStatus.NOT_FOUND });
     return result.right;
   }
 
-  @Get(':slug/:version/sections/:id')
-  @Header('Cache-Control', 'no-cache')
-  async section(@Param('slug') slug: string, @Param('version') version: string, @Param('id') id: string) {
-    const result = await this.publishedDocsService.publishedSection(slug, version, id);
+  @Get(':slug/:hash/sections/:id')
+  @Header('Cache-Control', 'no-store')
+  async section(@Param('slug') slug: string, @Param('hash') hash: string, @Param('id') id: string) {
+    const result = await this.publishedDocsService.publishedSection(slug, hash, id);
     if (E.isLeft(result))
       throwHTTPErr({ message: result.left, statusCode: HttpStatus.NOT_FOUND });
     return result.right;

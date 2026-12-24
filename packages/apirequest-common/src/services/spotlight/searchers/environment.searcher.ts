@@ -1,5 +1,3 @@
-import type { Environment } from "@apirequest/data";
-import { backendOperation } from "~/helpers/backend/operation";
 import { Component, Ref, computed, effectScope, markRaw, reactive, ref, watch } from "vue";
 import { activeActions$, invokeAction } from "~/helpers/actions";
 import { getI18n } from "~/modules/i18n";
@@ -10,17 +8,13 @@ import IconEdit from "~icons/lucide/edit";
 import IconLayers from "~icons/lucide/layers";
 import IconTrash2 from "~icons/lucide/trash-2";
 import { Container, Service } from "dioc";
-import { pipe } from "fp-ts/function";
 import { cloneDeep } from "lodash-es";
 import MiniSearch from "minisearch";
 import { map } from "rxjs";
 import { useStreamStatic } from "~/composables/stream";
-import { runGQLQuery } from "~/helpers/backend/GQLClient";
 import { SelectedEnvironmentIndex, createEnvironment, currentEnvironment$, duplicateEnvironment, environmentsStore, getGlobalVariables, selectedEnvironmentIndex$, setSelectedEnvironmentIndex } from "~/newstore/environments";
-import * as E from "fp-ts/Either";
 import IconCheckCircle from "~/components/app/spotlight/entry/IconSelected.vue";
 import { useToast } from "~/composables/toast";
-import { WorkspaceService } from "~/services/workspace.service";
 import IconCircle from "~icons/lucide/circle";
 type Doc = {
   text: string | string[]
@@ -220,8 +214,6 @@ export class SwitchEnvSpotlightSearcherService
   public searcherID = "switch_env"
   public searcherSectionTitle = this.t("tab.environments")
   private readonly spotlight = this.bind(SpotlightService)
-  private readonly workspaceService = this.bind(WorkspaceService)
-  private teamEnvironmentList: Environment[] = []
   override onServiceInit() {
     this.spotlight.registerSearcher(this)
   }
@@ -243,33 +235,6 @@ export class SwitchEnvSpotlightSearcherService
       /* noop */
     }
   )[0]
-  async fetchTeamEnvironmentList(teamID: string): Promise<Environment[]> {
-    const results: Environment[] = []
-    const result = await runGQLQuery({
-      query: backendOperation("GetTeamEnvironmentsDocument"),
-      variables: {
-        teamID: teamID,
-      },
-    })
-    if (E.isRight(result)) {
-      if (result.right.team) {
-        results.push(
-          ...result.right.team.teamEnvironments.map(
-            ({ id, teamID, name, variables }) =>
-              <Environment>{
-                id: id,
-                teamID: teamID,
-                environment: {
-                  name: name,
-                  variables: JSON.parse(variables),
-                },
-              }
-          )
-        )
-      }
-    }
-    return results
-  }
   createSearchSession(
     query: Readonly<Ref<string>>
   ): [Ref<SpotlightSearcherSessionState>, () => void] {
@@ -299,7 +264,6 @@ export class SwitchEnvSpotlightSearcherService
           }
         })
       )
-      const workspace = this.workspaceService.currentWorkspace
     }
     const scopeHandle = effectScope()
     scopeHandle.run(() => {

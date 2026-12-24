@@ -4,6 +4,7 @@ import request from 'supertest';
 import { parseMockRules, normalizeIncoming, explainMock } from './mock-engine';
 import {
   runMockScript,
+  mockScriptPool,
   resolveMockAction,
   scopedMockCookies,
 } from './mock-actions';
@@ -147,6 +148,28 @@ describe('Advanced Mock capabilities', () => {
     ).toContainEqual({ code: 'secure', actual: false, expected: true });
     expect(explainMock(state, incoming({}, true)).selection).not.toBeNull();
   });
+  afterAll(() => mockScriptPool.close());
+
+  it('keeps globals and request data isolated across concurrent and reused workers', async () => {
+    const code = `
+      if (globalThis.conversation) throw new Error('leaked conversation');
+      globalThis.conversation = request.params.id;
+      return { id: globalThis.conversation };
+    `;
+    const ids = Array.from({ length: 24 }, (_, i) => String(i));
+    const results = await Promise.all(
+      ids.map((id) => runMockScript(code, incoming(), { id })),
+    );
+    expect(results).toEqual(ids.map((id) => ({ id })));
+  });
+
+  it('recovers after QuickJS interrupts a runaway script', async () => {
+    await expect(runMockScript('while (true) {}', incoming(), {}, 20))
+      .rejects.toThrow(/interrupted|timed out/);
+    await expect(runMockScript('return { ok: true }', incoming(), {}))
+      .resolves.toEqual({ ok: true });
+  });
+
   it('executes loops, branching and custom functions without host access', async () => {
     const code =
       'function price(items){let n=0;for(const item of items)n+=item.price*item.quantity;return n;} const total=price(request.body.items);return {statusCode:total>10?201:200,body:{id:request.params.id,total,host:typeof process,require:typeof require}};';

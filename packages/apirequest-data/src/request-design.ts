@@ -1,142 +1,87 @@
-import { parseTemplateString, type EnvironmentVariable } from "./environment"
 import type { HoppRESTRequest } from "./rest"
-import { HoppRESTResponseOriginalRequest } from "./rest-request-response"
-
+import type { HoppGQLRequest } from "./graphql"
 export const LATEST_RESPONSE_NAME = "__workbench_latest_response__"
 
-type DesignInputs = Pick<
-  HoppRESTRequest,
-  "endpoint" | "headers" | "params" | "body" | "designVariables"
->
+// 设计、发布和阅读端共享顺序。旧示例缺少位置时沿用原顺序。
+// 示例沿用接口请求头时，值相同才补入接口说明；场景自有说明优先。
+export function inheritHeaderDescriptions<T extends {key:string;value:string;description?:string}>(headers: T[] = [], base: {key:string;value:string;description?:string}[] = []): T[] {
+  return headers.map(row => {
+    if (row.description) return row
+    const match = base.find(item => item.key.toLowerCase() === row.key.toLowerCase() && item.value === row.value && item.description)
+    return match ? {...row,description:match.description} : row
+  })
+}
 
-// Use only the chosen environment's public defaults. Current values are personal.
-export function designVariables(
-  request: DesignInputs,
-  environment: EnvironmentVariable[],
-  inheritedHeaders: unknown = []
-) {
-  const keys = new Set<string>()
-  function collect(value: unknown) {
-    if (typeof value === "string") {
-      for (const match of value.matchAll(/<<([^<>]{1,256})>>/g))
-        keys.add(match[1])
-    } else if (value && typeof value === "object") {
-      Object.values(value).forEach(collect)
-    }
+export function namedExamples<T extends { position?: number }>(responses: Record<string, T>) {
+  return Object.entries<T>(responses ?? {})
+    .filter(([id, item]) => id !== LATEST_RESPONSE_NAME && item)
+    .sort(([, a], [, b]) => (a.position ?? Infinity) - (b.position ?? Infinity))
+}
+
+// 桌面 HTML 和网页快照都从同一份已启用的设计字段生成。
+function activeFields<T extends { active?: boolean }>(fields: T[] = []) {
+  return fields.filter(field => field.active !== false)
+}
+
+function publicRequest(request: HoppRESTRequest | HoppGQLRequest) {
+  if ("query" in request) {
+    const { name, url, query, variables, headers } = request
+    return { name, url, query, variables, headers: activeFields(headers), auth: { authType: "none", authActive: true } }
   }
-  collect([
-    request.endpoint,
-    request.params,
-    request.headers,
-    request.body,
-    inheritedHeaders,
-  ])
-  const defaults = new Map(environment.map((v) => [v.key, v]))
-  const variables: EnvironmentVariable[] = []
-  for (const key of keys) {
-    const source = defaults.get(key)
-    const secret = !!source?.secret
-    const override =
-      request.designVariables &&
-      Object.prototype.hasOwnProperty.call(request.designVariables, key)
-        ? request.designVariables[key]
-        : ""
-    const initialValue = secret ? "" : override || source?.initialValue || ""
-    collect(initialValue)
-    variables.push({ key, initialValue, currentValue: "", secret })
+  const { name, method, endpoint, headers, params, body = { contentType: null, body: null } } = request
+  const content = Array.isArray(body.body)
+    ? body.body.filter(field => field.active !== false)
+      .map(field => field.isFile ? { ...field, value: [] } : field)
+    : body.body
+  return {
+    name, method, endpoint, headers: activeFields(headers), params: activeFields(params),
+    body: { ...body, body: content }, requestVariables: [],
   }
-  return variables.map((v) => ({
-    ...v,
-    currentValue: parseTemplateString(
-      v.initialValue,
-      variables,
-      false,
-      true,
-      true
-    ),
-    defaultValue: v.secret ? "" : defaults.get(v.key)?.initialValue || "",
-  }))
 }
 
 type Folder = {
   data?: string
-  headers?: unknown
   folders: readonly Folder[]
   requests: readonly { name: string }[]
 }
 
-export function designEnvironmentIDs(tree: Folder): string[] {
-  const ids = new Set<string>()
-  function visit(folder: Folder) {
-    for (const request of folder.requests) {
-      if (
-        "designEnvironmentID" in request &&
-        typeof request.designEnvironmentID === "string" &&
-        request.designEnvironmentID
-      )
-        ids.add(request.designEnvironmentID)
-    }
-    folder.folders.forEach(visit)
-  }
-  visit(tree)
-  return [...ids]
-}
-
-// The public tree must not retain scripts, debug values, or a saved response's
-// original runtime request. Each example belongs to the same published request.
-export function designSnapshot<T extends Folder>(
-  tree: T,
-  environments: ReadonlyMap<string, EnvironmentVariable[]>
-): T {
-  function visit(folder: Folder, inherited: unknown[]): Folder {
+// 发布仅使用选区的接口定义和命名示例。显式选取字段，避免带入调试值、脚本及历史请求配置。
+export function designSnapshot<T extends Folder>(tree: T): T {
+  function visit(folder: Folder): Folder {
     const data = folder.data ? JSON.parse(folder.data) : undefined
-    const headers = [...inherited, data?.headers ?? folder.headers ?? []]
     const requests = folder.requests.map((raw) => {
-      if (!("endpoint" in raw)) return raw
-      const request = raw as HoppRESTRequest
-      const {
-        designEnvironmentID,
-        designVariables: _overrides,
-        ...fields
-      } = request
-      const environment = designEnvironmentID
-        ? environments.get(designEnvironmentID)
-        : []
-      if (!environment) throw new Error("Design environment not found")
-      const requestVariables = designVariables(
-        request,
-        environment,
-        headers
-      ).map((v) => ({
-        key: v.key,
-        active: true,
-        value: v.currentValue,
-      }))
-      const originalRequest = HoppRESTResponseOriginalRequest.parse({
-        ...fields,
-        requestVariables,
-      })
+      if (!("endpoint" in raw) && !("query" in raw && "url" in raw)) return raw
+      const request = raw as HoppRESTRequest | HoppGQLRequest
       const responses = Object.fromEntries(
-        Object.entries(request.responses ?? {})
-          .filter(([name]) => name !== LATEST_RESPONSE_NAME)
-          .map(([name, response]) => [name, { ...response, originalRequest }])
+        namedExamples<(typeof request.responses)[string]>(request.responses).map(([key, item], position) => {
+          const { name, description, code, status, body, headers } = item
+          return [key, {
+            name, description, code, status, body, headers, position,
+            ...("operationName" in item ? { operationName: item.operationName, operationType: item.operationType } : {}),
+          }]
+        })
       )
       return {
-        ...fields,
-        requestVariables,
+        ...publicRequest(request),
+        ...(request.id ? { id: request.id } : {}),
+        ...(request._ref_id ? { _ref_id: request._ref_id } : {}),
+        ...("transport" in raw ? { transport: raw.transport } : {}),
+        ...("documentation" in request && request.documentation ? { documentation: request.documentation } : {}),
+        description: request.description ?? null,
         preRequestScript: "",
         testScript: "",
         responses,
       }
     })
-    const clear = { variables: [], preRequestScript: "", testScript: "" }
+    // 目录认证也可能引用环境变量，提取变量前移除私有配置。
+    const clear = { auth: undefined, variables: [], preRequestScript: "", testScript: "" }
     return {
       ...folder,
       requests,
       ...(data ? { data: JSON.stringify({ ...data, ...clear }) } : {}),
-      ...("variables" in folder ? clear : {}),
-      folders: folder.folders.map((child) => visit(child, headers)),
+      ...("variables" in folder || "auth" in folder || "preRequestScript" in folder || "testScript" in folder ? clear : {}),
+      folders: folder.folders.map(visit),
     }
   }
-  return visit(tree, []) as T
+  return visit(tree) as T
 }

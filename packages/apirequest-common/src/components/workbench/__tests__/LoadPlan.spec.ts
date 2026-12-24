@@ -77,26 +77,15 @@ const saved = {
   endpoint: "https://example.test/saved",
 }
 
-describe("saved load plans", () => {
-  it("saves current settings and uses the selected plan's request and environment for confirmation", async () => {
-    mocks.list.mockResolvedValue([
-      plan,
-      { ...plan, id: "hidden", requestID: "other" },
-    ])
-    mocks.api.mockImplementation(async (path, body) =>
-      path === "configs/load_test"
-        ? { id: "new-plan", ...body }
-        : { request: saved }
-    )
+describe("一键压测和已保存的压测计划", () => {
+  it("一键压测使用当前接口，准备到确认时无需读写计划", async () => {
+    const request = {
+      ...saved,
+      id: "order",
+      endpoint: "https://example.test/dirty",
+    }
     mocks.prepare.mockResolvedValue({ target: "https://example.test" })
-    const app = createApp(LoadTestPanel, {
-      requestId: "order",
-      request: {
-        ...saved,
-        name: "New plan",
-        endpoint: "https://example.test/dirty",
-      },
-    })
+    const app = createApp(LoadTestPanel, { request })
     const button = defineComponent({
       props: ["label"],
       setup: (props) => () => h("button", props.label),
@@ -105,7 +94,10 @@ describe("saved load plans", () => {
     app.component("HoppButtonPrimary", button)
     app.component(
       "HoppSmartConfirmModal",
-      defineComponent({ render: () => null })
+      defineComponent({
+        props: { show: Boolean },
+        setup: (props) => () => props.show ? h("div", { role: "dialog" }) : null,
+      })
     )
     const target = document.createElement("div")
     const click = (label: string) =>
@@ -114,31 +106,22 @@ describe("saved load plans", () => {
         .click()
     try {
       app.mount(target)
-      const select = target.querySelector("select")!
-      await vi.waitFor(() => expect(select.options.length).toBe(2))
-      click("workbench.save_load_plan")
-      await vi.waitFor(() => expect(select.value).toBe("new-plan"))
-      expect(mocks.api).toHaveBeenCalledWith(
-        "configs/load_test",
-        expect.objectContaining({
-          name: "New plan",
-          environmentID: "test-env",
-          requestID: "order",
-        }),
-        expect.anything()
-      )
-      select.value = plan.id
-      select.dispatchEvent(new Event("change"))
       await nextTick()
+      expect(target.querySelectorAll("select")).toHaveLength(1)
+      expect(target.textContent).not.toMatch(/workbench\.(load_plan|load_draft|save_load_plan)/)
+      const mode = target.querySelector("select")!
+      expect(mode.value).toBe("requests")
+      mode.value = "duration"
+      mode.dispatchEvent(new Event("change"))
+      await nextTick()
+      expect(target.textContent).toContain("workbench.duration_seconds")
       click("workbench.start_load_test")
       await vi.waitFor(() =>
-        expect(mocks.prepare).toHaveBeenCalledWith(
-          saved,
-          undefined,
-          expect.anything(),
-          "saved-env"
-        )
+        expect(target.querySelector('[role="dialog"]')).not.toBeNull()
       )
+      expect(mocks.prepare).toHaveBeenCalledWith(request, undefined, expect.anything())
+      expect(mocks.list).not.toHaveBeenCalled()
+      expect(mocks.api).not.toHaveBeenCalled()
     } finally {
       app.unmount()
     }
@@ -183,7 +166,7 @@ describe("saved load plans", () => {
     )
   })
 
-  it("compares and exports the native report history", async () => {
+  it("导出本机报告时排除恢复数据", async () => {
     const run = {
       kind: "automation",
       id: "first",
@@ -191,22 +174,12 @@ describe("saved load plans", () => {
       steps: [{ name: "Read", passed: true }],
       recovery: { token: "hidden" },
     }
-    mocks.reports.push(run, {
-      ...run,
-      id: "second",
-      steps: [{ name: "Read", passed: false }],
-    })
-    expect(
-      await executeNativeRun({
-        action: "automation_report.compare",
-        params: { baseId: "first", id: "second" },
-      })
-    ).toMatchObject({ changes: [{ kind: "regressed" }] })
+    mocks.reports.push(run)
     const file = await executeNativeRun({
       action: "automation_report.export",
-      params: { id: "second" },
+      params: { id: "first" },
     })
-    expect(file).toMatchObject({ fileName: "report-second.json" })
+    expect(file).toMatchObject({ fileName: "report-first.json" })
     expect(JSON.stringify(file)).not.toContain("hidden")
   })
 })

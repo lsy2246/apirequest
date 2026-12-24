@@ -110,6 +110,7 @@
 <script setup lang="ts">
 import { useCodemirror } from "@composables/codemirror";
 import { useI18n } from "@composables/i18n";
+import { editingRequest } from "~/helpers/tab/debug-draft"
 import { makeRESTRequest } from "@apirequest/data";
 import * as O from "fp-ts/Option";
 import { computed, reactive, ref } from "vue";
@@ -137,7 +138,7 @@ const currentActiveRequest = computed(() => {
   let effectiveRequest = null
 
   if (currentActiveTabDocument.value?.type === "request") {
-    effectiveRequest = currentActiveTabDocument.value.request
+    effectiveRequest = editingRequest(currentActiveTabDocument.value)
   }
 
   if (currentActiveTabDocument.value?.type === "example-response") {

@@ -1,12 +1,14 @@
 <template>
-  <div class="flex flex-1 flex-col">
-    <div
-      class="sticky top-upperMobileStickyFold z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4 sm:top-upperMobileTertiaryStickyFold"
-    >
-      <label class="truncate font-semibold text-secondaryLight">
-        {{ t("request.body") }}
-      </label>
-      <div class="flex">
+  <div class="body-form-table flex flex-1 flex-col" :class="{ 'with-description': fieldOwner }">
+    <div class="body-form-head sticky top-upperMobileStickyFold z-10 border-b border-dividerLight bg-primary sm:top-upperMobileTertiaryStickyFold">
+      <span v-if="isBulkEditing" class="bulk-label">{{ t("state.bulk_mode") }}</span>
+      <template v-else>
+        <span aria-hidden="true" />
+        <span>{{ t("request.form_name") }}</span>
+        <span>{{ t("request.form_value") }}</span>
+        <span v-if="fieldOwner" class="part-description">{{ t("count.description") }}</span>
+      </template>
+      <div class="form-actions">
         <HoppButtonSecondary
           v-tippy="{ theme: 'tooltip' }"
           :title="t('action.clear_all')"
@@ -29,10 +31,10 @@
           @click="toggleBulkEdit"
         />
         <HoppButtonSecondary
+          v-if="!isBulkEditing"
           v-tippy="{ theme: 'tooltip' }"
           :title="t('add.new')"
           :icon="IconPlus"
-          :disabled="isBulkEditing"
           @click="addUrlEncodedParam"
         />
       </div>
@@ -46,7 +48,7 @@
     <div v-else>
       <draggable
         v-model="workingUrlEncodedParams"
-        :item-key="(param) => `param-${param.id}`"
+        item-key="id"
         animation="250"
         handle=".draggable-handle"
         draggable=".draggable-content"
@@ -60,7 +62,7 @@
       >
         <template #item="{ element: param, index }">
           <div
-            class="draggable-content group flex divide-x divide-dividerLight border-b border-dividerLight"
+            class="body-form-row draggable-content group divide-x divide-dividerLight border-b border-dividerLight"
           >
             <span>
               <HoppButtonSecondary
@@ -84,7 +86,7 @@
             <SmartEnvInput
               v-model="param.key"
               :class="{ 'opacity-50': !param.active }"
-              :placeholder="`${t('count.parameter', { count: index + 1 })}`"
+              :placeholder="t('count.key')"
               :auto-complete-env="true"
               :envs="envs"
               @change="
@@ -99,7 +101,7 @@
             <SmartEnvInput
               v-model="param.value"
               :class="{ 'opacity-50': !param.active }"
-              :placeholder="`${t('count.value', { count: index + 1 })}`"
+              :placeholder="t('count.value')"
               :auto-complete-env="true"
               :envs="envs"
               @change="
@@ -111,7 +113,10 @@
                 })
               "
             />
-            <span>
+            <div v-if="fieldOwner" class="part-description flex">
+              <FieldControl v-if="param.key" :name="param.key" :request="fieldOwner" />
+            </div>
+            <div class="form-actions divide-x divide-dividerLight">
               <HoppButtonSecondary
                 v-tippy="{ theme: 'tooltip' }"
                 :title="
@@ -138,8 +143,6 @@
                   })
                 "
               />
-            </span>
-            <span>
               <HoppButtonSecondary
                 v-tippy="{ theme: 'tooltip' }"
                 :title="t('action.remove')"
@@ -147,7 +150,7 @@
                 color="red"
                 @click="deleteUrlEncodedParam(index)"
               />
-            </span>
+            </div>
           </div>
         </template>
       </draggable>
@@ -171,6 +174,10 @@
 </template>
 
 <script setup lang="ts">
+import { inject } from "vue"
+import { fieldOwnerKey } from "../workbench/reference/owner"
+import FieldControl from "../workbench/reference/Control.vue"
+const fieldOwner = inject(fieldOwnerKey, undefined)
 import IconTrash2 from "~icons/lucide/trash-2";
 import IconEdit from "~icons/lucide/edit";
 import IconPlus from "~icons/lucide/plus";
@@ -207,7 +214,7 @@ type Body = HoppRESTReqBody & {
 
 const props = defineProps<{
   modelValue: Body
-  envs: AggregateEnvironment[]
+  envs?: AggregateEnvironment[]
   // Embed-only codemirror scope — `envs` alone must keep workspace editors live
   scopedEnvs?: AggregateEnvironment[]
 }>()
@@ -432,3 +439,5 @@ const clearContent = () => {
   @apply top-upperFourthStickyFold #{!important};
 }
 </style>
+
+<style scoped src="./body-form.css"></style>

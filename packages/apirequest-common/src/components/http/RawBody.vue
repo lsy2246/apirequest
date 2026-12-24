@@ -1,7 +1,7 @@
 <template>
   <div class="flex flex-1 flex-col">
     <div
-      class="sticky top-upperMobileStickyFold z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4 sm:top-upperMobileTertiaryStickyFold"
+      class="raw-body-tools sticky top-upperMobileStickyFold z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4 sm:top-upperMobileTertiaryStickyFold"
     >
       <label class="truncate font-semibold text-secondaryLight">
         {{ t("request.raw_body") }}
@@ -84,7 +84,7 @@ import IconSparkles from "~icons/lucide/sparkles";
 import { computed, reactive, Ref, ref, watch } from "vue";
 import * as TO from "fp-ts/TaskOption";
 import { pipe } from "fp-ts/function";
-import { HoppRESTReqBody, ValidContentTypes } from "@apirequest/data";
+import type { HoppRESTReqBody } from "@apirequest/data";
 import { refAutoReset, useVModel } from "@vueuse/core";
 import { useCodemirror } from "@composables/codemirror";
 import { getEditorLangForMimeType } from "@helpers/editorutils";
@@ -104,12 +104,8 @@ import type { AggregateEnvironment } from "~/newstore/environments";
 import { platform } from "~/platform";
 import { invokeAction } from "~/helpers/actions";
 
-type PossibleContentTypes = Exclude<
-  ValidContentTypes,
-  "multipart/form-data" | "application/x-www-form-urlencoded"
->
-
-type Body = HoppRESTReqBody & { contentType: PossibleContentTypes }
+// 文本编辑器接收字符串正文，表单和文件由各自的控件处理。
+type Body = Extract<HoppRESTReqBody, { body: string }>
 
 const props = defineProps<{
   modelValue: Body

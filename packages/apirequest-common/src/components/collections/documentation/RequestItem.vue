@@ -1,8 +1,8 @@
 <template>
   <div
-    class="py-1.5 space-x-2 flex min-w-0 items-center group cursor-pointer"
-      :class="{ 'bg-accent/10': selected }"
-      :aria-current="selected ? 'page' : undefined"
+    class="rounded py-1 space-x-2 flex min-w-0 items-center group cursor-pointer"
+    :class="{ 'bg-accent/10': selected }"
+    :aria-current="selected ? 'page' : undefined"
     @click.stop="$emit('request-select', actualRequest)"
   >
     <span v-if="isGql" class="flex flex-shrink-0 items-center px-1">
@@ -17,6 +17,7 @@
     </span>
     <span
       class="text-secondaryLight text-xs truncate transition-colors group-hover:text-secondaryDark"
+      :title="requestName"
       :class="{ '!text-accent font-semibold': selected }"
     >
       {{ requestName }}

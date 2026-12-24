@@ -40,6 +40,7 @@ import {
   localPublicationCatalog,
   localPublicationDetails,
   localPublicationVariables,
+  previewLocalPublication,
   nativeGuide,
   newConfigID,
   prepareChange,
@@ -638,6 +639,13 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
       return { approvalRequired: required } as T
     }
     const [section, id, action, argument] = path.split("/")
+    if (section === "automation" && id === "plans" && argument === "delete" && body !== undefined) {
+      const planID = decodeURIComponent(action)
+      const item = (await configurations("automation")).find(row => row.id === planID)
+      if (!item) throw new Error("Configuration does not exist")
+      await applyConfig({ entity: "automation", operation: "delete", id: planID }, item.data, undefined)
+      return { id: planID, deleted: true } as T
+    }
     if (section === "automation" && id === "notification-channels") {
       const operation = argument || (body === undefined ? "list" : "save")
       if (!["list", "save", "test", "delete"].includes(operation)) throw new Error("无效的通知操作")
@@ -666,6 +674,8 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
     }
     if (section === "publications") {
       if (id === "scope" && !action && body === undefined) return localPublicationCatalog() as T
+      if (id === "preview" && !action && body !== undefined)
+        return previewLocalPublication(publicationInput.parse(body)) as T
       if (id === "variables" && !action) {
         const { requestIDs, environmentID } = publicationVariableInput.parse(body)
         return localPublicationVariables(requestIDs, environmentID) as T
@@ -828,7 +838,7 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
 
 export async function nativeMcpAPI<T>(path: string, body: unknown): Promise<T> {
   const result = await serialize(() => localOperation<T>(path, body))
-  if (path.startsWith("publications") && body !== undefined && path !== "publications/variables") void drainNotifications()
+  if (path.startsWith("publications") && body !== undefined && path !== "publications/variables" && path !== "publications/preview") void drainNotifications()
   if (body !== undefined) {
     notifyWorkbenchChange("ai")
     notifyWorkbenchChange("plans")

@@ -84,7 +84,7 @@ describe("TestRunnerResultCollectionSchema", () => {
     expect(nestedRequest.testResults).toBeDefined()
   })
 
-  test("migrates an older-version collection while keeping runner fields", () => {
+  test("rejects an incomplete collection without restoring runner fields", () => {
     // A v2 collection (pre-dates variables/preRequestScript/testScript). It must
     // be rejected without migrating or restoring the
     // runner result fields on its requests.
@@ -145,4 +145,24 @@ test("a completed automation window remains valid when workspace tabs are restor
       status: "completed",
       environmentID: null,
     })
+})
+
+test("恢复请求标签时保留执行器写入的脚本错误详情，继续拒绝未知字段", () => {
+  const restore = (details: Record<string, unknown>) =>
+    WORKSPACE_TABS_STATE_SCHEMA.shape.orderedDocs.element.safeParse({
+      tabID: "draft",
+      doc: {
+        type: "request",
+        isDirty: true,
+        request: getDefaultRESTRequest(),
+        testResults: { ...makeRunnerRequest("draft").testResults, ...details },
+      },
+    })
+  expect(restore({ scriptErrorDetails: undefined }).success).toBe(true)
+  const error = { scriptError: true, scriptErrorDetails: { message: "脚本异常" } }
+  expect(restore(error)).toMatchObject({
+    success: true,
+    data: { doc: { isDirty: true, testResults: error } },
+  })
+  expect(restore({ unexpected: true }).success).toBe(false)
 })

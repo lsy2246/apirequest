@@ -8,6 +8,7 @@ import {
   compileMock,
   prepareMock,
   parseMockRules,
+  summarizeMockRules,
   normalizeIncoming,
   explainMock,
   type Progress,
@@ -186,7 +187,7 @@ describe('Mock workflows', () => {
   it('keeps upstream cookies while removing local workbench session credentials', () => {
     const token =
       'header.' +
-      Buffer.from(JSON.stringify({ sub: 'workbench-local-owner-v1' })).toString(
+      Buffer.from(JSON.stringify({ sub: 'workbench-local-owner' })).toString(
         'base64url',
       ) +
       '.signature';
@@ -468,4 +469,15 @@ describe('compiled Mock routes', () => {
     expect(prepared.trace(mock)).toHaveLength(2);
     expect(read).toHaveBeenCalledTimes(1);
   });
+});
+
+it('保留来源标识及摘要，列表只包含关联信息并沿用旧规则', () => {
+  const source = { kind: 'example', requestID: 'orders', exampleID: 'ok', revision: 'a'.repeat(64) };
+  const rules = parseMockRules([make('rule-0001', {source}), make('rule-0002')]);
+  expect(rules[0].source).toEqual(source);
+  expect(rules[1]).not.toHaveProperty('source');
+  const view = summarizeMockRules({ rules, hits: {} });
+  expect(view.rules[0].source).toEqual(source);
+  expect(view.rules[0].steps[0]).not.toHaveProperty('body');
+  expect(() => parseMockRules([make('rule-0001', {source: {...source, revision: 'bad'}})])).toThrow();
 });

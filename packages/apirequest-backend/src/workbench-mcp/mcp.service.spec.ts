@@ -389,31 +389,29 @@ describe('expanded resource tools', () => {
 
 describe('scoped tokens', () => {
   function tokenSecret(result: Awaited<ReturnType<WorkbenchMcpService['createToken']>>) {
-    return result.mcpServers.apirequest.env.APIREQUEST_MCP_TOKEN;
+    return result.mcpServers.apirequest.headers.Authorization.slice("Bearer ".length);
   }
 
-  it('uses client paths for an explicitly enabled same-origin HTTPS deployment', async () => {
+  it('copies the public HTTPS endpoint without server filesystem paths', async () => {
     const { service, rows, config } = fixture(true);
     rows.get(tokenSetID).value = '[]';
     const values = {
       APIREQUEST_ALLOW_LAN_ACCESS: 'true',
-      VITE_BASE_URL: 'https://192.168.1.2:3300',
-      VITE_BACKEND_GQL_URL: 'https://192.168.1.2:3300/graphql',
-      APIREQUEST_MCP_CLIENT_CA: '/client/test.crt',
-      APIREQUEST_MCP_CLIENT_NODE: '/client/node',
-      APIREQUEST_MCP_CLIENT_SCRIPT: '/client/workbench-mcp.mjs',
+      VITE_BASE_URL: 'https://192.168.1.68:3300',
+      VITE_BACKEND_GQL_URL: 'https://192.168.1.68:3300/graphql',
     };
     Object.assign(config, { get: (key: string) => values[key] });
     const result = await service.createToken(uid, { name: 'Test', permissions: [{ resource: 'workspace', access: 'read' }] });
-    expect(result.mcpServers.apirequest).toMatchObject({
-      command: '/client/node',
-      args: ['/client/workbench-mcp.mjs'],
-      env: { APIREQUEST_ORIGIN: values.VITE_BASE_URL, APIREQUEST_BACKEND: values.VITE_BASE_URL, NODE_EXTRA_CA_CERTS: '/client/test.crt' },
+    expect(result.mcpServers.apirequest).toEqual({
+      url: 'https://192.168.1.68:3300/mcp',
+      headers: { Authorization: expect.stringMatching(/^Bearer apirequest_/) },
     });
-    values.APIREQUEST_ALLOW_LAN_ACCESS = 'false';
-    const local = await service.copyToken(uid, result.token.id);
-    expect(local.mcpServers.apirequest.env).not.toHaveProperty('NODE_EXTRA_CA_CERTS');
-    expect(local.mcpServers.apirequest.command).toBe(process.execPath);
+    await expect(service.copyToken(uid, result.token.id)).resolves.toEqual({ mcpServers: result.mcpServers });
+    values.VITE_BASE_URL = 'https://192.168.1.68:3000';
+    await expect(service.copyToken(uid, result.token.id)).rejects.toThrow('same-origin HTTPS');
+    values.VITE_BASE_URL = 'http://192.168.1.68:3300';
+    values.VITE_BACKEND_GQL_URL = values.VITE_BASE_URL + '/graphql';
+    await expect(service.copyToken(uid, result.token.id)).rejects.toThrow('same-origin HTTPS');
   });
 
   it('persists only a digest and independently revokes tokens and their pending proposals', async () => {
@@ -462,7 +460,7 @@ describe('scoped tokens', () => {
     await expect(service.updateTokenPermissions(uid, auth.epoch, { permissions }))
       .resolves.toEqual({ token: { ...created.token, permissions } });
     expect(prisma.workbenchConfig.findMany).not.toHaveBeenCalled();
-    await expect(service.authorize(tokenSecret(created))).resolves.toEqual(auth);
+    await expect(service.authorize(tokenSecret(created))).resolves.toEqual({ ...auth, permissions });
     await expect(service.copyToken(uid, auth.epoch)).resolves.toEqual({ mcpServers: created.mcpServers });
     await expect(service.tool('workbench_help', {}, auth)).resolves.toMatchObject({ permissions });
     await expect(submit('edit-permission-3')).rejects.toThrow('does not have write access');

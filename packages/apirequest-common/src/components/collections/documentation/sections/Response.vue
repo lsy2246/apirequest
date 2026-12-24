@@ -1,5 +1,5 @@
 <template>
-  <div v-if="responseExamples.length" class="max-w-2xl space-y-2">
+  <div v-if="examples.length" class="space-y-2">
     <h2
       class="text-sm font-semibold text-secondaryDark flex items-end px-4 p-2 border-b border-divider"
     >
@@ -7,111 +7,105 @@
     </h2>
 
     <div class="border border-divider">
-      <HoppSmartTabs
-        v-model="selectedResponseTab"
-        styles="sticky overflow-x-auto flex-shrink-0 z-10 bg-primary "
+      <div
+        v-if="examples.length > 1"
+        role="group"
+        :aria-label="t('documentation.response.title')"
+        class="flex flex-wrap gap-x-1 border-b border-divider bg-primaryLight px-1"
       >
-        <HoppSmartTab
-          v-for="(example, index) in responseExamples"
-          :id="`response-${index}`"
-          :key="index"
-          :label="
-            example.name
-              ? example.statusCode + ' · ' + example.name
-              : String(example.statusCode)
-          "
-          class="flex h-full w-full flex-1 flex-col"
+        <button
+          v-for="[key, item] in examples"
+          :key="key"
+          type="button"
+          class="example-option"
+          :aria-pressed="selected?.[0] === key"
+          @click="selection = key"
         >
-          <div class="rounded-md overflow-hidden my-4">
-            <HoppSmartTabs
-              v-model="selectedContentTabs[index]"
-              styles="sticky overflow-x-auto flex-shrink-0 z-10 bg-primary"
-            >
-              <HoppSmartTab
-                v-if="example.body"
-                id="body"
-                :label="t('documentation.response.body')"
-                class="flex h-full w-full flex-1 flex-col"
-              >
-                <div class="p-4">
-                  <pre
-                    class="bg-primaryLight p-3 rounded my-2 overflow-auto max-h-64 text-sm font-mono text-secondaryLight"
-                    >{{ formatJSON(example.body) }}</pre>
-                </div>
-              </HoppSmartTab>
+          <span :class="getStatusCodeClass(item.code ?? 200)">{{ statusLabel(item) }}</span> · {{ item.name?.trim() || key }}
+        </button>
+      </div>
+      <div v-else-if="selected" class="border-b border-divider bg-primaryLight px-4 py-2">
+        <span :class="getStatusCodeClass(selected[1].code ?? 200)">{{ statusLabel(selected[1]) }}</span> · {{ selected[1].name?.trim() || selected[0] }}
+      </div>
+      <div v-if="example" :key="selected?.[0]" class="mb-4">
+        <HoppSmartTabs
+          v-model="selectedContentTab"
+          styles="sticky overflow-x-auto flex-shrink-0 z-10 bg-primary"
+        >
+          <HoppSmartTab
+            v-if="example.body"
+            id="body"
+            :label="t('documentation.response.body')"
+            class="flex h-full w-full flex-1 flex-col"
+          >
+            <div class="p-4">
+              <pre
+                class="bg-primaryLight p-3 rounded my-2 overflow-auto max-h-64 text-sm font-mono text-secondaryLight"
+                >{{ example.body }}</pre>
+            </div>
+          </HoppSmartTab>
 
-              <HoppSmartTab
-                v-if="example.headers && example.headers.length > 0"
-                id="headers"
-                :label="t('documentation.response.headers')"
-                :info="`${example.headers.length}`"
-                class="flex h-full w-full flex-1 flex-col"
-              >
-                <div class="p-4">
-                  <table class="w-full border-collapse text-sm">
-                    <thead class="bg-divider/20">
-                      <tr>
-                        <th
-                          class="text-left py-2 px-3 font-semibold text-secondaryDark text-xs"
-                        >
-                          {{ t("documentation.key") }}
-                        </th>
-                        <th
-                          class="text-left py-2 px-3 font-semibold text-secondaryDark text-xs"
-                        >
-                          {{ t("documentation.value") }}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr
-                        v-for="(header, headerIndex) in example.headers"
-                        :key="headerIndex"
-                        class="border-t border-divider"
-                      >
-                        <td class="py-2 px-3 text-xs">
-                          {{ header.key }}
-                        </td>
-                        <td class="py-2 px-3 text-secondaryLight text-xs">
-                          {{ header.value }}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </HoppSmartTab>
-
-              <template #actions>
-                <div
-                  v-if="example.statusCode"
-                  class="flex items-center gap-2 px-4"
-                >
-                  <span
-                    class="max-w-64 whitespace-normal break-words px-1 py-.5 text-tiny rounded"
-                    :class="getStatusCodeClass(example.statusCode)"
+          <HoppSmartTab
+            v-if="example.headers && example.headers.length > 0"
+            id="headers"
+            :label="t('documentation.response.headers')"
+            :info="`${example.headers.length}`"
+            class="flex h-full w-full flex-1 flex-col"
+          >
+            <div class="p-4">
+              <table class="w-full border-collapse text-sm">
+                <thead class="bg-divider/20">
+                  <tr>
+                    <th
+                      class="text-left py-2 px-3 font-semibold text-secondaryDark text-xs"
+                    >
+                      {{ t("documentation.key") }}
+                    </th>
+                    <th
+                      class="text-left py-2 px-3 font-semibold text-secondaryDark text-xs"
+                    >
+                      {{ t("documentation.value") }}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(header, headerIndex) in example.headers"
+                    :key="headerIndex"
+                    class="border-t border-divider"
                   >
-                    {{ example.statusLabel }}
-                  </span>
-                  <HoppSmartItem
-                    v-if="example.body"
-                    :icon="IconCopy"
-                    :title="t('documentation.response.copy')"
-                    @click="copyText(example.body)"
-                  />
-                </div>
-              </template>
-            </HoppSmartTabs>
-          </div>
-        </HoppSmartTab>
-      </HoppSmartTabs>
+                    <td class="py-2 px-3 text-xs">
+                      {{ header.key }}
+                    </td>
+                    <td class="py-2 px-3 text-secondaryLight text-xs">
+                      {{ header.value }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </HoppSmartTab>
+
+          <template #actions>
+            <div v-if="example.body" class="px-4">
+              <HoppSmartItem
+                :icon="IconCopy"
+                :title="t('documentation.response.copy')"
+                @click="copyText(example.body)"
+              />
+            </div>
+          </template>
+        </HoppSmartTabs>
+      </div>
     </div>
   </div>
 </template>
 
 <script lang="ts" setup>
 import type { HoppRESTRequest, HoppGQLRequest } from "@apirequest/data"
-import { LATEST_RESPONSE_NAME } from "~/helpers/tab/saved-response"
+import { namedExamples } from "@apirequest/data"
 import { useClipboard } from "~/composables/clipboard"
+import { statusCodes } from "~/helpers/utils/statusCodes"
 import { computed, ref, watch } from "vue"
 import IconCopy from "~icons/lucide/copy"
 import { useI18n } from "~/composables/i18n"
@@ -119,48 +113,27 @@ import { useI18n } from "~/composables/i18n"
 const { copy: copyText } = useClipboard()
 const t = useI18n()
 
-const props = defineProps<{
-  responses?: HoppRESTRequest["responses"] | HoppGQLRequest["responses"]
-}>()
+type Example = (HoppRESTRequest | HoppGQLRequest)["responses"][string]
+function statusLabel(item: Example) {
+  const code = item.code ?? 200
+  const status = item.status?.trim()
+  return status && status !== statusCodes[code] ? `${code} - ${status}` : String(code)
+}
 
-const responseExamples = computed(() =>
-  Object.entries(props.responses ?? {}).flatMap(([name, response]) => {
-    if (!response || typeof response !== "object") return []
-    const latest = name === LATEST_RESPONSE_NAME
-    const statusCode = response.code ?? 200
-    return [
-      {
-        name: latest ? t("response.latest") : (response.name ?? name).trim(),
-        statusCode,
-        statusLabel: [statusCode, response.status?.trim()]
-          .filter(Boolean)
-          .join(" - "),
-        headers: response.headers ?? [],
-        body: response.body ?? "",
-      },
-    ]
-  })
+const props = defineProps<{ responses: Record<string, Example> }>()
+const examples = computed(() => namedExamples(props.responses))
+const selection = ref<string>()
+const selected = computed(() =>
+  examples.value.find(([key]) => key === selection.value) ??
+  examples.value.find(([, item]) => (item.code ?? 200) >= 200 && (item.code ?? 200) < 300) ??
+  examples.value[0]
 )
-
-const selectedResponseTab = ref<string>("response-0")
-const selectedContentTabs = ref<Record<number, string>>({})
-
-// Initialize tabs when responseExamples change
+const example = computed(() => selected.value?.[1])
+const selectedContentTab = ref("body")
 watch(
-  responseExamples,
-  (newExamples) => {
-    if (newExamples && newExamples.length > 0) {
-      // Set default response tab to the first example
-      selectedResponseTab.value = "response-0"
-
-      // Initialize content tabs for each response example
-      const newSelectedTabs: Record<number, string> = {}
-      newExamples.forEach((example, index) => {
-        // Default to "body" tab if body exists, otherwise "headers"
-        newSelectedTabs[index] = example.body ? "body" : "headers"
-      })
-      selectedContentTabs.value = newSelectedTabs
-    }
+  example,
+  (item) => {
+    selectedContentTab.value = item?.body ? "body" : "headers"
   },
   { immediate: true }
 )
@@ -172,28 +145,24 @@ watch(
  */
 function getStatusCodeClass(statusCode: number): string {
   if (statusCode >= 200 && statusCode < 300) {
-    return "bg-green-500/10 text-green-500 "
+    return "text-green-600"
   } else if (statusCode >= 300 && statusCode < 400) {
-    return "bg-yellow-500/10 text-yellow-500"
+    return "text-yellow-600"
   } else if (statusCode >= 400 && statusCode < 500) {
-    return "bg-orange-500/10 text-orange-500"
+    return "text-orange-600"
   } else if (statusCode >= 500) {
-    return "bg-red-500/10 text-red-500"
+    return "text-red-600"
   }
   return "bg-secondaryLight/20 text-secondaryLight"
 }
-
-/**
- * Format JSON string for display
- * @param jsonString String to format
- * @returns Formatted JSON string
- */
-function formatJSON(jsonString: string): string {
-  try {
-    const parsed = JSON.parse(jsonString || "{}")
-    return JSON.stringify(parsed, null, 2)
-  } catch (_e) {
-    return jsonString || ""
-  }
-}
 </script>
+
+<style scoped>
+.example-option {
+  @apply max-w-full break-words border-b-2 border-transparent px-2 py-2 text-secondary hover:text-secondaryDark;
+}
+
+.example-option[aria-pressed="true"] {
+  @apply border-accent text-accent;
+}
+</style>

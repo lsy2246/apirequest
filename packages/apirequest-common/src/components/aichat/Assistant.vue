@@ -557,18 +557,15 @@ const confirmTitle = computed(() => {
     return pending.environment
       ? t("ai_experiments.confirm_publish_docs_env", {
           name: pending.name,
-          version: pending.version,
           environment: pending.environment,
         })
       : t("ai_experiments.confirm_publish_docs", {
           name: pending.name,
-          version: pending.version,
         })
   }
   if (pending.kind === "unpublish-docs") {
     return t("ai_experiments.confirm_unpublish_docs", {
       name: pending.name,
-      version: pending.version,
     })
   }
   if (pending.kind === "public-mock-server") {

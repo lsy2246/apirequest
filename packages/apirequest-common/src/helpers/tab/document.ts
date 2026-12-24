@@ -195,7 +195,16 @@ export type HoppTestRunnerDocument = {
   inheritedProperties?: HoppInheritedProperty
 }
 
+export type ExampleIntent = string | {action:"add"} | {action:"copy"|"remove"; key:string}
+
 export type HoppRequestDocument = {
+  /** 打开编辑器后立即消费，只传递给当前标签。 */
+  caseIntent?: string | import("@apirequest/data").RequestCase
+  exampleIntent?: ExampleIntent
+  replayNotice?: string
+  /** 标签页私有调试草稿与发送时的原始输入，均不属于接口定义。 */
+  debugRequest?: HoppRESTRequest
+  sentRequest?: HoppRESTRequest
   /** Transient feedback; cancellation is not a transport failure. */
   requestCancelled?: boolean
   /**
@@ -320,6 +329,10 @@ export type HoppSavedGQLExampleDocument = {
 }
 
 export type HoppGQLRequestDocument = {
+  exampleIntent?: ExampleIntent
+  debugRequest?: HoppGQLRequest
+  sentRequest?: HoppGQLRequest
+  requestModePreference?: "design" | "debug"
   /**
    * The document type
    */

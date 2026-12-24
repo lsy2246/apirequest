@@ -170,8 +170,8 @@ export class InspectionService extends Service {
         if (!doc) return null
 
         if (doc.type === "test-runner") return null
-        if (doc.type === "request") return doc.request
-        if (doc.type === "gql-request") return doc.request
+        if (doc.type === "request" || doc.type === "gql-request")
+          return (doc.requestModePreference ?? "debug") === "debug" ? doc.debugRequest ?? doc.request : doc.request
         if (doc.type === "example-response") {
           return doc.response?.originalRequest ?? null
         }

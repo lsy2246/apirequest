@@ -5,7 +5,8 @@
       :title="publishedDoc.title"
       :environment-name="publishedDoc.environmentName"
     >
-      <button v-if="publishedDoc.shareHistory" class="ml-auto text-accent" @click="showHistory = true">历史记录</button>
+      <a class="ml-auto mr-3 text-accent" :href="jsonURL" target="_blank" rel="noopener noreferrer">JSON</a>
+      <button v-if="publishedDoc.shareHistory" class="text-accent" @click="showHistory = true">历史记录</button>
     </DocumentationHeader>
     <PublicationHistoryDialog
       v-if="publishedDoc?.shareHistory && showHistory"
@@ -82,7 +83,6 @@ import {
   HoppRESTRequest,
   type PublishedDocumentOutline,
   type PublishedDocumentSection,
-  type PublicationVariableOverride,
   publicationEnvironmentVariables,
 } from "@apirequest/data"
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
@@ -108,7 +108,6 @@ type DocumentationItem = {
   type: "folder" | "request"
   item: HoppCollection | HoppRESTRequest | HoppGQLRequest
   inheritedProperties: HoppInheritedProperty
-  variableOverrides?: PublicationVariableOverride[]
 }
 
 function inheritedFromCollection(
@@ -172,7 +171,11 @@ const showSectionSkeleton = computed(
 const activeItem = shallowRef<DocumentationItem>()
 const allItems = computed(() => activeItem.value ? [activeItem.value] : [])
 const slug = computed(() => String(route.params.id ?? ""))
-const version = computed(() => String(route.params.version ?? ""))
+const version = computed(() => String(route.params.version || "latest"))
+const jsonURL = computed(() => {
+  const base = "/view/" + encodeURIComponent(slug.value) + ".json"
+  return version.value === "latest" ? base : base + "/" + encodeURIComponent(version.value)
+})
 const sectionId = computed(() =>
   typeof route.query.section === "string" ? route.query.section : ""
 )
@@ -248,7 +251,7 @@ function sectionToItem(id: string, section: PublishedDocumentSection): Documenta
   const item = section.type === "request"
     ? translatePublishedRequest(section.request)
     : collectionFolderToHoppCollection({ ...section.folder, folders: [], requests: [] })
-  return { id, type: section.type, item, inheritedProperties, variableOverrides: section.variableOverrides }
+  return { id, type: section.type, item, inheritedProperties }
 }
 
 function publishedEnvironmentVariables(value: unknown): Environment["variables"] {

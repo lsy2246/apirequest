@@ -69,150 +69,6 @@
         </span>
 
         <div class="flex flex-wrap gap-2 items-center">
-          <div
-            v-if="!publishingInWorkbench && !platform.localDesktop && currentCollection && collectionID"
-          >
-            <!-- Publish Button - when not published -->
-            <HoppButtonSecondary
-              v-if="
-                currentCollection &&
-                !isCollectionPublished &&
-                hasTeamWriteAccess
-              "
-              :icon="IconShare2"
-              :label="t('documentation.publish.button')"
-              outline
-              filled
-              @click="openPublishModal"
-            />
-            <tippy
-              v-else-if="
-                currentCollection && isCollectionPublished && hasTeamWriteAccess
-              "
-              ref="publishedDropdown"
-              interactive
-              trigger="click"
-              theme="popover"
-              :on-shown="
-                () => {
-                  publishedDropdownActions?.focus()
-                  scrollToActiveDoc()
-                }
-              "
-            >
-              <div
-                class="flex items-center border border-accent pl-4 pr-2 rounded cursor-pointer"
-              >
-                <div class="relative flex items-center">
-                  <icon-lucide-globe class="svg-icons" />
-                  <span
-                    v-if="selectedVersionDoc?.autoSync"
-                    class="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-green-500 ring-1 ring-primary animate-pulse"
-                  />
-                </div>
-                <HoppButtonSecondary
-                  :icon="IconCheveronDown"
-                  reverse
-                  :label="
-                    selectedVersionDoc?.version ||
-                    t('documentation.publish.published')
-                  "
-                  class="!pr-2"
-                />
-              </div>
-
-              <template #content="{ hide }">
-                <div
-                  ref="publishedDropdownActions"
-                  class="flex flex-col focus:outline-none"
-                  tabindex="0"
-                  @keyup.escape="hide()"
-                >
-                  <div class="flex flex-col space-y-2">
-                    <HoppSmartItem
-                      :icon="IconPlus"
-                      :label="t('documentation.publish.create_new_version')"
-                      @click="
-                        () => {
-                          hide()
-                          createNewVersion()
-                        }
-                      "
-                    />
-                    <div class="h-px bg-divider my-1"></div>
-                    <div
-                      v-if="publishedDocs.length > 0"
-                      ref="publishedDocsListRef"
-                      class="flex flex-col space-y-1 mb-2 max-h-32 overflow-y-auto"
-                    >
-                      <span
-                        class="text-tiny font-bold text-secondaryLight uppercase px-2"
-                      >
-                        {{ t("documentation.publish.versions") }}
-                      </span>
-                      <div
-                        v-for="doc in publishedDocs"
-                        :key="doc.id"
-                        ref="publishedDocItemRefs"
-                        class="px-2 py-1 rounded cursor-pointer hover:bg-primaryLight flex items-center justify-between"
-                        :class="{
-                          'text-accent': doc.id === selectedVersionDoc?.id,
-                        }"
-                        @click="handleVersionSelect(doc, hide)"
-                      >
-                        <span>{{ doc.version }}</span>
-                        <icon-lucide-check
-                          v-if="doc.id === selectedVersionDoc?.id"
-                          class="w-3 h-3 text-accent"
-                        />
-                      </div>
-                    </div>
-                    <div class="h-px bg-divider my-1"></div>
-                    <div class="flex items-center space-x-2">
-                      <HoppSmartInput
-                        :model-value="existingPublishedData?.url"
-                        disabled
-                        class="flex-1 !min-w-60"
-                      />
-                      <HoppButtonSecondary
-                        v-tippy="{ theme: 'tooltip' }"
-                        :title="t('documentation.publish.copy_url')"
-                        :icon="copyIcon"
-                        @click="copyPublishedUrl"
-                      />
-                    </div>
-
-                    <HoppSmartItem
-                      v-if="
-                        selectedVersionDoc && !isLiveVersion(selectedVersionDoc)
-                      "
-                      reverse
-                      :icon="IconEye"
-                      :label="t('documentation.publish.view_snapshot')"
-                      @click="
-                        () => {
-                          hide()
-                          openPublishModalForView()
-                        }
-                      "
-                    />
-                    <HoppSmartItem
-                      v-else
-                      reverse
-                      :icon="IconPenLine"
-                      :label="t('documentation.publish.edit_published_doc')"
-                      @click="
-                        () => {
-                          hide()
-                          openPublishModal()
-                        }
-                      "
-                    />
-                  </div>
-                </div>
-              </template>
-            </tippy>
-          </div>
           <HoppButtonSecondary
             v-if="currentCollection"
             :icon="isDocumentationProcessing ? IconLoader2 : IconFileText"
@@ -238,32 +94,10 @@
     </template>
   </HoppSmartModal>
 
-  <CollectionsDocumentationPublishDocModal
-    v-if="!publishingInWorkbench && !platform.localDesktop && currentCollection && collectionID"
-    :show="showPublishModal"
-    :collection-i-d="collectionID"
-    :collection-title="
-      currentCollection.name || t('documentation.untitled_collection')
-    "
-    :workspace-type="WorkspaceType.User"
-    :workspace-i-d="isTeamCollection ? teamID || '' : ''"
-    :mode="publishModalMode"
-    :is-first-publish="!isCollectionPublished && !isCreatingNewVersion"
-    :published-doc-id="publishedDocId"
-    :existing-data="existingPublishedData"
-    :loading="isProcessingPublish"
-    @hide-modal="showPublishModal = false"
-    @publish="handlePublish"
-    @update="handleUpdate"
-    @delete="handleDelete"
-  />
 </template>
 
 <script lang="ts" setup>
-import { useClipboard } from "~/composables/clipboard"
-import { WorkspaceType } from "~/helpers/backend/enums"
-import { getWebBackend } from "~/platform/web-backend"
-import { ref, computed, watch, nextTick, onUnmounted, markRaw } from "vue"
+import { ref, computed, watch, nextTick, onUnmounted } from "vue"
 import { useI18n } from "~/composables/i18n"
 import { useToast } from "~/composables/toast"
 import { useDocumentationWorker } from "~/composables/useDocumentationWorker"
@@ -283,31 +117,11 @@ import {
 
 import { HoppTabSaveContext } from "~/helpers/tab/document"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
-import {
-  DocumentationService,
-  isLiveVersion,
-  type PublishedDocInfo,
-} from "~/services/documentation.service"
+import { DocumentationService } from "~/services/documentation.service"
 import IconFileText from "~icons/lucide/file-text"
 import IconLoader2 from "~icons/lucide/loader-2"
-import IconShare2 from "~icons/lucide/share-2"
-import IconPenLine from "~icons/lucide/pen-line"
-import IconCheveronDown from "~icons/lucide/chevron-down"
-import IconCopy from "~icons/lucide/copy"
-import IconCheck from "~icons/lucide/check"
-import IconPlus from "~icons/lucide/plus"
-import IconEye from "~icons/lucide/eye"
-import type {
-  CreatePublishedDocsArgs,
-  UpdatePublishedDocsArgs,
-} from "~/helpers/backend/graphql"
-import { platform } from "~/platform"
 import { ensureRemoteCollection, ensureRemoteRequest, remoteCollectionLocation, remoteRequestLocation } from "~/helpers/remote-collections"
 import { assertCollectionRequestLoaded, isCollectionRequestSummary } from "~/helpers/collection-summary"
-import * as TE from "fp-ts/TaskEither"
-import { pipe } from "fp-ts/function"
-import { refAutoReset } from "@vueuse/core"
-const { copy: copyText } = useClipboard()
 const t = useI18n()
 const toast = useToast()
 const props = withDefaults(
@@ -340,7 +154,6 @@ const props = withDefaults(
   }
 )
 const documentationService = useService(DocumentationService)
-const publishingInWorkbench = import.meta.env.VITE_WORKBENCH_WEB || platform.localDesktop
 const restTabs = useService(WorkspaceTabsService)
 /**
  * Mirrors a saved documentation description onto any open tabs of the request —
@@ -369,103 +182,8 @@ const syncOpenRequestTabDescription = async (
 }
 const loadingFullDocumentation = ref(false)
 const isSavingDocumentation = ref<boolean>(false)
-const isProcessingPublish = ref<boolean>(false)
-const copyIcon = refAutoReset(markRaw(IconCopy), 3000)
 const allItems = ref<Array<any>>([])
 const showAllDocumentation = ref<boolean>(false)
-const showPublishModal = ref<boolean>(false)
-const isCreatingNewVersion = ref<boolean>(false)
-const publishedDropdownActions = ref<HTMLDivElement | null>(null)
-const publishedDocsListRef = ref<HTMLDivElement | null>(null)
-const publishedDocItemRefs = ref<HTMLDivElement[]>([])
-const scrollToActiveDoc = async () => {
-  await nextTick()
-  if (!selectedVersionDoc.value || !publishedDocsListRef.value) return
-  const index = publishedDocs.value.findIndex(
-    (doc) => doc.id === selectedVersionDoc.value?.id
-  )
-  if (index !== -1 && publishedDocItemRefs.value[index]) {
-    publishedDocItemRefs.value[index].scrollIntoView({
-      block: "nearest",
-      behavior: "smooth",
-    })
-  }
-}
-// Published docs state
-const publishedDocs = computed(() => {
-  if (!props.collectionID) return []
-  return documentationService.getPublishedDocStatus(props.collectionID) || []
-})
-const selectedVersionDoc = ref<PublishedDocInfo | null>(null)
-// When viewing a snapshot from the dropdown, we use a separate ref so the
-// selected (dropdown) version isn't changed. The modal reads from this ref.
-const viewingSnapshotDoc = ref<PublishedDocInfo | null>(null)
-/**
- * Finds the live (auto-synced) version from the published docs list.
- * Falls back to the last doc (oldest, since the list is in descending order).
- */
-const findCurrentVersion = (docs: PublishedDocInfo[]): PublishedDocInfo => {
-  return docs.find((d) => isLiveVersion(d)) || docs[docs.length - 1]
-}
-watch(
-  publishedDocs,
-  (docs) => {
-    // Keep the snapshot-viewing doc in sync with the latest data (by ID)
-    if (viewingSnapshotDoc.value) {
-      const foundViewing = docs?.find(
-        (d) => d.id === viewingSnapshotDoc.value?.id
-      )
-      viewingSnapshotDoc.value = foundViewing ?? null
-    }
-    if (docs && docs.length > 0) {
-      // If we already have a selected version, try to keep it (by ID)
-      if (selectedVersionDoc.value) {
-        const found = docs.find((d) => d.id === selectedVersionDoc.value?.id)
-        if (found) {
-          selectedVersionDoc.value = found
-          return
-        }
-      }
-      // Default to the CURRENT version since the editor always shows live content
-      selectedVersionDoc.value = findCurrentVersion(docs)
-    } else {
-      selectedVersionDoc.value = null
-    }
-  },
-  { immediate: true }
-)
-const isCollectionPublished = computed(() => publishedDocs.value.length > 0)
-// The doc that the publish modal should operate on — the snapshot-being-viewed
-// takes precedence, otherwise fall back to the selected (dropdown) version.
-const activeModalDoc = computed<PublishedDocInfo | null>(
-  () => viewingSnapshotDoc.value || selectedVersionDoc.value
-)
-const publishedDocId = computed(() => activeModalDoc.value?.id)
-const existingPublishedData = computed(() => {
-  if (isCreatingNewVersion.value) return undefined
-  if (!activeModalDoc.value) return undefined
-  return {
-    id: activeModalDoc.value.id,
-    title: activeModalDoc.value.title,
-    version: activeModalDoc.value.version,
-    autoSync: activeModalDoc.value.autoSync,
-    url: activeModalDoc.value.url,
-    environmentName: activeModalDoc.value.environmentName ?? null,
-    environmentID: activeModalDoc.value.environmentID ?? null,
-  }
-})
-const isViewingSnapshot = ref(false)
-const publishModalMode = computed<"create" | "update" | "view">(() => {
-  if (isCreatingNewVersion.value) return "create"
-  if (isViewingSnapshot.value) return "view"
-  // Only allow update mode for live versions; snapshot versions open in view mode
-  if (isCollectionPublished.value) {
-    return selectedVersionDoc.value && !isLiveVersion(selectedVersionDoc.value)
-      ? "view"
-      : "update"
-  }
-  return "create"
-})
 const isDocumentationProcessing = computed(() => {
   return isProcessingDocumentation.value || loadingFullDocumentation.value
 })
@@ -549,58 +267,6 @@ watch(
   },
   { immediate: true }
 )
-const openPublishModal = () => {
-  isViewingSnapshot.value = false
-  showPublishModal.value = true
-}
-const openPublishModalForView = () => {
-  isViewingSnapshot.value = true
-  showPublishModal.value = true
-}
-/**
- * Handles version selection from the dropdown.
- * For frozen (snapshot) versions, auto-opens the snapshot view modal without
- * changing the currently selected dropdown version.
- * For live versions, just selects them (user can then click Edit).
- */
-const handleVersionSelect = (
-  doc: PublishedDocInfo,
-  hideDropdown: () => void
-) => {
-  if (!isLiveVersion(doc)) {
-    viewingSnapshotDoc.value = doc
-    hideDropdown()
-    openPublishModalForView()
-    return
-  }
-  selectedVersionDoc.value = doc
-  hideDropdown()
-}
-const createNewVersion = () => {
-  isCreatingNewVersion.value = true
-  isViewingSnapshot.value = false
-  showPublishModal.value = true
-}
-watch(showPublishModal, (isOpen) => {
-  if (!isOpen) {
-    // Reset selection back to the CURRENT version so the dropdown
-    // label matches what the editor is actually showing
-    if (isCreatingNewVersion.value && publishedDocs.value.length > 0) {
-      selectedVersionDoc.value = findCurrentVersion(publishedDocs.value)
-    }
-    viewingSnapshotDoc.value = null
-    isCreatingNewVersion.value = false
-    isViewingSnapshot.value = false
-  }
-})
-const copyPublishedUrl = async () => {
-  if (
-    existingPublishedData.value?.url &&
-    (await copyText(existingPublishedData.value.url))
-  ) {
-    copyIcon.value = markRaw(IconCheck)
-  }
-}
 const emit = defineEmits<{
   (e: "hide-modal"): void
   (e: "update:modelValue"): void
@@ -731,143 +397,5 @@ const hideModal = () => {
   emit("hide-modal")
   closeAttempted.value = false
   if (closeTimeout) clearTimeout(closeTimeout)
-}
-const handlePublish = async (
-  doc: CreatePublishedDocsArgs,
-  environmentVariables?: string
-) => {
-  isProcessingPublish.value = true
-  // Read the current collection at submission time: synchronization can assign
-  // its database ID after the publish dialog has already opened.
-  if (!props.isTeamCollection && currentCollection.value?.id) {
-    doc.collectionID = currentCollection.value.id
-  }
-  if (environmentVariables) {
-    const metadata = JSON.parse(doc.metadata || "{}")
-    metadata.environmentVariables = environmentVariables
-    doc.metadata = JSON.stringify(metadata)
-  }
-  await pipe(
-    getWebBackend().createPublishedDoc(doc),
-    TE.match(
-      (error) => {
-        console.error("Error publishing documentation:", error)
-        toast.error(t("documentation.publish.publish_error"))
-      },
-      (data) => {
-        const url = data.createPublishedDoc.url
-        toast.success(t("documentation.publish.publish_success"))
-        const newDocInfo = {
-          id: data.createPublishedDoc.id,
-          title: doc.title,
-          version: doc.version,
-          autoSync: doc.autoSync,
-          url: url,
-          environmentName: data.createPublishedDoc.environmentName ?? null,
-          environmentID: doc.environmentID ?? null,
-          collection: {
-            id: props.collectionID || "",
-          },
-          createdOn: data.createPublishedDoc.createdOn,
-          updatedOn: data.createPublishedDoc.updatedOn,
-        }
-        // Update service
-        if (props.collectionID) {
-          documentationService.setPublishedDocStatus(
-            props.collectionID,
-            newDocInfo
-          )
-        }
-        // Only select the new version if it's live; for non-live (snapshot)
-        // versions, keep the previously selected live version in the dropdown
-        // and close the modal (otherwise the mode would recompute to "update"
-        // for the still-selected live version).
-        if (isLiveVersion(newDocInfo)) {
-          selectedVersionDoc.value = newDocInfo
-          isCreatingNewVersion.value = false
-        } else {
-          isCreatingNewVersion.value = false
-          showPublishModal.value = false
-        }
-      }
-    )
-  )()
-  isProcessingPublish.value = false
-}
-const handleUpdate = async (
-  id: string,
-  doc: UpdatePublishedDocsArgs,
-  environmentVariables?: string
-) => {
-  isProcessingPublish.value = true
-  if (environmentVariables) {
-    const metadata = JSON.parse(doc.metadata || "{}")
-    metadata.environmentVariables = environmentVariables
-    doc.metadata = JSON.stringify(metadata)
-  }
-  await pipe(
-    getWebBackend().updatePublishedDoc(id, doc),
-    TE.match(
-      (error) => {
-        console.error("Error updating documentation:", error)
-        toast.error(t("documentation.publish.update_error"))
-      },
-      (data) => {
-        const url = data.updatePublishedDoc.url
-        toast.success(t("documentation.publish.update_success"))
-        // Update existing data
-        if (existingPublishedData.value) {
-          const updatedDocInfo = {
-            id: id,
-            title: data.updatePublishedDoc.title,
-            version: data.updatePublishedDoc.version,
-            autoSync: data.updatePublishedDoc.autoSync,
-            url: url,
-            environmentName: data.updatePublishedDoc.environmentName ?? null,
-            environmentID: doc.environmentID ?? null,
-            collection: {
-              id: props.collectionID || "",
-            },
-            createdOn: data.updatePublishedDoc.createdOn,
-            updatedOn: data.updatePublishedDoc.updatedOn,
-          }
-          // Update service
-          if (props.collectionID) {
-            documentationService.setPublishedDocStatus(
-              props.collectionID,
-              updatedDocInfo
-            )
-          }
-        }
-      }
-    )
-  )()
-  isProcessingPublish.value = false
-}
-const handleDelete = async () => {
-  if (!publishedDocId.value) return
-  isProcessingPublish.value = true
-  await pipe(
-    getWebBackend().deletePublishedDoc(publishedDocId.value),
-    TE.match(
-      (error) => {
-        console.error("Error deleting documentation:", error)
-        toast.error(t("documentation.publish.delete_error"))
-      },
-      () => {
-        toast.success(t("documentation.publish.delete_success"))
-        showPublishModal.value = false
-        // Update service
-        if (props.collectionID) {
-          documentationService.setPublishedDocStatus(
-            props.collectionID,
-            null,
-            publishedDocId.value
-          )
-        }
-      }
-    )
-  )()
-  isProcessingPublish.value = false
 }
 </script>

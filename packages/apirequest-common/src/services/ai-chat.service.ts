@@ -203,14 +203,12 @@ export interface PendingConfirmation {
   workspace: string | null
   /** For a run or save: the hosts the chat pointed it at. */
   hosts?: string[]
-  /** For docs: the version, and an environment whose values go public. */
-  version?: string
   environment?: string
   resolve: (confirmed: boolean) => void
 }
 /** What a confirmation shows besides its target; workspace overrides the current one. */
 type ConfirmDetail = Partial<
-  Pick<PendingConfirmation, "hosts" | "version" | "environment" | "workspace">
+  Pick<PendingConfirmation, "hosts" | "environment" | "workspace">
 >
 /** A v2 environment variable as edited from the chat. */
 interface EnvVar {
@@ -220,7 +218,7 @@ interface EnvVar {
   secret: boolean
 }
 interface CollectionRunSnapshot {
-  status: "idle" | "running" | "completed" | "stopped" | "error"
+  status: "idle" | "running" | "pausing" | "paused" | "completed" | "stopped" | "error"
   meta: TestRunnerMeta
   resultCollection?: HoppCollection
 }
@@ -399,30 +397,6 @@ const hostOf = (url: string, rest = true): string => {
   } catch (_e) {
     return authorityOf(full)
   }
-}
-/** Key words naming a URL or host: `baseUrl`, `API_HOST`, `apiBase`. */
-const URL_KEY_WORD =
-  /^(?:url|uri|host|hostname|domain|endpoint|origin|server|base|baseurl)$/
-/** Whether a variable key names a URL or host. */
-const isURLKey = (key: string) =>
-  key
-    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z]+/)
-    .some((word) => URL_KEY_WORD.test(word))
-/**
- * The host a variable value names, else "": a URL (`<<proto>>://` too), or,
- * when `bare`, a bare host or `<<var>>` (`john.doe` is no host).
- */
-const valueHost = (value: string, bare: boolean): string => {
-  const v = value.trim()
-  return /^(?:https?:|<<[^<>]+>>:?)?\/\//i.test(v) ||
-    (bare &&
-      /^(?:<<[^<>]+>>|localhost|\d{1,3}(?:\.\d{1,3}){3}|(?:[\w-]+\.)+[a-z]{2,24})(?::\d+)?(?:[/?#]|$)/i.test(
-        v
-      ))
-    ? hostOf(v)
-    : ""
 }
 /**
  * Context-fetching tools: their whole point is a large result for the model,
@@ -954,7 +928,6 @@ export class AIChatService extends Service {
     if (this.isStaleTurn(generation)) return Promise.resolve(false)
     // Only one can be open: a turn executes its tools in sequence.
     this.resolveConfirmation(false)
-    const ws = this.workspaceService.currentWorkspace.value
     const { workspace, ...rest } = detail
     return new Promise((resolve) => {
       this.pendingConfirmation.value = {
@@ -2131,32 +2104,6 @@ export class AIChatService extends Service {
     const sendsTo = hostOf(resolved)
     return sendsTo && !this.typedHost(sendsTo) ? sendsTo : ""
   }
-  /**
-   * New hosts that plain variable values now name, the user never typed.
-   * Synced to a team, teammates' `<<var>>` requests send there.
-   */
-  private variableHosts(
-    incoming: EnvVar[],
-    existing: Array<{
-      key: string
-      initialValue?: string
-      secret?: boolean
-    }>
-  ): string[] {
-    const hosts = incoming.flatMap((v) => {
-      const old = existing.find((e) => e.key.trim() === v.key.trim())
-      // A secret stays local, and a plain value can't overwrite one.
-      if (v.secret || old?.secret) return []
-      const before = old?.initialValue ?? ""
-      // A bare host counts where the key or old value says it is one.
-      const bare = isURLKey(v.key) || valueHost(before, false) !== ""
-      const host = valueHost(v.initialValue, bare)
-      return host && host !== valueHost(before, bare) && !this.typedHost(host)
-        ? [host]
-        : []
-    })
-    return [...new Set(hosts)]
-  }
   /** Records a host an upserted collection request, or its script, now sends to. */
   private noteUpsertRisk(
     definition: CollectionRequestDefinition,
@@ -2821,14 +2768,12 @@ export class AIChatService extends Service {
         return this.publishDocumentation(
           String(args.collection ?? "").trim(),
           args.title ? String(args.title).trim() : undefined,
-          args.version ? String(args.version).trim() : undefined,
           args.environment ? String(args.environment).trim() : undefined,
           batch.generation
         )
       case "unpublish_documentation":
         return this.unpublishDocumentation(
           String(args.collection ?? "").trim(),
-          args.version ? String(args.version).trim() : undefined,
           batch.generation
         )
       case "get_graphql_schema":
@@ -2966,7 +2911,6 @@ export class AIChatService extends Service {
     this.noteVariableWrites(
       vars.map((v) => ({ key: v.key, value: v.currentValue || v.initialValue }))
     )
-    const team = null
     const envID = uniqueID()
     createEnvironment(name, storedVars, envID)
     populateLocalStoresFromVariables(envID, vars)
@@ -2982,7 +2926,6 @@ export class AIChatService extends Service {
       setSelectedEnvironmentIndex({ type: "NO_ENV_SELECTED" })
       return "🌐 Cleared the active environment (No environment)."
     }
-    const team = null
     const envs = environmentsStore.value.environments
     if (!envs.length) {
       return "There are no environments yet — want me to create one?"
@@ -3061,7 +3004,6 @@ export class AIChatService extends Service {
   /** Creates a REST collection in the active workspace (personal or team). */
   private async createCollection(name: string): Promise<string> {
     if (!name) return "What should the collection be called?"
-    const team = null
     const existing = findTopLevelCollection(
       restCollectionStore.value.state,
       name
@@ -3096,7 +3038,6 @@ export class AIChatService extends Service {
   ): Promise<string> {
     if (!parentName) return "Which collection should the folder go inside?"
     if (!name) return "What should the folder be called?"
-    const team = null
     const lookup = lookupCollection(restCollectionStore.value.state, parentName)
     if (!lookup || "ambiguous" in lookup) {
       return this.collectionMiss(parentName, lookup)
@@ -3119,7 +3060,6 @@ export class AIChatService extends Service {
   ): Promise<string> {
     if (!active) return "Open a request tab first so I can save it."
     if (!name) return "Which collection should I save it into?"
-    const team = null
     const collections = restCollectionStore.value.state
     const lookup = lookupCollection(collections, name)
     if (!lookup || "ambiguous" in lookup) {
@@ -3180,7 +3120,6 @@ export class AIChatService extends Service {
     generation = this.turnGeneration
   ): Promise<string> {
     if (!name) return "Which collection should contain these requests?"
-    const team = null
     const lookup = lookupCollection(restCollectionStore.value.state, name)
     if (!lookup || "ambiguous" in lookup)
       return this.collectionMiss(name, lookup)
@@ -3293,7 +3232,6 @@ export class AIChatService extends Service {
     batch: ToolBatch
   ): Promise<string> {
     if (!reqName) return "Which request should I open?"
-    const team = null
     const collections = restCollectionStore.value.state
     const found = findRequestInTree(collections, reqName, collName)
     if (!found) {
@@ -3347,7 +3285,6 @@ export class AIChatService extends Service {
     batch: ToolBatch = { generation: this.turnGeneration, runs: null }
   ): Promise<string> {
     if (!name) return "Which collection should I run?"
-    const team = null
     const lookup = lookupCollection(restCollectionStore.value.state, name)
     if (!lookup || "ambiguous" in lookup)
       return this.collectionMiss(name, lookup)
@@ -3612,9 +3549,9 @@ export class AIChatService extends Service {
       case "published_docs/invalid_collection":
         return "that collection isn't published/publishable on the server"
       case "published_docs/not_found":
-        return "that published version no longer exists"
+        return "that publication no longer exists"
       case "published_docs/creation_failed":
-        return "the server couldn't create it (a version with that name may already exist — try again)"
+        return "the server couldn't publish this collection"
       case "user_environment/not_found":
       case "team_environment/not_found":
         return "that environment hasn't synced to the server yet or no longer exists"
@@ -3661,7 +3598,6 @@ export class AIChatService extends Service {
     return serializeGQLSchema(schema)
   }
   private async listCollections(): Promise<string> {
-    const team = null
     {
       const tree = restCollectionStore.value.state
       return tree.length
@@ -3749,7 +3685,6 @@ export class AIChatService extends Service {
     generation = this.turnGeneration
   ): Promise<string> {
     if (!collName) return "Which collection should I update?"
-    const team = null
     // ---- parse the requested changes first (no partial writes) ----
     let auth: HoppRESTAuth | undefined
     if (args.auth !== undefined) {
@@ -3811,10 +3746,6 @@ export class AIChatService extends Service {
     let personal: {
       path: string
     } | null = null
-    const teamNode: {
-      node: HoppCollection
-      path: string
-    } | null = null
     {
       const lookup = lookupCollection(restCollectionStore.value.state, collName)
       if (!lookup || "ambiguous" in lookup) {
@@ -3829,8 +3760,6 @@ export class AIChatService extends Service {
         found.collection.id ??
         found.path.split("/").pop()!
     }
-    // Synced to the team, a variable's new host redirects teammates' runs.
-    const hosts = []
     // ---- merge ----
     const existingVars = this.hydrateEnvVars(
       storeKey,
@@ -3983,12 +3912,6 @@ export class AIChatService extends Service {
       })
     }
   }
-  /** Coerces a tool argument that should be a number ("90000" counts). */
-  private optionalNumber(value: unknown): number | undefined {
-    if (value === undefined || value === null || value === "") return undefined
-    const n = Number(value)
-    return Number.isFinite(n) ? n : undefined
-  }
   private async setRequestDescription(
     description: string,
     reqName: string | undefined,
@@ -4035,7 +3958,6 @@ export class AIChatService extends Service {
       handle.commit()
       return `📝 ${verb} the request's documentation — save the request to keep it.`
     }
-    const team = null
     const collections = restCollectionStore.value.state
     const lookup = lookupRequest(collections, reqName, collName)
     if (!lookup || "ambiguous" in lookup) {
@@ -4095,7 +4017,6 @@ export class AIChatService extends Service {
   ): Promise<string> {
     if (!collName) return "Which collection should I rename?"
     if (!newName) return "What should I rename it to?"
-    const team = null
     const lookup = lookupCollection(restCollectionStore.value.state, collName)
     if (!lookup || "ambiguous" in lookup) {
       return this.collectionMiss(collName, lookup)
@@ -4122,7 +4043,6 @@ export class AIChatService extends Service {
     generation = this.turnGeneration
   ): Promise<string> {
     if (!collName) return "Which collection should I delete?"
-    const team = null
     const lookup = lookupCollection(restCollectionStore.value.state, collName)
     if (!lookup || "ambiguous" in lookup) {
       return this.collectionMiss(collName, lookup)
@@ -4138,7 +4058,7 @@ export class AIChatService extends Service {
     if (!current) {
       return `⚠️ **${label}** moved or was removed meanwhile — nothing deleted.`
     }
-    this.removePersonalNode(current.path, current.node)
+    await this.removePersonalNode(current.path, current.node)
     return `🗑️ Deleted **${label}** and everything in it.`
   }
   /** A personal collection or folder's current index path, by identity. */
@@ -4173,11 +4093,14 @@ export class AIChatService extends Service {
    * id (what sync deletes by), then re-indexing or unbinding the tabs it
    * shifted and flushing its local secret and current values.
    */
-  private removePersonalNode(path: string, node: HoppCollection) {
+  private async removePersonalNode(path: string, node: HoppCollection) {
     const indices = path.split("/").map((i) => parseInt(i))
     const lastIndex = indices[indices.length - 1]
     const parentPath = indices.slice(0, -1).join("/")
-    if (parentPath) removeRESTFolder(path, node.id)
+    if (platform.localDesktop) {
+      const { useWorkbenchRequestCases } = await import("~/composables/workbenchRequestCases")
+      await useWorkbenchRequestCases().removeLocalTarget({ kind: "collection", id: node.id || node._ref_id! })
+    } else if (parentPath) removeRESTFolder(path, node.id)
     else removeRESTCollection(lastIndex, node.id)
     const tree = restCollectionStore.value.state
     resolveSaveContextOnCollectionReorder({
@@ -4220,7 +4143,6 @@ export class AIChatService extends Service {
     description: string
   ): Promise<string> {
     if (!collName) return "Which collection should I document?"
-    const team = null
     const lookup = lookupCollection(restCollectionStore.value.state, collName)
     if (!lookup || "ambiguous" in lookup) {
       return this.collectionMiss(collName, lookup)
@@ -4254,7 +4176,6 @@ export class AIChatService extends Service {
         error: string
       }
   > {
-    const team = null
     const collections = restCollectionStore.value.state
     const lookup = lookupCollection(collections, collName)
     if (!lookup || "ambiguous" in lookup) {
@@ -4285,7 +4206,6 @@ export class AIChatService extends Service {
         error: string
       }
   > {
-    const team = null
     const envs = environmentsStore.value.environments
     const picked = pickByName(envs, envName, (e) => e.name)
     if (!picked)
@@ -4310,7 +4230,6 @@ export class AIChatService extends Service {
   private async loadPublishedDocs(
     collectionID: string
   ): Promise<PublishedDocInfo[]> {
-    const team = null
     try {
       {
         await this.documentationService.fetchUserPublishedDocs()
@@ -4320,19 +4239,9 @@ export class AIChatService extends Service {
     }
     return this.documentationService.getPublishedDocStatus(collectionID) ?? []
   }
-  private findPublishedVersion(
-    docs: PublishedDocInfo[],
-    version: string
-  ): PublishedDocInfo | undefined {
-    return (
-      docs.find((d) => d.version === version) ??
-      docs.find((d) => d.version.toLowerCase() === version.toLowerCase())
-    )
-  }
   private async publishDocumentation(
     collName: string,
     title: string | undefined,
-    version: string | undefined,
     envName: string | undefined,
     generation = this.turnGeneration
   ): Promise<string> {
@@ -4340,13 +4249,8 @@ export class AIChatService extends Service {
     if (!settingsStore.value.ENABLE_EXPERIMENTAL_DOCUMENTATION) {
       return "Documentation management is turned off. Enable it on the Documentation page."
     }
-    const team = null
     const target = await this.resolveBackendCollection(collName)
     if ("error" in target) return target.error
-    const docVersion = (version || "CURRENT").trim()
-    if (!/^[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*$/.test(docVersion)) {
-      return `⚠️ "${docVersion}" isn't a valid version — use letters, digits, dots, or dashes (e.g. CURRENT, v1, 2.0).`
-    }
     let environment:
       | {
           id: string
@@ -4359,29 +4263,18 @@ export class AIChatService extends Service {
       environment = resolved
     }
     const docs = await this.loadPublishedDocs(target.id)
-    const existing = this.findPublishedVersion(docs, docVersion)
-    if (existing && !title && !environment) {
-      return `**${target.name}** already has a published ${existing.autoSync ? "live" : "snapshot"} version ${existing.version}: ${existing.url}. Pass a title or environment to change it.`
-    }
-    // Going public, or exposing an environment's values: the user decides.
-    if (!existing || environment) {
-      if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY
-      const confirmed = await this.confirm(
-        "publish-docs",
-        target.name,
-        generation,
-        {
-          version: existing?.version ?? docVersion,
-          environment: environment?.name,
-        }
-      )
-      if (!confirmed) return `Didn't publish **${target.name}**.`
-      if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY
-    }
+    if (docs.length > 1) return "Choose the publication in Documentation Management."
+    const existing = docs[0]
+    if (existing && !title && !environment) return existing.url
+    // 更新同样会重新生成公开内容，提交前确认目标集合及所选环境。
+    if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY
+    const confirmed = await this.confirm("publish-docs", target.name, generation, {
+      environment: environment?.name ?? existing?.environmentName ?? undefined,
+    })
+    if (!confirmed) return `Didn't publish **${target.name}**.`
+    if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY
     let info: PublishedDocInfo
     if (existing) {
-      // Update only what was asked for. The sync mode is deliberately not
-      // sent: forcing autoSync on would wipe a frozen snapshot version.
       const args: UpdatePublishedDocsArgs = {
         ...(title ? { title } : {}),
         ...(environment ? { environmentID: environment.id } : {}),
@@ -4394,8 +4287,6 @@ export class AIChatService extends Service {
       info = {
         ...existing,
         title: doc.title,
-        version: doc.version,
-        autoSync: doc.autoSync,
         url: doc.url,
         environmentName:
           doc.environmentName ?? existing.environmentName ?? null,
@@ -4412,12 +4303,9 @@ export class AIChatService extends Service {
       const args: CreatePublishedDocsArgs = {
         // The page is titled like the folder, not its path.
         title: title || target.title,
-        version: docVersion,
-        autoSync: true,
         workspaceType: WorkspaceType.User,
         workspaceID: "",
         collectionID: target.id,
-        metadata: "{}",
         environmentID: environment?.id,
       }
       const res = await getWebBackend().createPublishedDoc(args)()
@@ -4428,8 +4316,6 @@ export class AIChatService extends Service {
       info = {
         id: doc.id,
         title: doc.title,
-        version: doc.version,
-        autoSync: doc.autoSync,
         url: doc.url,
         environmentName: doc.environmentName ?? null,
         environmentID: environment?.id ?? null,
@@ -4439,59 +4325,43 @@ export class AIChatService extends Service {
       }
       this.documentationService.setPublishedDocStatus(target.id, info)
     }
-    return `📖 ${existing ? "Updated" : "Published"} the documentation for **${target.name}** (version ${info.version}, ${info.autoSync ? "live, auto-synced" : "snapshot"}): ${info.url}${
+    return `📖 ${existing ? "Updated" : "Published"} the documentation for **${target.name}**: ${info.url}${
       environment
-        ? `\n⚠️ Environment **${environment.name}** is attached — its variable values are now publicly visible on that page.`
+        ? `\n⚠️ Environment **${environment.name}** is attached — check the published values before sharing this link.`
         : ""
     }`
   }
   private async unpublishDocumentation(
     collName: string,
-    version: string | undefined,
     generation = this.turnGeneration
   ): Promise<string> {
     if (!collName) return "Which collection's documentation should I unpublish?"
     if (!settingsStore.value.ENABLE_EXPERIMENTAL_DOCUMENTATION) {
       return "Documentation management is turned off. Enable it on the Documentation page."
     }
-    const team = null
     const target = await this.resolveBackendCollection(collName)
     if ("error" in target) return target.error
     const docs = await this.loadPublishedDocs(target.id)
     if (!docs.length) {
       return `**${target.name}** has no published documentation.`
     }
-    let doc: PublishedDocInfo | undefined
-    if (version) {
-      doc = this.findPublishedVersion(docs, version)
-      if (!doc) {
-        return `No published version "${version}" for **${target.name}**. Published: ${docs
-          .map((d) => d.version)
-          .join(", ")}.`
-      }
-    } else if (docs.length === 1) {
-      doc = docs[0]
-    } else {
-      return `**${target.name}** has several published versions (${docs
-        .map((d) => d.version)
-        .join(", ")}) — which one should I unpublish?`
-    }
+    if (docs.length > 1) return "Choose the publication in Documentation Management."
+    const doc = docs[0]
     // Irreversible: the public link breaks and a snapshot is gone for good.
     if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY
     const confirmed = await this.confirm(
       "unpublish-docs",
       target.name,
-      generation,
-      { version: doc.version }
+      generation
     )
-    if (!confirmed) return `Left **${target.name}** ${doc.version} published.`
+    if (!confirmed) return `Left **${target.name}** published.`
     if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY
     const res = await getWebBackend().deletePublishedDoc(doc.id)()
     if (E.isLeft(res)) {
       return `⚠️ Couldn't unpublish: ${this.describeGQLError(res.left)}.`
     }
     this.documentationService.setPublishedDocStatus(target.id, null, doc.id)
-    return `📖 Unpublished version ${doc.version} of **${target.name}**'s documentation.`
+    return `📖 Unpublished documentation for **${target.name}**.`
   }
   /** Deep-clones a request so store/tab copies stay independent of the source. */
   private cloneRequest(request: HoppRESTRequest): HoppRESTRequest {
@@ -4643,7 +4513,7 @@ export class AIChatService extends Service {
   private describeRunResponse(res: HoppRESTResponse): string {
     switch (res.type) {
       case "success":
-      case "failure": {
+      case "fail": {
         const ok = res.statusCode >= 200 && res.statusCode < 300
         const status = [res.statusCode, res.statusText]
           .filter(Boolean)

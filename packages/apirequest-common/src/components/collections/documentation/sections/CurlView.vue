@@ -1,93 +1,89 @@
 <template>
   <div v-if="request" ref="curlViewContainer" class="space-y-2">
-    <div class="rounded-md border border-divider overflow-hidden">
-      <div
-        class="flex items-center justify-between p-2 bg-divider/30 border-b border-divider"
-      >
-        <div class="text-sm font-medium text-secondaryDark flex items-center">
-          <icon-lucide-terminal class="mr-2" size="14" />
-          {{ t("documentation.curl.title") }}
-        </div>
-        <div class="flex items-center space-x-2">
-          <div>
-            <tippy
-              interactive
-              trigger="click"
-              theme="popover"
-              placement="bottom"
-              :on-shown="() => tippyActions?.focus()"
-            >
-              <HoppSmartSelectWrapper>
-                <HoppButtonSecondary
-                  :label="
-                    CodegenDefinitions.find((x) => x.name === codegenType)!
-                      .caption
-                  "
-                  outline
-                  class="flex-1 pr-8"
-                />
-              </HoppSmartSelectWrapper>
-              <template #content="{ hide }">
-                <div class="flex flex-col space-y-2">
-                  <div class="sticky top-0 z-10 flex-shrink-0 overflow-x-auto">
-                    <input
-                      v-model="searchQuery"
-                      type="search"
-                      autocomplete="off"
-                      class="input flex w-full !bg-primaryContrast p-4 py-2"
-                      :placeholder="`${t('action.search')}`"
-                    />
-                  </div>
-                  <div
-                    ref="tippyActions"
-                    class="flex flex-col focus:outline-none"
-                    tabindex="0"
-                    @keyup.escape="hide()"
-                  >
-                    <HoppSmartItem
-                      v-for="codegen in filteredCodegenDefinitions"
-                      :key="codegen.name"
-                      :label="codegen.caption"
-                      :info-icon="
-                        codegen.name === codegenType ? IconCheck : undefined
-                      "
-                      :active-info-icon="codegen.name === codegenType"
-                      @click="
-                        () => {
-                          codegenType = codegen.name
-                          codegenMode = codegen.lang
-                          hide()
-                        }
-                      "
-                    />
-
-                    <HoppSmartPlaceholder
-                      v-if="
-                        searchQuery.length !== 0 &&
-                        filteredCodegenDefinitions.length === 0
-                      "
-                      :text="`${t('state.nothing_found')} ‟${searchQuery}”`"
-                    >
-                      <template #icon>
-                        <icon-lucide-search class="svg-icons opacity-75" />
-                      </template>
-                    </HoppSmartPlaceholder>
-                  </div>
+    <div class="flex flex-wrap items-center justify-between gap-x-2 border-b border-divider px-4">
+      <h2 class="py-2 text-sm font-semibold text-secondaryDark">
+        {{ t("documentation.curl.title") }}
+      </h2>
+      <div class="flex items-center space-x-2">
+        <div>
+          <tippy
+            interactive
+            trigger="click"
+            theme="popover"
+            placement="bottom"
+            :on-shown="() => tippyActions?.focus()"
+          >
+            <HoppSmartSelectWrapper>
+              <HoppButtonSecondary
+                :label="
+                  CodegenDefinitions.find((x) => x.name === codegenType)!
+                    .caption
+                "
+                outline
+                class="flex-1 pr-8"
+              />
+            </HoppSmartSelectWrapper>
+            <template #content="{ hide }">
+              <div class="flex flex-col space-y-2">
+                <div class="sticky top-0 z-10 flex-shrink-0 overflow-x-auto">
+                  <input
+                    v-model="searchQuery"
+                    type="search"
+                    autocomplete="off"
+                    class="input flex w-full !bg-primaryContrast p-4 py-2"
+                    :placeholder="`${t('action.search')}`"
+                  />
                 </div>
-              </template>
-            </tippy>
-          </div>
-          <div class="flex space-x-2">
-            <HoppSmartItem
-              :icon="curlCopied ? IconCheck : IconCopy"
-              :title="t('documentation.curl.copy_to_clipboard')"
-              @click="copyCurlCommand"
-            />
-          </div>
+                <div
+                  ref="tippyActions"
+                  class="flex flex-col focus:outline-none"
+                  tabindex="0"
+                  @keyup.escape="hide()"
+                >
+                  <HoppSmartItem
+                    v-for="codegen in filteredCodegenDefinitions"
+                    :key="codegen.name"
+                    :label="codegen.caption"
+                    :info-icon="
+                      codegen.name === codegenType ? IconCheck : undefined
+                    "
+                    :active-info-icon="codegen.name === codegenType"
+                    @click="
+                      () => {
+                        codegenType = codegen.name
+                        codegenMode = codegen.lang
+                        hide()
+                      }
+                    "
+                  />
+
+                  <HoppSmartPlaceholder
+                    v-if="
+                      searchQuery.length !== 0 &&
+                      filteredCodegenDefinitions.length === 0
+                    "
+                    :text="`${t('state.nothing_found')} ‟${searchQuery}”`"
+                  >
+                    <template #icon>
+                      <icon-lucide-search class="svg-icons opacity-75" />
+                    </template>
+                  </HoppSmartPlaceholder>
+                </div>
+              </div>
+            </template>
+          </tippy>
+        </div>
+        <div class="flex space-x-2">
+          <HoppSmartItem
+            :icon="curlCopied ? IconCheck : IconCopy"
+            :title="t('documentation.curl.copy_to_clipboard')"
+            @click="copyCurlCommand"
+          />
         </div>
       </div>
-
-      <div class="curl-editor flex-1 w-full p-4 overflow-auto" :aria-busy="isLoading">
+    </div>
+    <div class="px-4 py-2">
+      <div class="curl-editor overflow-auto rounded bg-primaryLight p-3" :aria-busy="isLoading">
         <!-- Lazy load the code view -->
         <div v-if="!isVisible" class="text-secondary text-center py-8">
           <div class="text-sm">{{ t("documentation.curl.click_to_load") }}</div>
@@ -100,9 +96,9 @@
         <pre
           v-else-if="highlightedCode"
           ref="curlCodeContainer"
-          class="hljs-container max-w-full"
+          class="doc-code max-w-full font-mono text-xs leading-relaxed text-secondaryDark"
         ><code
-          class="hljs language-bash whitespace-pre-wrap [overflow-wrap:anywhere]"
+          class="whitespace-pre-wrap [overflow-wrap:anywhere]"
           v-html="highlightedCode"
         ></code></pre>
         <!-- XSS Note: highlightedCode is safely generated by highlight.js library -->
@@ -163,9 +159,6 @@ import swift from "highlight.js/lib/languages/swift"
 import kotlin from "highlight.js/lib/languages/kotlin"
 import clojure from "highlight.js/lib/languages/clojure"
 import hljsCurl from "highlightjs-curl"
-
-// Import highlight.js CSS for base styling
-import "highlight.js/styles/github-dark.css"
 
 // Initialize highlight.js languages only once globally
 const initializeHighlightJS = (() => {
@@ -343,6 +336,10 @@ const getEffectiveRequest = async () => {
   const effectiveReq = await getEffectiveRESTRequest(
     makeRESTRequest({
       ...props.request,
+      headers: [
+        ...(props.inheritedProperties?.headers ?? []).map((row) => row.inheritedHeader),
+        ...props.request.headers,
+      ],
     }),
     env,
     true,
@@ -357,7 +354,11 @@ const getEffectiveRequest = async () => {
 // Lazy computed for cURL command
 const curlCommand = ref<string>("")
 
+// 快速切换示例时，较早的异步生成结果不能覆盖当前示例。
+let generation = 0
 const generateCurlCommand = async () => {
+  const current = ++generation
+  curlCommand.value = ""
   if (!props.request) {
     curlCommand.value = "# No request data available"
     return
@@ -368,6 +369,7 @@ const generateCurlCommand = async () => {
   try {
     const lang = codegenType.value
     const res = await getEffectiveRequest()
+    if (current !== generation) return
 
     if (!res) {
       curlCommand.value = ""
@@ -405,10 +407,11 @@ const generateCurlCommand = async () => {
       curlCommand.value = ""
     }
   } catch (error) {
+    if (current !== generation) return
     console.error("Error generating cURL command:", error)
     curlCommand.value = "# Error generating cURL command"
   } finally {
-    isLoading.value = false
+    if (current === generation) isLoading.value = false
   }
 }
 
@@ -496,46 +499,3 @@ onUnmounted(() => {
   stop()
 })
 </script>
-
-<style scoped>
-/* Override highlight.js theme colors to match APIRequest theme */
-:deep(.hljs) {
-  background: rgb(var(--primary-light-color)) !important;
-  color: rgb(var(--secondary-dark-color)) !important;
-  padding: 0;
-  margin: 0;
-  overflow: visible;
-  display: block;
-  line-height: 1.5;
-}
-
-:deep(.hljs-container) {
-  background-color: rgb(var(--primary-light-color));
-  border-radius: 0;
-  margin: 0;
-  padding: 0;
-}
-
-/* for block of numbers */
-.hljs-ln-numbers {
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  -khtml-user-select: none;
-  -moz-user-select: none;
-  -ms-user-select: none;
-  user-select: none;
-
-  text-align: center;
-  color: #ccc;
-  border-right: 1px solid #ccc;
-  vertical-align: top;
-  padding-right: 5px;
-
-  /* your custom style here */
-}
-
-/* for block of code */
-.hljs-ln-code {
-  padding-left: 10px;
-}
-</style>

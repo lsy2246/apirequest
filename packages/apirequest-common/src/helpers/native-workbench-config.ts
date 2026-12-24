@@ -1,10 +1,15 @@
+import { localPlanSelection } from "./request-cases/selection"
+import { visibleFieldNotes } from "./visible-field-notes"
 import { appendLocalRevision, historyHTML, localRevisions, writeRevision, removeRevision } from "./native-publication-history"
 import { v4 as uuidV4 } from "uuid"
 import {
   AutomationConfigSchema,
-  applyPublicationVariableOverrides,
-  designEnvironmentIDs,
+  resolveSelection,
+  type AutomationConfig,
+  type CaseMap,
+  fillPublicationValues,
   designSnapshot,
+  namedExamples,
   Environment,
   generateUniqueRefId,
   getDefaultGQLRequest,
@@ -12,23 +17,20 @@ import {
   HoppGQLRequest,
   HoppRESTRequest,
   makeCollection,
-  parseTemplateString,
   publicationCatalog,
   readPublicationOptions,
   type RevisionInfo,
   publicationDisplayRoot,
   publicationID,
+  publicationCollectionID,
   publicationRequests,
   publicationRoot,
-  publicationVariableOverrides,
-  publicationVariableSnapshot,
+  publicationDefaults,
   publicationVariables,
   readPublicationVariableSettings,
-  scopedPublicationVariableSettings,
   selectPublicationRequests,
   type PublicationDetails,
   type PublicationInput,
-  type PublicationVariableSetting,
   type EnvironmentVariable,
 } from "@apirequest/data"
 import { z } from "zod"
@@ -39,7 +41,6 @@ import {
 } from "~/helpers/clientLocalVariables"
 import { getService } from "~/modules/dioc"
 import { CurrentValueService } from "~/services/current-environment-value.service"
-import { SecretEnvironmentService } from "~/services/secret-environment.service"
 import { LOAD_TEST_LIMITS } from "~/helpers/load-test/runner"
 import { getDefaultRESTRequest } from "~/helpers/rest/default"
 import { restCollectionStore, setRESTCollections } from "~/newstore/collections"
@@ -128,8 +129,6 @@ const shape = {
       params: z.array(header).optional(),
       requestVariables:z.array(z.unknown()).optional(),
       responses:z.record(z.unknown()).optional(),
-      designEnvironmentID:z.string().nullable().optional(),
-      designVariables:z.array(z.unknown()).optional(),
       curlOptions:z.record(z.unknown()).optional(),
       queryEncoding:z.unknown().optional(),
       preRequestScript: z.string().optional(),
@@ -144,7 +143,7 @@ const shape = {
     .object({
       title: text,
       collectionID: reference,
-      description: z.string().optional(),
+      environmentID: reference.nullable().optional(),
     })
     .strict(),
   automation: z
@@ -230,20 +229,17 @@ function activeTree() {
 // Merge per-device values only for authorized reads. Do not write them back
 // into the shared configuration or the local mutation baseline.
 function localVariables(id: string, variables: EnvironmentVariable[]) {
-  const secrets = getService(SecretEnvironmentService)
   const current = getService(CurrentValueService)
   return variables.map((variable, index) => {
-    if (variable.secret) {
-      const saved = secrets.getSecretEnvironmentVariable(id, index)
-      return saved?.key === variable.key
-        ? { ...variable, currentValue: saved.value, initialValue: saved.initialValue ?? variable.initialValue }
-        : variable
-    }
     const saved = current.getEnvironmentVariable(id, index)
     return saved?.key === variable.key
       ? { ...variable, currentValue: saved.currentValue }
       : variable
   })
+}
+
+async function planIndex() {
+  return localPlanSelection(activeTree(), (await readLocal<CaseMap>("workbench.request-cases")) ?? {})
 }
 
 export async function configurations(
@@ -306,17 +302,22 @@ export async function configurations(
     })
     return entries
   }
-  return ((await readLocal<Config[]>(key(entity))) ?? []).map((data) => ({
-    id: data.id,
-    data,
-  }))
+  const entries = (await readLocal<Config[]>(key(entity))) ?? []
+  const resolve = entity === "automation" && entries.length ? await planIndex() : undefined
+  return entries.map((data) => {
+    const config = data.config as Partial<AutomationConfig> | undefined
+    return {
+      id: data.id,
+      data: resolve && config?.followSelection ? { ...data, config: resolve(config) } : data,
+    }
+  })
 }
 
 export const nativeGuide = {
   workflow:
     "Query by stable ID and propose an explicit patch within the token's permissions. All authorized writes follow the owner approval policy.",
   fieldGuide: {
-    request: "Full saved REST or GraphQL request, including headers, params, requestVariables, body, scripts, responses with originalRequest, designEnvironmentID, designVariables, curlOptions, queryEncoding and GraphQL auth.",
+    request: "Full saved REST or GraphQL request, including headers, params, requestVariables, body, scripts, responses with originalRequest, curlOptions, queryEncoding and GraphQL auth.",
     collection: "Directory properties, variables, headers, scripts and immediate children. Request content requires request access.",
     environment: "Variables include initialValue, currentValue and secret. Global accepts variable updates.",
     documentation: "Saved document, publicationHTML, publication, options and revision contents when published.",
@@ -432,8 +433,6 @@ export async function prepareChange(change: Change, before?: Config): Promise<Co
     return {...environment,isGlobal:true}
   }
   if (change.operation === "delete") return undefined
-  if (change.entity === "documentation" && before?.publication)
-    throw new Error("Use Documentation Management to update the published scope")
   const data = editableData(change, before)
   if (change.entity === "request") {
     if (before && data.protocol !== before.protocol)
@@ -450,6 +449,8 @@ export async function prepareChange(change: Change, before?: Config): Promise<Co
     if (before && data.parentID !== before.parentID)
       throw new Error("The collection cannot move in an update")
   }
+  if (change.entity === "documentation" && before && data.collectionID !== before.collectionID)
+    throw new Error("The published collection cannot change")
   if (["documentation", "automation"].includes(change.entity)) {
     findFolder(activeTree(), String(data.collectionID ?? before?.collectionID))
   }
@@ -483,16 +484,21 @@ async function applyTree(
   before: Config | undefined,
   after: Config | undefined
 ) {
+  if (change.operation === "delete") {
+    const { useWorkbenchRequestCases } = await import("~/composables/workbenchRequestCases")
+    await useWorkbenchRequestCases().removeLocalTarget({
+      kind: change.entity === "collection" ? "collection" : "request",
+      id: change.id,
+    })
+    return
+  }
   const tree: HoppCollection[] = JSON.parse(JSON.stringify(activeTree()))
   if (change.entity === "collection") {
     const parentID = before?.parentID ?? after?.parentID
     const container =
       typeof parentID === "string" ? findFolder(tree, parentID).folders : tree
     const index = container.findIndex((folder) => uid(folder) === change.id)
-    if (change.operation === "delete") {
-      if (index < 0) throw new Error("Collection disappeared")
-      container.splice(index, 1)
-    } else if (after) {
+    if (after) {
       const collection =
         index >= 0
           ? container[index]
@@ -522,10 +528,7 @@ async function applyTree(
     const index = folder.requests.findIndex(
       (request) => uid(request) === change.id
     )
-    if (change.operation === "delete") {
-      if (index < 0) throw new Error("Request disappeared")
-      folder.requests.splice(index, 1)
-    } else if (after) {
+    if (after) {
       const value = requestValue(before, after)
       if (index < 0) folder.requests.push(value)
       else folder.requests[index] = value
@@ -535,40 +538,9 @@ async function applyTree(
   setRESTCollections(tree)
 }
 
-function markdown(value: string) {
-  return value.replace(/[\r\n]+/g, " ").replace(/[<>]/g, "")
-}
-
-function documentedEndpoint(
-  request: HoppRESTRequest | HoppGQLRequest,
-  variables: EnvironmentVariable[] = []
-) {
+function documentedEndpoint(request: HoppRESTRequest | HoppGQLRequest) {
   const endpoint = "url" in request ? request.url : request.endpoint
-  const resolved = variables.length
-    ? parseTemplateString(endpoint, variables, false, true, true)
-    : endpoint
-  const path = resolved.replace(/^\w+:\/\/[^/]+/, "").split(/[?#]/, 1)[0] || "/"
-  return `${"method" in request ? request.method : "GraphQL"} ${path}`
-}
-
-function documentationSnapshot(
-  title: string,
-  description: string,
-  collectionID: string
-) {
-  const sections = [`# ${markdown(title)}`, description]
-  scanTree([findFolder(activeTree(), collectionID)], (folder) => {
-    sections.push(`## ${markdown(folder.name)}`, folder.description ?? "")
-    for (const request of folder.requests) {
-      sections.push(
-        `### ${markdown(request.name)}`,
-        markdown(documentedEndpoint(request)),
-        request.description ?? ""
-      )
-    }
-  })
-  // 发布快照只包含接口描述和去掉主机、查询参数后的路径。
-  return sections.filter(Boolean).join("\n\n")
+  return ("method" in request ? request.method : "GraphQL") + " " + endpoint
 }
 
 export async function publishedDocumentation(id: string, history = "") {
@@ -582,7 +554,6 @@ export async function publishedDocumentation(id: string, history = "") {
     return { html: readPublicationOptions(document.data.options).shareHistory
       ? html.replace("<nav>", `<a href="/docs/${encodeURIComponent(id)}/history">历史记录</a><nav>`) : html }
   }
-  if (typeof document.data.snapshot === "string") return document.data.snapshot
   throw new Error("Documentation not found")
 }
 
@@ -593,7 +564,9 @@ export function localPublicationVariables(requestIDs: string[], environmentID?: 
   const tree = selectPublicationRequests(publicationRoot(activeTree()), requestIDs)
   const environment = environmentsStore.value.environments.find(({ id }) => id === environmentID)
   if (environmentID && !environment) throw new Error("Selected environment is not available in the workspace")
-  return publicationVariables(tree, environment?.variables, environmentsStore.value.globals)
+  return publicationDefaults(
+    designSnapshot(tree), environment?.variables, environmentsStore.value.globals.variables
+  ).variables
 }
 
 function escapeHTML(value: string) {
@@ -602,9 +575,9 @@ function escapeHTML(value: string) {
   })[part]!)
 }
 
-type PublishedFolder = Pick<HoppCollection, "id" | "name" | "folders" | "requests">
+type PublishedFolder = Pick<HoppCollection, "id" | "name" | "folders" | "requests"> & { headers?: HoppCollection["headers"] }
 
-function renderPublication(tree: PublishedFolder, title: string, variables: EnvironmentVariable[], settings: PublicationVariableSetting[], useDesign: boolean) {
+function renderPublication(tree: PublishedFolder, title: string) {
   const displayRoot = publicationDisplayRoot(tree)
   const anchor = (request: HoppRESTRequest | HoppGQLRequest) =>
     `doc-item-${publicationID(request)}`
@@ -618,31 +591,36 @@ function renderPublication(tree: PublishedFolder, title: string, variables: Envi
     )
     return `<ul>${requests.join("")}${folders.join("")}</ul>`
   }
-  function content(folder: PublishedFolder): string {
+  function content(folder: PublishedFolder, parentHeaders: HoppCollection["headers"] = []): string {
+    const inherited = parentHeaders.concat(folder.headers ?? [])
     const requests = folder.requests.map((request) => {
-      const overrides = publicationVariableOverrides(settings, publicationID(request))
-      const rest = useDesign && "endpoint" in request ? request : undefined
-      const values = rest?.requestVariables.map(({ key, value }) => ({ key, currentValue: value, initialValue: "", secret: false })) ?? []
-      const resolve = (text: string) => parseTemplateString(text, values, false, true, true)
-      const example = rest && rest.endpoint.startsWith("<<")
-        ? rest.method + " " + resolve(rest.endpoint.split(/[?#]/, 1)[0])
-        : documentedEndpoint(request, rest ? values : applyPublicationVariableOverrides(variables, overrides))
+      // 发布树已完成替换，渲染时不再解析工作区变量。
+      const rest = "endpoint" in request ? request : undefined
+      const example = rest
+        ? rest.method + " " + rest.endpoint
+        : documentedEndpoint(request)
       const field = (label: string, text: string) => text
         ? `<div data-field="${label}"><strong>${label}</strong><pre>${escapeHTML(text)}</pre></div>` : ""
       const rows = (items: HoppRESTRequest["params"]) => items.filter(v => v.active && v.key)
-        .map(v => v.key + ": " + resolve(v.value) + (v.description ? "  " + v.description : "")).join("\n")
-      const details = rest ? [
-        field("参数", rows(rest.params)),
-        field("请求头", rows(rest.headers)),
-        field("请求体", rest.body.body ? resolve(typeof rest.body.body === "string" ? rest.body.body : JSON.stringify(rest.body.body, null, 2)) : ""),
-        field("预期响应", Object.entries(rest.responses).map(([name, response]) =>
+        .map(v => v.key + ": " + v.value + (v.description ? "  " + v.description : "")).join("\n")
+      const notes = visibleFieldNotes(request)
+        .map(row => [row.area, row.key, row.description].join(" · ")).join("\n")
+      const details = [
+        field("字段说明", notes),
+        field("继承请求头", rows(inherited)),
+        field("请求头", rows(request.headers)),
+        ...(rest ? [
+          field("参数", rows(rest.params)),
+          field("请求体", rest.body.body ? (typeof rest.body.body === "string" ? rest.body.body : JSON.stringify(rest.body.body, null, 2)) : ""),
+        ] : "query" in request ? [field("查询", request.query), field("变量", request.variables)] : []),
+        field("预期响应", namedExamples<(typeof request.responses)[string]>(request.responses).map(([name, response]) =>
           [
-            [response.code ?? 200, response.status?.trim(), (response.name ?? name).trim()].filter(Boolean).join(" · "),
+            [response.code ?? 200, response.status, response.name ?? name].filter(Boolean).join(" · "),
             ...response.headers.map(h => h.key + ": " + h.value),
             response.body,
           ].join("\n")
         ).join("\n\n")),
-      ].join("") : ""
+      ].join("")
       return `<article id="${escapeHTML(anchor(request))}">
         <h3>${escapeHTML(request.name)}</h3>
         <code>${escapeHTML(example)}</code>
@@ -651,7 +629,7 @@ function renderPublication(tree: PublishedFolder, title: string, variables: Envi
       </article>`
     })
     const folders = folder.folders.map((child) =>
-      `<section data-folder-id="${escapeHTML(publicationID(child))}"><h2>${escapeHTML(child.name)}</h2>${content(child)}</section>`
+      `<section data-folder-id="${escapeHTML(publicationID(child))}"><h2>${escapeHTML(child.name)}</h2>${content(child, inherited)}</section>`
     )
     return requests.join("") + folders.join("")
   }
@@ -686,9 +664,8 @@ export function localPublicationDetails(data: Config, url: string, includeVariab
     const scope = publicationRoot(activeTree())
     const available = new Set(publicationRequests(publicationCatalog(scope)).map(({ id }) => id))
     const requestIDs = requests.filter(({ id }) => available.has(id)).map(({ id }) => id)
-    const environment = environmentsStore.value.environments.find(({ id }) => id === environmentID)
     variables = requestIDs.length ? publicationVariables(
-      selectPublicationRequests(scope, requestIDs), environment?.variables, environmentsStore.value.globals
+      designSnapshot(selectPublicationRequests(scope, requestIDs)), []
     ) : []
   }
   return {
@@ -696,7 +673,8 @@ export function localPublicationDetails(data: Config, url: string, includeVariab
     title: String(data.title),
     url,
     requestCount: data.publication ? requests.length : undefined,
-    ...(data.publication ? { options: readPublicationOptions(data.options), revision: Array.isArray(data.revisions) ? data.revisions.length : 1 } : {}),
+    followFolderIDs: data.followFolderIDs as string[] | undefined,
+    ...(data.publication ? { options: readPublicationOptions(data.options), revision: localRevisions(data).length } : {}),
     requests,
     environmentID,
     environmentName: typeof data.environmentName === "string" ? data.environmentName : null,
@@ -705,7 +683,22 @@ export function localPublicationDetails(data: Config, url: string, includeVariab
   }
 }
 
-export async function saveLocalPublication(id: string, input: PublicationInput, updating: boolean, trigger: RevisionInfo["trigger"] = updating ? "settings" : "publish") {
+// 本地预览与写入使用同一份 HTML 生成逻辑，预览不分配发布 ID 和修订号。
+function localSnapshot(source: PublishedFolder, environmentID: string | null | undefined, settings: PublicationInput["variableSettings"]) {
+  const environment = environmentsStore.value.environments.find(({ id }) => !!environmentID && id === environmentID)
+  if (environmentID && !environment) throw new Error("Selected environment is not available in the workspace")
+  const draft = designSnapshot(source)
+  const snapshot = publicationDefaults(draft, environment?.variables, environmentsStore.value.globals.variables, settings)
+  return { environment, variableSettings: snapshot.variableSettings, tree: fillPublicationValues(draft, snapshot.environmentVariables) }
+}
+
+export function previewLocalPublication(input: PublicationInput) {
+  const source = selectPublicationRequests(publicationRoot(activeTree(), input.title), input.requestIDs)
+  const { tree } = localSnapshot(source, input.environmentID, input.variableSettings)
+  return { html: renderPublication(tree, input.title) }
+}
+
+export async function saveLocalPublication(id: string, input: PublicationInput & { collectionID?: string }, updating: boolean, trigger: RevisionInfo["trigger"] = updating ? "settings" : "publish", preserveSelection = false) {
   const source = selectPublicationRequests(publicationRoot(activeTree(), input.title), input.requestIDs)
   const entries = (await readLocal<Config[]>(key("documentation"))) ?? []
   const existing = entries.find((entry) => entry.id === id)
@@ -713,23 +706,19 @@ export async function saveLocalPublication(id: string, input: PublicationInput, 
     throw new Error("Publication not found")
   const previousSettings = readPublicationVariableSettings(existing?.variableSettings)
   const refreshing = trigger === "refresh"
-  const environmentID = refreshing ? existing?.environmentID || undefined : input.environmentID
+  const environmentID = refreshing ? (typeof existing?.environmentID === "string" ? existing.environmentID : undefined) : input.environmentID
   const settings = refreshing ? previousSettings : input.variableSettings ?? []
-  const useDesign = designEnvironmentIDs(source).length > 0 || (environmentID === undefined && !settings.length)
-  const tree = useDesign ? designSnapshot(source, new Map(environmentsStore.value.environments.map(env => [env.id, env.variables]))) : source
-  const environment = !useDesign && environmentID
-    ? environmentsStore.value.environments.find(({ id }) => id === environmentID)
-    : undefined
-  if (!useDesign && environmentID && !environment) throw new Error("Selected environment is not available in the workspace")
-  const snapshot = publicationVariableSnapshot(tree, environment?.variables, useDesign ? undefined : environmentsStore.value.globals)
-  const variableSettings = scopedPublicationVariableSettings(useDesign ? [] : settings, snapshot.variables)
+  const { environment, variableSettings, tree } = localSnapshot(source, environmentID, settings)
   const saved = {
     id,
     title: input.title,
-    collectionID: publicationID(tree.folders[0]),
+    collectionID: publicationCollectionID(tree, typeof existing?.collectionID === "string" ? existing.collectionID : input.collectionID),
     publication: publicationRequests(publicationCatalog(tree)),
+    followFolderIDs: (refreshing || preserveSelection) && Array.isArray(existing?.followFolderIDs)
+      ? existing.followFolderIDs
+      : resolveSelection(localPublicationCatalog().folders, input.requestIDs).followSelection.folderIDs,
     options: readPublicationOptions(input.options ?? existing?.options),
-    publicationHTML: renderPublication(tree, input.title, snapshot.environmentVariables, variableSettings, useDesign),
+    publicationHTML: renderPublication(tree, input.title),
     variableSettings,
     environmentID: environment?.id ?? null,
     environmentName: environment?.name ?? null,
@@ -752,11 +741,17 @@ export async function saveLocalPublication(id: string, input: PublicationInput, 
 export async function refreshLocalPublicationSnapshot(document: Config) {
   const requests = document.publication as PublicationDetails["requests"] | undefined
   if (!requests?.length) throw new Error("This publication does not have a selected snapshot")
+  const folderIDs = document.followFolderIDs as string[] | undefined
+  const { selectedRequestIDs } = resolveSelection(
+    localPublicationCatalog().folders,
+    requests.map(({ id }) => id),
+    { folderIDs: folderIDs ?? [], requestIDs: [] }
+  )
   const saved = await saveLocalPublication(document.id, {
     title: String(document.title),
-    requestIDs: requests.map(({ id }) => id),
+    requestIDs: selectedRequestIDs,
   }, true, "refresh")
-  return { revision: saved.revisions.length, changed: saved.changed }
+  return { revision: saved.revisions.length, changed: saved.changed, requestCount: saved.publication.length }
 }
 
 export async function updateLocalDocument(id: string, change: (document: Config) => void) {
@@ -787,11 +782,9 @@ export async function applyConfig(
     const index = environmentsStore.value.environments.findIndex(
       (env) => env.id === id
     )
-    const secrets = getService(SecretEnvironmentService)
     const currentValues = getService(CurrentValueService)
     if (!after) {
       deleteEnvironment(index, id)
-      secrets.deleteSecretEnvironment(id)
       currentValues.deleteEnvironment(id)
     } else {
       const variables = (after.variables ??
@@ -814,10 +807,6 @@ export async function applyConfig(
     await Promise.all([
       writeLocal(STORE_KEYS.ENVIRONMENTS, environmentsStore.value.environments),
       writeLocal(
-        STORE_KEYS.SECRET_ENVIRONMENTS,
-        secrets.persistableSecretEnvironments.value
-      ),
-      writeLocal(
         STORE_KEYS.CURRENT_ENVIRONMENT_VALUE,
         currentValues.persistableEnvironments.value
       ),
@@ -827,16 +816,25 @@ export async function applyConfig(
   const list = ((await readLocal<Config[]>(key(entity))) ?? []).filter(
     (item) => item.id !== id
   )
-  const saved =
-    after && entity === "documentation"
-      ? {
-          ...after,
-          snapshot: documentationSnapshot(
-            String(after.title),
-            String(after.description ?? ""),
-            String(after.collectionID)
-          ),
-        }
-      : after
+  if (after && entity === "documentation") {
+    // 与文档管理共用选区、环境、覆盖和修订，更新时不能自动增加新接口。
+    const selected = before?.publication as PublicationDetails["requests"] | undefined
+    const requests = selected ?? publicationRequests(publicationCatalog(
+      findFolder(activeTree(), String(after.collectionID))
+    ))
+    if (!requests.length) throw new Error("No publishable requests")
+    await saveLocalPublication(id, {
+      title: String(after.title),
+      collectionID: String(after.collectionID),
+      requestIDs: requests.map(item => item.id),
+      environmentID: typeof after.environmentID === "string" ? after.environmentID : null,
+      variableSettings: readPublicationVariableSettings(before?.variableSettings),
+    }, !!before, before ? "settings" : "publish", !!selected)
+    return
+  }
+  const config = after?.config as Partial<AutomationConfig> | undefined
+  const saved = after && entity === "automation" && config?.selectedCaseIDs
+    ? { ...after, config: (await planIndex())(config, true) }
+    : after
   await writeLocal(key(entity), saved ? [...list, saved] : list)
 }

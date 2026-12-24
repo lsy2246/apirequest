@@ -13,7 +13,6 @@ import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 import {
   assertMockRequests,
-  compareAutomationReports,
   exportAutomationReport,
   HoppRESTRequest,
   EnvironmentVariable,
@@ -205,16 +204,10 @@ export class WorkbenchExecutor {
       case 'automation.resume':
       case 'automation.stop':
         return this.automation.control(uid, id, action.split('.')[1], p.choice);
-      case 'automation_report.compare':
       case 'automation_report.export': {
-        const read = async (key: string) => {
-          const [report] = (await this.automation.mcpReports(uid, 0, 1, key)).items;
-          if (!report) throw new BadRequestException('Report not found');
-          return report;
-        };
-        if (action === 'automation_report.export') return exportAutomationReport(await read(id));
-        const [base, current] = await Promise.all([read(p.baseId), read(id)]);
-        return compareAutomationReports(base as any, current as any);
+        const [report] = (await this.automation.mcpReports(uid, 0, 1, id)).items;
+        if (!report) throw new BadRequestException('Report not found');
+        return exportAutomationReport(report);
       }
       case 'automation_report.remove':
         return this.automation.deleteReport(uid, id);

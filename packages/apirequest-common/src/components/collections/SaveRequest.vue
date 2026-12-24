@@ -30,7 +30,7 @@
             :title="t('ai_experiments.generate_request_name')"
             @click="
               async () => {
-                await generateRequestName(requestContext)
+                if (requestContext) await generateRequestName(requestContext)
                 submittedFeedback = false
               }
             "
@@ -124,6 +124,7 @@
 </template>
 
 <script setup lang="ts">
+import { requestForSave } from "~/helpers/tab/request-inheritance"
 import IconFolderRoot from "~icons/lucide/folder-open";
 import IconSparkle from "~icons/lucide/sparkles";
 import IconThumbsDown from "~icons/lucide/thumbs-down";
@@ -136,7 +137,6 @@ import { useService } from "dioc/vue";
 import { cloneDeep } from "lodash-es";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useRequestNameGeneration, useSubmitFeedback } from "~/composables/ai-experiments";
-import { requestWithLatestGQLResponse, requestWithLatestRESTResponse } from "~/helpers/tab/saved-response";
 import { Picked } from "~/helpers/types/HoppPicked";
 import { cascadeParentCollectionForProperties, editRESTRequest, navigateToFolderWithIndexPath, restCollectionStore, saveRESTRequestAs, saveRESTRequestAtRoot } from "~/newstore/collections";
 import { platform } from "~/platform";
@@ -257,25 +257,24 @@ const saveRequestAs = async () => {
     return
   }
   const doc = workspaceTab.document
-  const requestUpdated =
-    doc.type === "request"
-      ? cloneDeep(requestWithLatestRESTResponse(doc))
-      : doc.type === "gql-request"
-        ? cloneDeep(requestWithLatestGQLResponse(doc))
-        : null
+  const requestUpdated = doc.type === "request" || doc.type === "gql-request"
+    ? cloneDeep(requestForSave<typeof doc.request>(doc)) : null
   if (!requestUpdated) return
   requestUpdated.name = requestName.value
   // New entries need a fresh `_ref_id` and no `id`; otherwise sync would edit the original row instead of creating a new one.
   const destination = picked.value
-  const isNewCollectionEntry =
-    destination?.pickedType !== "my-request" &&
-    destination?.pickedType !== "teams-request" &&
-    destination?.pickedType !== "gql-my-request"
+  const isNewCollectionEntry = destination?.pickedType !== "my-request"
   if (isNewCollectionEntry) {
     requestUpdated._ref_id = generateUniqueRefId("req")
     delete requestUpdated.id
   } else if (!requestUpdated._ref_id) {
     requestUpdated._ref_id = generateUniqueRefId("req")
+  }
+  // 另存为可能改变请求身份。同步身份和标题，保留标签现有的调试内容。
+  function bindDraft() {
+    if ((doc.type === "request" || doc.type === "gql-request") && doc.debugRequest && requestUpdated) {
+      doc.debugRequest = { ...doc.debugRequest, id: requestUpdated.id, _ref_id: requestUpdated._ref_id, name: requestUpdated.name }
+    }
   }
   if (!destination || destination.pickedType === "my-collection") {
     const { folderPath, insertionIndex } = destination
@@ -287,7 +286,9 @@ const saveRequestAs = async () => {
           ),
         }
       : saveRESTRequestAtRoot(requestUpdated)
+    bindDraft()
     if (isGQLRequest(requestUpdated)) {
+      if (workspaceTab.document.type !== "gql-request") return
       workspaceTab!.document = {
         ...workspaceTab!.document,
         type: "gql-request",
@@ -336,7 +337,9 @@ const saveRequestAs = async () => {
       destination.folderPath,
       requestUpdated
     )
+    bindDraft()
     if (isGQLRequest(requestUpdated)) {
+      if (workspaceTab.document.type !== "gql-request") return
       workspaceTab!.document = {
         ...workspaceTab!.document,
         type: "gql-request",
@@ -355,6 +358,7 @@ const saveRequestAs = async () => {
         ),
       }
     } else {
+      if (workspaceTab.document.type !== "request") return
       workspaceTab!.document = {
         ...workspaceTab!.document,
         request: requestUpdated as HoppRESTRequest,
@@ -402,7 +406,9 @@ const saveRequestAs = async () => {
       destination.requestIndex,
       requestUpdated
     )
+    bindDraft()
     if (isGQLRequest(requestUpdated)) {
+      if (workspaceTab.document.type !== "gql-request") return
       workspaceTab!.document = {
         ...workspaceTab!.document,
         type: "gql-request",
@@ -421,6 +427,7 @@ const saveRequestAs = async () => {
         ),
       }
     } else {
+      if (workspaceTab.document.type !== "request") return
       workspaceTab!.document = {
         ...workspaceTab!.document,
         request: requestUpdated as HoppRESTRequest,

@@ -159,6 +159,7 @@ function switchWebSocketToRequest(
       }
     ),
     isDirty: drafts.rest?.isDirty ?? true,
+    debugRequest: cloneDeep(drafts.rest?.debugRequest),
     ...context,
     response: null,
     optionTabPreference: "params",
@@ -173,6 +174,7 @@ function switchWebSocketToRequest(
       }
     ),
     isDirty: drafts.gql?.isDirty ?? true,
+    debugRequest: cloneDeep(drafts.gql?.debugRequest),
     ...context,
     response: null,
     optionTabPreference: "query",

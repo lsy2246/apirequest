@@ -29,8 +29,6 @@ export const writeRevision = (key: string, value: RevisionContent) =>
 export type LocalRevision = RevisionInfo & { title: string; key: string }
 export type DocumentConfig = { id: string } & Record<string, unknown>
 
-// Read the same escaped, path-only page that was published, including snapshots
-// created before history was enabled. No access to today's workspace is needed.
 export function localContent(doc: DocumentConfig): RevisionContent {
   const page = new DOMParser().parseFromString(
     String(doc.publicationHTML),
@@ -75,19 +73,7 @@ export function localContent(doc: DocumentConfig): RevisionContent {
 }
 
 export function localRevisions(doc: DocumentConfig): LocalRevision[] {
-  if (Array.isArray(doc.revisions)) return doc.revisions
-  if (!doc.publicationHTML) return []
-  return [
-    {
-      revision: 1,
-      title: String(doc.title),
-      key: "",
-      createdOn: "",
-      trigger: "baseline",
-      summary: revisionSummary([], localContent(doc))!,
-      deliveries: [],
-    },
-  ]
+  return doc.revisions as LocalRevision[]
 }
 
 export async function appendLocalRevision(
@@ -99,20 +85,10 @@ export async function appendLocalRevision(
   const revisions = existing ? [...localRevisions(existing)] : []
   const previous = existing?.publicationHTML ? localContent(existing) : []
   const content = localContent(saved)
-  // Missing folder IDs alone are not a published content change.
-  const comparable =
-    previous.some((item) => item.fields["目录"]) &&
-    !previous.some((item) => item.kind === "folder")
-      ? content.filter((item) => item.kind !== "folder")
-      : content
-  const summary = revisionSummary(previous, comparable)
+  const summary = revisionSummary(previous, content)
   if (summary) {
     // Immutable payloads are written first. The document and pending deliveries
     // become visible together on the subsequent workspace write.
-    if (revisions[0] && !revisions[0].key) {
-      revisions[0] = { ...revisions[0], key: "publication-revision." + uuid() }
-      await write(revisions[0].key, previous)
-    }
     const key = "publication-revision." + uuid()
     await write(key, content)
     revisions.unshift({
@@ -142,7 +118,6 @@ export async function localRevisionContent(
   const revision = localRevisions(doc).find(
     (entry) => entry.revision === number
   )
-  if (revision && !revision.key) return localContent(doc)
   if (revision?.key.startsWith("publication-revision.")) {
     const saved = await readRevision(revision.key)
     if (saved) return saved

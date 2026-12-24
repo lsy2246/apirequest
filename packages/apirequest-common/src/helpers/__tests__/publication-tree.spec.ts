@@ -35,6 +35,7 @@ function notification(
     "订单",
     {
       revision: 2,
+      hash: "0123456789abcdef01234567",
       summary: tree.summary!,
       createdOn: "2026-12-15",
       trigger: "refresh",
@@ -167,6 +168,6 @@ it("limits Feishu to 15 APIs, leaves JSON complete and preserves links on large 
   expect(payload.changes).toHaveLength(101)
   expect(card.match(/新增 GET/g)).toHaveLength(15)
   expect(card).toContain("还有 86 项变更未展开")
-  expect(card).toContain("current?history=2")
+  expect(card).toContain("current/0123456789abcdef01234567")
   expect(new TextEncoder().encode(card).length).toBeLessThan(18000)
 })

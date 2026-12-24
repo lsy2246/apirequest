@@ -476,21 +476,22 @@ model PublicationRevision {
   summary       Json
   deliveries    Json
   pending       Boolean       @default(false)
+  publicHash     String?
+  publicSnapshot Json?
 
   @@id([publicationID, revision])
+  @@index([publicationID, publicHash])
   @@index([pending, createdOn])
 }
 
 model PublishedDocs {
   revisions            PublicationRevision[]
   id                   String        @id @default(cuid())
-  slug                 String
+  slug                 String        @unique
   title                String
   collectionID         String
   creatorUid           String
-  version              String
-  autoSync             Boolean
-  documentTree         Json? // Optional if autoSync is true
+  documentTree         Json?
   workspaceType        WorkspaceType
   workspaceID          String
   environmentID        String?
@@ -500,7 +501,6 @@ model PublishedDocs {
   createdOn            DateTime      @default(now()) @db.Timestamptz(3)
   updatedOn            DateTime      @updatedAt @db.Timestamptz(3)
 
-  @@unique([slug, version])
   @@index([collectionID])
 }
 

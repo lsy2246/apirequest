@@ -32,6 +32,9 @@ import { SortModule } from './orchestration/sort/sort.module';
 import { MockServerModule } from './mock-server/mock-server.module';
 import { PublishedDocsModule } from './published-docs/published-docs.module';
 
+import { scriptPool } from './workbench-mcp/script-execution';
+import { mockScriptPool } from './mock-server/mock-actions';
+
 @Module({
   imports: [
     WorkbenchMcpModule,
@@ -114,4 +117,13 @@ import { PublishedDocsModule } from './published-docs/published-docs.module';
   ],
   controllers: [AppController],
 })
-export class AppModule {}
+export class AppModule {
+  onApplicationBootstrap() {
+    scriptPool.warm();
+    mockScriptPool.warm();
+  }
+
+  async onModuleDestroy() {
+    await Promise.all([scriptPool.close(), mockScriptPool.close()]);
+  }
+}

@@ -134,3 +134,5 @@ export type {
 export { extend as extendStore } from "@store/v/1"
 
 export type { LogLevel, LogCapability, LogError, LogV1 } from "@log/v/1"
+
+export { writeDesktopEntries } from "./store/impl/desktop/v/1"

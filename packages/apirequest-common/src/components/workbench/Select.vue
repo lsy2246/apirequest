@@ -12,6 +12,7 @@
           ref="trigger"
           type="button"
           class="select-trigger"
+          :class="{ compact }"
           :disabled="disabled"
           :aria-label="label"
         >
@@ -39,6 +40,7 @@
       <SelectPortal :to="portalTarget">
         <SelectContent
           class="workbench-select-content"
+          :class="{ compact }"
           position="popper"
           align="start"
           :side-offset="6"
@@ -89,6 +91,7 @@ const props = defineProps<{
     icon?: Component
   }[]
   label: string
+  compact?: boolean
   placeholder?: string
   disabled?: boolean
 }>()
@@ -154,6 +157,19 @@ useEventListener(
   outline: 2px solid var(--accent-color);
   outline-offset: 2px;
 }
+/* 表格单元格已有分隔线，紧凑模式在单元格内显示焦点和展开状态。 */
+.select-trigger.compact {
+  @apply min-h-8 cursor-pointer gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-secondaryDark hover:bg-primaryLight;
+}
+.select-trigger.compact:focus-visible,
+.select-trigger.compact[data-state="open"] {
+  @apply bg-primaryLight text-accent;
+  outline: 1px solid var(--accent-color);
+  outline-offset: -1px;
+}
+.select-trigger.compact :deep(svg) {
+  @apply h-3.5 w-3.5 text-secondary;
+}
 </style>
 
 <!-- Reka portals content through a fragment; popup styles must not depend on the SFC scope attribute. -->
@@ -174,6 +190,12 @@ useEventListener(
   color: var(--secondary-dark-color);
   box-shadow: var(--workbench-shadow);
   font: var(--font-size-body) / var(--line-height-body) var(--font-sans);
+}
+.workbench-select-content.compact {
+  width: max(7rem, var(--reka-select-trigger-width));
+}
+.workbench-select-content.compact .select-option {
+  @apply min-h-8 gap-2 px-2 py-1.5;
 }
 .workbench-select-content .select-option {
   @apply relative flex min-h-9 select-none items-center gap-3 px-3 py-2 text-left outline-none;

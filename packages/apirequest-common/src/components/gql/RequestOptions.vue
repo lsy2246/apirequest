@@ -161,6 +161,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: GqlRequestOptionsModel): void
+  (e: "sent", value: HoppGQLRequest): void
   (e: "update:optionTab", value: GQLOptionTabs): void
   (e: "update:response", value: GQLResponseEvent[]): void
   (e: "update:testResults", value: HoppTestResult | null | undefined): void
@@ -218,7 +219,7 @@ const activeGQLHeadersCount = computed(
 const runQuery = async (
   definition: gql.OperationDefinitionNode | null = null
 ) => {
-  if (!props.tabId) return
+  if (!props.tabId || !props.showRunActions) return
   const startTime = Date.now()
   startPageProgress()
   // Hoisted so the catch can tell subscription runs apart — their
@@ -252,6 +253,7 @@ const runQuery = async (
     // so edits during the run's awaits can't change what's sent — auth
     // editors mutate nested fields in place, so a shallow clone wouldn't hold
     const runRequest = cloneDeep(request.value) as HoppGQLRequest
+    emit("sent", runRequest)
     const runInheritedAuth = cloneDeep(
       props.inheritedProperties?.auth.inheritedAuth
     ) as HoppGQLAuth | undefined
@@ -379,7 +381,7 @@ if (props.tabId) {
       ) {
         const response = [
           {
-            type: "error",
+            type: "error" as const,
             error: {
               message: newVal.error.message(t),
               type: newVal.error.type,
@@ -454,8 +456,8 @@ defineActionHandler(
 defineActionHandler("request.reset", clearGQLQuery, runActionsActive)
 
 defineActionHandler("request.open-tab", ({ tab }) => {
-  selectedOptionTab.value = tab as GQLOptionTabs
-})
+  if (showTab(tab as GQLOptionTabs)) selectedOptionTab.value = tab as GQLOptionTabs
+}, computed(() => "responses" in props.modelValue))
 </script>
 
 <style lang="scss" scoped>

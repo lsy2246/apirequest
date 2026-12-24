@@ -1,103 +1,19 @@
 <template>
-  <div class="flex flex-1 flex-col">
-    <div
-      class="sticky top-upperMobileSecondaryStickyFold z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4 sm:top-upperSecondaryStickyFold"
-    >
-      <span class="flex items-center">
-        <label class="truncate font-semibold text-secondaryLight">
-          {{ t("request.content_type") }}
-        </label>
-        <tippy
-          interactive
-          trigger="click"
-          theme="popover"
-          :on-shown="() => tippyActions.focus()"
-        >
-          <HoppSmartSelectWrapper>
-            <HoppButtonSecondary
-              :label="body.contentType || t('state.none')"
-              class="ml-2 rounded-none pr-8"
-            />
-          </HoppSmartSelectWrapper>
-          <template #content="{ hide }">
-            <div
-              ref="tippyActions"
-              class="flex flex-col space-y-2 divide-y divide-dividerLight focus:outline-none"
-              tabindex="0"
-              @keyup.escape="hide()"
-            >
-              <HoppSmartItem
-                :label="t('state.none')"
-                :info-icon="
-                  (body.contentType === null ? IconDone : null) as any
-                "
-                :active-info-icon="body.contentType === null"
-                @click="
-                  () => {
-                    body.contentType = null
-                    body.body = null
-                    hide()
-                  }
-                "
-              />
-              <div
-                v-for="(
-                  contentTypeItems, contentTypeItemsIndex
-                ) in segmentedContentTypes"
-                :key="`contentTypeItems-${contentTypeItemsIndex}`"
-                class="flex flex-col text-left"
-              >
-                <div class="flex rounded px-4 py-2">
-                  <span class="text-tiny font-bold text-secondaryLight">
-                    {{ t(contentTypeItems.title) }}
-                  </span>
-                </div>
-                <div class="flex flex-col">
-                  <HoppSmartItem
-                    v-for="(
-                      contentTypeItem, contentTypeIndex
-                    ) in contentTypeItems.contentTypes"
-                    :key="`contentTypeItem-${contentTypeIndex}`"
-                    :label="contentTypeItem"
-                    :info-icon="
-                      contentTypeItem === body.contentType
-                        ? IconDone
-                        : undefined
-                    "
-                    :active-info-icon="contentTypeItem === body.contentType"
-                    @click="
-                      () => {
-                        body.contentType = contentTypeItem
-                        hide()
-                      }
-                    "
-                  />
-                </div>
-              </div>
-            </div>
-          </template>
-        </tippy>
+  <div class="flex min-w-0 flex-1 flex-col">
+    <div class="body-tools sticky top-upperMobileSecondaryStickyFold z-10 flex shrink-0 flex-wrap items-center gap-x-2 border-b border-dividerLight bg-primary px-3 sm:top-upperSecondaryStickyFold">
+      <BodyFormat :model-value="body.contentType" @update:model-value="changeFormat" />
+      <div class="ml-auto flex min-w-0 items-center">
         <AppInspection :inspection-results="tabResults" />
         <HoppButtonSecondary
+          v-if="!compact || mismatch"
           v-tippy="{ theme: 'tooltip' }"
           :title="t('request.override_help')"
-          :label="
-            overridenContentType
-              ? `${t('request.overriden')}: ${overridenContentType}`
-              : t('request.override')
-          "
-          :icon="overridenContentType ? IconInfo : IconRefreshCW"
-          :class="[
-            '!px-1 !py-0.5',
-            {
-              'text-yellow-500 hover:text-yellow-500': overridenContentType,
-            },
-          ]"
-          filled
-          outline
+          :label="mismatch ? t('request.overriden') + ': ' + overridenContentType : undefined"
+          :icon="mismatch ? IconInfo : IconRefreshCW"
+          :class="{ 'text-yellow-500 hover:text-yellow-500': mismatch }"
           @click="contentTypeOverride('headers')"
         />
-      </span>
+      </div>
     </div>
     <HttpBodyParameters
       v-if="body.contentType === 'multipart/form-data'"
@@ -121,7 +37,7 @@
       :scoped-envs="scopedEnvs"
     />
     <HoppSmartPlaceholder
-      v-if="body.contentType == null"
+      v-if="body.contentType == null && !compact"
       :src="`/images/states/${colorMode.value}/upload_single_file.svg`"
       :alt="`${t('empty.body')}`"
       :text="t('empty.body')"
@@ -139,9 +55,9 @@ import { useVModel } from "@vueuse/core";
 import * as A from "fp-ts/Array";
 import { pipe } from "fp-ts/function";
 import * as O from "fp-ts/Option";
-import { computed, ref } from "vue";
-import { segmentedContentTypes } from "~/helpers/utils/contenttypes";
-import IconDone from "~icons/lucide/check";
+import { computed, toRaw } from "vue";
+import { createBodyPicker } from "~/helpers/rest/body-format"
+import BodyFormat from "./BodyFormat.vue"
 import IconInfo from "~icons/lucide/info";
 import IconRefreshCW from "~icons/lucide/refresh-cw";
 import { RESTOptionTabs } from "./RequestOptions.vue";
@@ -154,6 +70,7 @@ const colorMode = useColorMode()
 const t = useI18n()
 
 const props = defineProps<{
+  compact?: boolean
   body: HoppRESTReqBody
   headers: HoppRESTHeader[]
   envs?: AggregateEnvironment[]
@@ -169,6 +86,11 @@ const emit = defineEmits<{
 
 const headers = useVModel(props, "headers", emit)
 const body = useVModel(props, "body", emit)
+
+const pickBody = createBodyPicker()
+function changeFormat(format: HoppRESTReqBody["contentType"]) {
+  body.value = pickBody(toRaw(body.value), format)
+}
 
 const overridenContentType = computed(() =>
   pipe(
@@ -200,8 +122,9 @@ const isContentTypeAlreadyExist = () => {
   )
 }
 
-// Template refs
-const tippyActions = ref<any | null>(null)
+const mismatch = computed(() =>
+  Boolean(overridenContentType.value && overridenContentType.value !== body.value.contentType)
+)
 
 const tabs = useService(WorkspaceTabsService)
 const inspectionService = useService(InspectionService)

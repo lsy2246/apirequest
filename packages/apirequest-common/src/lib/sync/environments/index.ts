@@ -6,12 +6,10 @@ import { runGQLSubscription } from "~/helpers/backend/GQLClient";
 import { settingsStore } from "~/newstore/settings";
 import { EnvironmentsPlatformDef } from "~/platform/environments";
 
-import { environnmentsSyncer } from "./sync";
+import { environmentsSyncer } from "./sync";
 
 import { Environment, GlobalEnvironment } from "@apirequest/data";
 import { platform } from "~/platform";
-import { getService } from "~/modules/dioc";
-import { SecretEnvironmentService } from "~/services/secret-environment.service";
 import { runDispatchWithOutSyncing } from "..";
 import { createUserGlobalEnvironment, getGlobalEnvironments, getUserEnvironments, runUserEnvironmentCreatedSubscription, runUserEnvironmentDeletedSubscription, runUserEnvironmentUpdatedSubscription } from "./api";
 
@@ -19,19 +17,10 @@ function initEnvironmentsSync() {
   const authEvents$ = platform.auth.getAuthEventsStream()
   const currentUser$ = platform.auth.getCurrentUserStream()
   const isLocal = platform.auth.localSessionState?.value === "ready"
-  if (isLocal) {
-    // 预览、检查器及执行器共用当前工作台的变量，订阅刷新或切换环境后不沿用旧快照。
-    getService(SecretEnvironmentService).bindWorkspaceVariables((id) => {
-      const state = environmentsStore.value
-      return id === "Global"
-        ? state.globals.variables
-        : state.environments.find((env) => env.id === id)?.variables
-    })
-  }
   let initialLoad: Promise<void> | undefined
 
-  environnmentsSyncer.startStoreSync()
-  environnmentsSyncer.setupSubscriptions(setupSubscriptions)
+  environmentsSyncer.startStoreSync()
+  environmentsSyncer.setupSubscriptions(setupSubscriptions)
 
   currentUser$.subscribe((user) => {
     if (!user) return
@@ -46,18 +35,18 @@ function initEnvironmentsSync() {
       settingsStore.value.syncEnvironments &&
       (event.event === "login" || event.event === "token_refresh")
     ) {
-      environnmentsSyncer.startListeningToSubscriptions()
+      environmentsSyncer.startListeningToSubscriptions()
     }
 
     if (event.event === "logout") {
-      environnmentsSyncer.stopListeningToSubscriptions()
+      environmentsSyncer.stopListeningToSubscriptions()
     }
   })
 
   // 单人会话先于同步初始化建立，加载完 PostgreSQL 中的环境后直接开启订阅。
   return initialLoad?.then(() => {
     if (settingsStore.value.syncEnvironments) {
-      environnmentsSyncer.startListeningToSubscriptions()
+      environmentsSyncer.startListeningToSubscriptions()
     }
   })
 }
@@ -169,9 +158,8 @@ function setupUserEnvironmentUpdatedSubscription() {
         runDispatchWithOutSyncing(() => {
           const parsed = JSON.parse(variables)
 
-          setGlobalEnvVariables(
-            GlobalEnvironment.parse(parsed)
-          )
+          const global = GlobalEnvironment.parse(parsed)
+          setGlobalEnvVariables(global)
         })
       } else {
         // handle the case for normal environments

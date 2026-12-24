@@ -10,7 +10,9 @@ jest.mock('src/utils', () => ({
 describe('server request cases', () => {
   const first = { ...newRequestCase(), id: 'case-1', name: 'First' };
   const prisma = {
-    userRequest: { findFirst: jest.fn() },
+    $queryRaw: jest.fn(),
+    $transaction: jest.fn().mockImplementation(async fn => fn(prisma)),
+    userRequest: { findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     userRequestSummary: { findMany: jest.fn() },
     workbenchRequestCases: {
       findUnique: jest.fn(),
@@ -30,7 +32,6 @@ describe('server request cases', () => {
       { id: 'request-1', collectionID: 'folder', title: 'Request', gql: false },
     ]);
     index.index.mockResolvedValue({
-      schemaVersion: 1,
       collections: [{ id: 'folder', parentID: null, title: 'Folder' }],
       requests: [],
       lazyRequests: true,
@@ -52,7 +53,6 @@ describe('server request cases', () => {
 
   it('covers nested folders in a single recursive catalog read', async () => {
     index.index.mockResolvedValueOnce({
-      schemaVersion: 1,
       collections: [
         { id: 'folder', parentID: null },
         { id: 'child', parentID: 'folder' },
@@ -146,13 +146,18 @@ describe('saved plan case selections', () => {
 
   function fixture() {
     const prisma = {
-      userRequest: { count: jest.fn().mockResolvedValue(1) },
+      userCollection: { findMany: jest.fn().mockResolvedValue([{ id: 'folder' }]) },
+      userRequest: {
+        count: jest.fn().mockResolvedValue(1),
+        findMany: jest.fn().mockResolvedValue([{
+          id: 'request-1', collectionID: 'folder', workbenchCases: { summary: [entry] },
+        }]),
+      },
       workbenchConfig: {
         create: jest.fn(async ({ data }: { data: { value: string } }) => data),
       },
-      $transaction: jest.fn((writes: Promise<unknown>[]) =>
-        Promise.all(writes),
-      ),
+      $queryRaw: jest.fn(),
+      $transaction: jest.fn().mockImplementation(async fn => fn(prisma)),
     };
     const domain = {
       get: jest.fn().mockResolvedValue({ id: 'folder', title: 'Folder' }),
@@ -206,6 +211,7 @@ describe('saved plan case selections', () => {
       prisma.workbenchConfig.create.mock.calls[0][0].data.value,
     ).config;
     expect(saved).toMatchObject(selection);
+    expect(saved.followSelection).toEqual({ folderIDs: ['folder'], requestIDs: ['request-1'] });
     expect(saved).not.toHaveProperty('requestCases');
   });
 });

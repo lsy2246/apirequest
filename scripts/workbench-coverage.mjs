@@ -110,6 +110,7 @@ const transport = "transport"
 const view = "view"
 const absent = "unavailable"
 const inventory = {
+  "workbench-mcp/mcp-http": { [transport]: "ALL:" },
   "workbench-mcp/mcp": {
     "documentation.list": "GET:publications",
     "documentation.scope": "GET:publications/scope",
@@ -123,7 +124,7 @@ const inventory = {
     "documentation.refresh": "POST:publications/:id/refresh",
     [owner]:
       "POST:proposals/:id/task GET:state GET:proposals POST:tokens POST:tokens/:id/permissions POST:tokens/:id/copy POST:tokens/:id/delete POST:proposals/:id/decision POST:approval-policy POST:custom-prompt",
-    [transport]: "POST:tool GET:events GET:sessions/:id POST:sessions/:id/reply GET:proposals/:id",
+    [transport]: "GET:events GET:sessions/:id POST:sessions/:id/reply GET:proposals/:id",
     "request_cases.list": "GET:request-cases/all POST:request-cases/catalog POST:request-cases/batch",
     "request_cases.get": "GET:request-cases/requests/:id",
     "request_cases.update": "POST:request-cases/requests/:id",
@@ -267,7 +268,7 @@ function check(file, actual, mapping, web) {
 }
 for (const [name, mapping] of Object.entries(inventory)) {
   const file = source(backend + name + ".controller.ts")
-  const keys = [...file.matchAll(/@(Get|Post|Put|Patch|Delete)\(\s*(?:['"]([^'"]*)['"])?\s*\)/g)].map(
+  const keys = [...file.matchAll(/@(Get|Post|Put|Patch|Delete|All)\(\s*(?:['"]([^'"]*)['"])?\s*\)/g)].map(
     ([, method, path]) => method.toUpperCase() + ":" + (path ?? "")
   )
   check(name, keys, mapping, true)

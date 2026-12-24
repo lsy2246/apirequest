@@ -1,26 +1,33 @@
 <template>
-  <div v-if="body && body.contentType" class="max-w-2xl space-y-2">
+  <div v-if="body && body.contentType" class="space-y-2">
     <h2
       class="text-sm font-semibold text-secondaryDark flex items-end px-4 p-2 border-b border-divider"
     >
       {{ t("documentation.body.title") }}
     </h2>
-    <div class="p-4">
-      <div class="flex items-center mb-2">
-        <span class="font-medium text-secondaryDark w-32"
+    <div class="px-4 py-2">
+      <div class="flex flex-wrap items-center gap-2 mb-2">
+        <span class="font-medium text-secondaryDark"
           >{{ t("documentation.body.content_type") }}:</span
         >
         <span class="px-2 py-1 text-xs rounded bg-divider text-secondaryDark">
           {{ body.contentType }}
         </span>
+        <HoppSmartItem
+          v-if="typeof body.body === 'string' && body.body"
+          class="ml-auto"
+          :icon="copied ? IconCheck : IconCopy"
+          :title="t('documentation.copy_to_clipboard')"
+          @click="copy(body.body)"
+        />
       </div>
 
       <!-- Display body content based on type -->
-      <div v-if="body.contentType === 'application/json'">
-        <pre
-          class="bg-primaryLight p-3 rounded my-2 overflow-auto max-h-64 text-xs font-mono text-secondaryLight"
-          >{{ formatJSON(body.body) }}</pre>
-      </div>
+      <pre
+        v-if="highlightedJSON"
+        class="doc-code max-h-64 overflow-auto rounded bg-primaryLight p-3 font-mono text-xs leading-relaxed text-secondaryDark"
+        v-html="highlightedJSON"
+      />
 
       <div v-else-if="body.contentType === 'application/x-www-form-urlencoded'">
         <table class="w-full border-collapse mt-2">
@@ -61,28 +68,29 @@
 </template>
 
 <script lang="ts" setup>
-import { HoppRESTReqBody, parseRawKeyValueEntries } from "@apirequest/data";
-import { useI18n } from "~/composables/i18n";
+import { computed } from "vue"
+import hljs from "highlight.js/lib/core"
+import json from "highlight.js/lib/languages/json"
+import IconCheck from "~icons/lucide/check"
+import IconCopy from "~icons/lucide/copy"
+import { useClipboard } from "~/composables/clipboard"
+import { HoppRESTReqBody, parseRawKeyValueEntries } from "@apirequest/data"
+import { useI18n } from "~/composables/i18n"
 
 const t = useI18n()
 
-defineProps<{
+const { copy, copied } = useClipboard()
+const props = defineProps<{
   body: HoppRESTReqBody | null | undefined
 }>()
 
-/**
- * Format JSON string for display
- * @param jsonString String to format
- * @returns Formatted JSON string
- */
-function formatJSON(jsonString: string): string {
-  try {
-    const parsed = JSON.parse(jsonString || "{}")
-    return JSON.stringify(parsed, null, 2)
-  } catch (_e) {
-    return jsonString || ""
-  }
-}
+const highlightedJSON = computed(() => {
+  const body = props.body
+  if (body?.contentType !== "application/json" || typeof body.body !== "string")
+    return ""
+  if (!hljs.getLanguage("json")) hljs.registerLanguage("json", json)
+  return hljs.highlight(body.body, { language: "json" }).value
+})
 
 /**
  * Parse form data into key-value pairs

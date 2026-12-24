@@ -103,14 +103,7 @@ export const fields: Record<Entity, string[]> = {
   collection: ['title', 'parentID', 'type', 'data'],
   request: ['title', 'collectionID', 'type', 'request'],
   environment: ['name', 'variables', 'isGlobal'],
-  documentation: [
-    'title',
-    'collectionID',
-    'version',
-    'autoSync',
-    'metadata',
-    'environmentID',
-  ],
+  documentation: ['title', 'collectionID', 'environmentID'],
   automation: ['name', 'collectionID', 'environmentID', 'config'],
   load_test: ['name', 'requestID', 'environmentID', 'config'],
   websocket: ['name', 'url', 'protocols'],
@@ -139,8 +132,6 @@ export function validateData(
   if (value.variables !== undefined && !Array.isArray(value.variables))
     throw new BadRequestException('variables must be an array');
   if (kind === 'collection' && value.data !== undefined) object(value.data);
-  if (kind === 'documentation' && value.metadata !== undefined)
-    object(value.metadata);
   if (kind === 'environment' && value.variables !== undefined) {
     for (const variable of value.variables) {
       object(variable);
@@ -156,12 +147,9 @@ export function validateData(
         );
     }
   }
-  if (
-    kind === 'documentation' &&
-    value.autoSync !== undefined &&
-    typeof value.autoSync !== 'boolean'
-  )
-    throw new BadRequestException('autoSync must be a boolean');
+  if (kind === 'documentation' && value.environmentID != null &&
+      (typeof value.environmentID !== 'string' || !value.environmentID.trim()))
+    throw new BadRequestException('Invalid environment ID');
   if (
     kind === 'websocket' &&
     value.protocols !== undefined &&

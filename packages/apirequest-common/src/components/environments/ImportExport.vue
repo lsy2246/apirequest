@@ -38,7 +38,6 @@ import { mergeEnvironmentVariables } from "~/helpers/import-export/import/merge-
 import { populateLocalStoresFromVariables, promoteInitialValueForImport, stripClientLocalValuesForWire } from "~/helpers/clientLocalVariables";
 import { addGlobalEnvVariable, appendEnvironments, getGlobalVariables, environmentsStore, setGlobalEnvVariables, updateEnvironment } from "~/newstore/environments";
 import { CurrentValueService } from "~/services/current-environment-value.service";
-import { SecretEnvironmentService } from "~/services/secret-environment.service";
 import { platform } from "~/platform";
 const props = defineProps<{
   teamEnvironments?: Environment[]
@@ -49,7 +48,6 @@ const props = defineProps<{
 const t = useI18n()
 const toast = useToast()
 const currentEnvironmentValueService = useService(CurrentValueService)
-const secretEnvironmentService = useService(SecretEnvironmentService)
 const isRESTImporterInProgress = ref(false)
 const targetImportError = ref("")
 const showImportFailedError = () => toast.error(t("import.failed"))
@@ -102,17 +100,6 @@ function importToTarget(imported: Environment) {
     : environmentsStore.value.environments[index]
   if (!current) throw new Error(t("import.failed"))
   const hydrated = current.variables.map((variable, varIndex) => {
-    if (variable.secret) {
-      const stored = secretEnvironmentService.getSecretEnvironmentVariable(
-        id,
-        varIndex
-      )
-      return {
-        ...variable,
-        initialValue: stored?.initialValue ?? variable.initialValue,
-        currentValue: stored?.value ?? variable.currentValue,
-      }
-    }
     return {
       ...variable,
       currentValue:
@@ -134,24 +121,10 @@ const handleImportToStore = async (
   environments: Environment[],
   globalEnvs: Environment[] = []
 ) => {
-  // Per-env populate happens inside MY_ENV / TEAMS branches below, each
-  // keyed appropriately. Globals share the single `"Global"` key and must
-  // merge with existing entries — hydrate, concat, populate once.
   if (globalEnvs.length > 0) {
     const importedGlobals = globalEnvs.flatMap(({ variables }) => variables)
     const existingHydrated: Environment["variables"] = getGlobalVariables().map(
       (v, i) => {
-        if (v.secret) {
-          const stored = secretEnvironmentService.getSecretEnvironmentVariable(
-            "Global",
-            i
-          )
-          return {
-            ...v,
-            initialValue: stored?.initialValue ?? "",
-            currentValue: stored?.value ?? "",
-          }
-        }
         const stored = currentEnvironmentValueService.getEnvironmentVariable(
           "Global",
           i
@@ -162,16 +135,7 @@ const handleImportToStore = async (
         }
       }
     )
-    // `populateLocalStoresFromVariables` is a full replace for `"Global"`.
-    // Relies on the sync path above (`getGlobalVariables()` → hydrate →
-    // concat) running with no awaits in between — a future refactor that
-    // introduces one between the snapshot and this call would silently
-    // drop any global added meanwhile.
-    //
-    // Promote on the IMPORTED slice only (not `existingHydrated`) so a
-    // legacy export shape (`initialValue` set, `currentValue: ""`) lands
-    // its secrets correctly, while user-cleared existing globals stay
-    // cleared per the rehydration semantic.
+    // 仅导入的变量用初始值填充空当前值，已有的空值保持不变。
     populateLocalStoresFromVariables("Global", [
       ...existingHydrated,
       ...promoteInitialValueForImport(importedGlobals),
@@ -183,30 +147,14 @@ const handleImportToStore = async (
       }
     )
   }
-  {
-    // Always stamp a fresh temp id, even if the export carried one —
-    // re-using the exported `id` would land the populate on a store
-    // entry already owned by the original environment (then the sync
-    // remap would migrate that entry away, blanking the original's
-    // secrets). A fresh id guarantees no collision with anything in
-    // the store before the sync handler creates the new backend row.
-    const envsWithIds = environments.map((env) => ({
-      ...env,
-      id: generateUniqueRefId("env"),
-    }))
-    envsWithIds.forEach((env) => {
-      populateLocalStoresFromVariables(
-        env.id,
-        promoteInitialValueForImport(env.variables)
-      )
-    })
-    const strippedEnvironments = envsWithIds.map((env) => ({
-      ...env,
-      variables: stripClientLocalValuesForWire(env.variables),
-    }))
-    appendEnvironments(strippedEnvironments)
-    toast.success(t("state.file_imported"))
-  }
+  // 导入副本使用独立 ID，避免覆盖原环境的当前值。
+  const imports = environments.map((env) => {
+    const id = generateUniqueRefId("env")
+    populateLocalStoresFromVariables(id, promoteInitialValueForImport(env.variables))
+    return { ...env, id, variables: stripClientLocalValuesForWire(env.variables) }
+  })
+  appendEnvironments(imports)
+  toast.success(t("state.file_imported"))
 }
 const emit = defineEmits<{
   (e: "hide-modal"): () => void

@@ -4,8 +4,7 @@ import { isGQLRequest } from "~/helpers/request-type";
 import { Service } from "dioc";
 import { Ref, markRaw, computed } from "vue";
 import IconPlusCircle from "~icons/lucide/plus-circle";
-import { debugEnvironmentID, requestEnvironment } from "~/helpers/request-environment"
-import { environmentsStore, getAggregateEnvsWithCurrentValue, aggregateEnvsWithCurrentValue$, getCurrentEnvironment, getSelectedEnvironmentType } from "~/newstore/environments";
+import { aggregateEnvsWithCurrentValue$, getCurrentEnvironment } from "~/newstore/environments";
 import { invokeAction } from "~/helpers/actions";
 import { useStreamStatic } from "~/composables/stream";
 import { SecretEnvironmentService } from "~/services/secret-environment.service";
@@ -36,16 +35,6 @@ export class EnvironmentInspectorService extends Service implements Inspector {
       /* noop */
     }
   )[0]
-  private debugSelection = computed(() => {
-    const doc = this.workspaceTabs.currentActiveTab.value?.document
-    if (doc?.type !== "request" || (doc.requestModePreference && doc.requestModePreference !== "debug")) return
-    const id = debugEnvironmentID(doc.request)
-    if (id === undefined) return
-    // Re-evaluate after environment edits as well as per-request selection changes.
-    void this.aggregateEnvsWithValue.value
-    const environment = requestEnvironment(id, environmentsStore.value.environments)
-    return { environment, variables: getAggregateEnvsWithCurrentValue(environment) }
-  })
   override onServiceInit() {
     this.inspection.registerInspector(this)
   }
@@ -64,25 +53,15 @@ export class EnvironmentInspectorService extends Service implements Inspector {
     const currentTab = this.workspaceTabs.currentActiveTab.value
     if (!currentTab) return newErrors
     const doc = currentTab.document
-    // Get the current request (REST, example-response, or GQL)
-    const currentTabRequest =
-      doc.type === "request"
-        ? doc.request
-        : doc.type === "example-response"
-          ? doc.response.originalRequest
-          : null
-    // request → collection → environment, in the same precedence order the
-    // request runner uses (single source of truth). Include gql-request so GQL
-    // tabs also resolve inherited collection variables.
     const environmentVariables = getEffectiveVariablesForRequest(
-      currentTabRequest?.requestVariables,
+      doc.type === "example-response" ? doc.response.originalRequest.requestVariables : undefined,
       currentTab.document.type === "request" ||
         currentTab.document.type === "example-response" ||
         currentTab.document.type === "gql-request" ||
         currentTab.document.type === "gql-example-response"
         ? currentTab.document.inheritedProperties?.variables
         : [],
-      this.debugSelection.value?.variables ?? this.aggregateEnvsWithValue.value
+      this.aggregateEnvsWithValue.value
     )
     const envKeysSet = new Set(environmentVariables.map((e) => e.key))
     // Scan each string for <<VAR>> patterns
@@ -148,30 +127,20 @@ export class EnvironmentInspectorService extends Service implements Inspector {
       const matches = element.match(HOPP_ENVIRONMENT_REGEX)
       matches?.forEach((exEnv) => {
         const formattedExEnv = exEnv.slice(2, -2)
-        const currentSelectedEnvironment = this.debugSelection.value?.environment ?? getCurrentEnvironment()
+        const currentSelectedEnvironment = getCurrentEnvironment()
         const currentTab = this.workspaceTabs.currentActiveTab.value
         if (!currentTab) return
         const doc = currentTab.document
-        // Get current request (REST or example-response; GQL tabs don't have requestVariables)
-        const currentTabRequest =
-          doc.type === "request"
-            ? doc.request
-            : doc.type === "example-response"
-              ? doc.response.originalRequest
-              : null
-        // request → collection → environment, matching the request runner's
-        // precedence and non-empty resolution (single source of truth). Include
-        // gql-request so GQL tabs also resolve inherited collection variables.
         const environmentVariables = filterNonEmptyEnvironmentVariables(
           getEffectiveVariablesForRequest(
-            currentTabRequest?.requestVariables,
+            doc.type === "example-response" ? doc.response.originalRequest.requestVariables : undefined,
             currentTab.document.type === "request" ||
               currentTab.document.type === "example-response" ||
               currentTab.document.type === "gql-request" ||
               currentTab.document.type === "gql-example-response"
               ? currentTab.document.inheritedProperties?.variables
               : [],
-            this.debugSelection.value?.variables ?? this.aggregateEnvsWithValue.value,
+            this.aggregateEnvsWithValue.value,
             false
           )
         )
@@ -214,7 +183,6 @@ export class EnvironmentInspectorService extends Service implements Inspector {
               key: element,
             }
             // Pick the right modal to open for editing
-            const currentEnvironmentType = getSelectedEnvironmentType()
             const invokeActionType:
               | "modals.my.environment.edit"
               | "modals.team.environment.edit"
@@ -234,24 +202,16 @@ export class EnvironmentInspectorService extends Service implements Inspector {
               action: {
                 text: this.t("inspections.environment.add_environment_value"),
                 apply: () => {
-                  // If it's a request variable, open the requestVariables tab
-                  if (
-                    env.sourceEnv === "RequestVariable" &&
-                    currentTab.document.type === "request"
-                  ) {
-                    currentTab.document.optionTabPreference = "requestVariables"
-                  } else {
-                    invokeAction(invokeActionType, {
-                      envName:
-                        env.sourceEnv === "Global"
-                          ? "Global"
-                          : currentSelectedEnvironment.name,
-                      variableName: formattedExEnv,
-                      isSecret: env.secret,
-                    })
-                  }
+                  invokeAction(invokeActionType, {
+                    envName:
+                      env.sourceEnv === "Global"
+                        ? "Global"
+                        : currentSelectedEnvironment.name,
+                    variableName: formattedExEnv,
+                    isSecret: env.secret,
+                  })
                 },
-                showAction: env.sourceEnv !== "CollectionVariable", // skip collection vars for now
+                showAction: env.sourceEnv !== "CollectionVariable" && env.sourceEnv !== "RequestVariable",
               },
               severity: 2,
               isApplicable: true,

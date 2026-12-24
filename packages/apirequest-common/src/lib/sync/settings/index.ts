@@ -20,8 +20,6 @@ function applySyncedSettings(properties: unknown) {
     // 侧栏开关属于当前浏览器的布局，保留已从本地加载的选择。
     delete parsed.RECORD_HISTORY
     delete parsed.SIDEBAR
-    // 新版脚本沙盒已常驻，旧开关无需写回同步设置。
-    delete parsed.EXPERIMENTAL_SCRIPTING_SANDBOX
     runDispatchWithOutSyncing(() => bulkApplySettings(parsed))
   } catch {
     console.error("Invalid synchronized workspace settings")

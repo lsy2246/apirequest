@@ -1,23 +1,28 @@
 <template>
-  <div class="flex flex-col h-full">
-    <div
-      class="sticky top-upperMobileStickyFold z-10 flex flex-shrink-0 items-center justify-between overflow-x-auto border-b border-dividerLight bg-primary pl-4 sm:top-upperMobileTertiaryStickyFold"
-    >
-      <label class="truncate font-semibold text-secondaryLight">
-        {{ t("request.body") }}
-      </label>
-      <div class="flex">
-        <div class="flex items-center gap-2">
-          <WorkbenchToggle
-            :on="body.showIndividualContentType"
-            @change="
-              () => {
-                body.showIndividualContentType = !body.showIndividualContentType
-              }
-            "
-            >{{ t(`request.show_content_type`) }}</WorkbenchToggle
-          >
-        </div>
+  <div class="body-form-table multipart flex flex-1 flex-col" :class="{ 'with-content-type': showContentType, 'with-description': fieldOwner }">
+    <div class="body-form-head sticky top-upperMobileStickyFold z-10 border-b border-dividerLight bg-primary sm:top-upperMobileTertiaryStickyFold">
+      <span v-if="isBulkEditing" class="bulk-label">{{ t("state.bulk_mode") }}</span>
+      <template v-else>
+        <span aria-hidden="true" />
+        <span>{{ t("request.form_name") }}</span>
+        <span class="kind-label">{{ t("request_case.form_kind") }}</span>
+        <span>{{ t("request.form_value") }}</span>
+        <span v-if="showContentType" class="part-content-type">{{ t("request.content_type") }}</span>
+        <span v-if="fieldOwner" class="part-description">{{ t("count.description") }}</span>
+      </template>
+      <div class="form-actions">
+        <button
+          v-if="!isBulkEditing"
+          type="button"
+          class="grid h-8 w-8 place-items-center rounded hover:bg-primaryDark"
+          :class="{ 'text-accent': showContentType }"
+          :aria-pressed="showContentType"
+          :title="t('request.show_content_type')"
+          :aria-label="t('request.show_content_type')"
+          @click="body.showIndividualContentType = !showContentType"
+        >
+          <IconColumns class="h-4 w-4" />
+        </button>
         <HoppButtonSecondary
           v-tippy="{ theme: 'tooltip' }"
           :title="t('action.clear_all')"
@@ -42,10 +47,10 @@
           @click="toggleBulkEdit"
         />
         <HoppButtonSecondary
+          v-if="!isBulkEditing"
           v-tippy="{ theme: 'tooltip' }"
           :title="t('add.new')"
           :icon="IconPlus"
-          :disabled="isBulkEditing"
           @click="addBodyParam"
         />
       </div>
@@ -67,7 +72,7 @@
     >
       <template #item="{ element: { entry }, index }">
         <div
-          class="draggable-content group flex divide-x divide-dividerLight border-b border-dividerLight"
+          class="body-form-row draggable-content group divide-x divide-dividerLight border-b border-dividerLight"
         >
           <span>
             <HoppButtonSecondary
@@ -91,7 +96,7 @@
           <SmartEnvInput
             v-model="entry.key"
             :class="{ 'opacity-50': !entry.active }"
-            :placeholder="`${t('count.parameter', { count: index + 1 })}`"
+            :placeholder="t('count.key')"
             :auto-complete-env="true"
             :envs="envs"
             @change="
@@ -104,21 +109,50 @@
               })
             "
           />
-          <div v-if="entry.isFile" class="file-chips-container">
-            <div class="file-chips-wrapper space-x-1">
-              <HoppSmartFileChip
-                v-for="(file, fileIndex) in entry.value"
-                :key="`param-${index}-file-${fileIndex}`"
+          <FieldKindSelect
+            compact
+            class="flex items-center px-1"
+            :class="{ 'opacity-50': !entry.active }"
+            :label="`${t('request_case.form_kind')} ${index + 1}`"
+            :model-value="entry.isFile ? 'file' : 'text'"
+            :options="fieldKinds"
+            @update:model-value="switchKind(index, $event)"
+          />
+          <div
+            v-if="entry.isFile"
+            class="flex flex-wrap items-center gap-1 px-2 py-1"
+            :class="{ 'opacity-50': !entry.active }"
+          >
+            <span
+              v-for="(file, fileIndex) in selectedFiles(entry)"
+              :key="fileIndex"
+              class="inline-flex max-w-full items-center gap-1 rounded bg-primaryLight px-2 py-1"
+            >
+              <span class="truncate" :title="fileName(file)">{{ fileName(file) }}</span>
+              <button
+                type="button"
+                class="shrink-0 text-secondary hover:text-red-500"
+                :aria-label="`${t('collection_runner.remove_file')} ${fileName(file)}`"
+                @click="removeFile(index, entry, fileIndex)"
               >
-                {{ file.name }}
-              </HoppSmartFileChip>
-            </div>
+                <IconX class="h-4 w-4" />
+              </button>
+            </span>
+            <label class="cursor-pointer rounded px-2 py-1 text-accent hover:bg-primaryLight focus-within:ring-1 focus-within:ring-accent">
+              <input
+                type="file"
+                multiple
+                class="sr-only"
+                @change="setRequestAttachment(index, entry, $event)"
+              />
+              {{ entry.value.some(Boolean) ? t("request_case.replace_file") : t("action.choose_file") }}
+            </label>
           </div>
-          <span v-else class="flex flex-1">
+          <span v-else class="flex">
             <SmartEnvInput
               v-model="entry.value"
               :class="{ 'opacity-50': !entry.active }"
-              :placeholder="`${t('count.value', { count: index + 1 })}`"
+              :placeholder="t('count.value')"
               :auto-complete-env="true"
               :envs="envs"
               @change="
@@ -132,12 +166,10 @@
               "
             />
           </span>
-          <span v-if="body.showIndividualContentType" class="flex flex-1">
+          <span v-if="showContentType" class="part-content-type flex">
             <SmartEnvInput
               v-model="entry.contentType"
-              :placeholder="
-                entry.contentType ? entry.contentType : `Auto (Content Type)`
-              "
+              :placeholder="t('request.auto_type')"
               :auto-complete-env="true"
               :auto-complete-source="autoCompleteContenTypes"
               :envs="envs"
@@ -153,19 +185,10 @@
               "
             />
           </span>
-          <span>
-            <label :for="`attachment${index}`" class="p-0">
-              <input
-                :id="`attachment${index}`"
-                :name="`attachment${index}`"
-                type="file"
-                multiple
-                class="cursor-pointer p-1 text-tiny text-secondaryLight transition file:mr-2 file:cursor-pointer file:rounded file:border-0 file:bg-primaryLight file:px-4 file:py-1 file:text-tiny file:text-secondary file:transition hover:text-secondaryDark hover:file:bg-primaryDark hover:file:text-secondaryDark"
-                @change="setRequestAttachment(index, entry, $event)"
-              />
-            </label>
-          </span>
-          <span>
+          <div v-if="fieldOwner" class="part-description flex">
+            <FieldControl v-if="entry.key" :name="entry.key" :request="fieldOwner" />
+          </div>
+          <div class="form-actions divide-x divide-dividerLight">
             <HoppButtonSecondary
               v-tippy="{ theme: 'tooltip' }"
               :title="
@@ -195,8 +218,6 @@
                 })
               "
             />
-          </span>
-          <span>
             <HoppButtonSecondary
               v-tippy="{ theme: 'tooltip' }"
               :title="t('action.remove')"
@@ -204,7 +225,7 @@
               color="red"
               @click="deleteBodyParam(index)"
             />
-          </span>
+          </div>
         </div>
       </template>
     </draggable>
@@ -232,7 +253,13 @@
 </template>
 
 <script setup lang="ts">
-import WorkbenchToggle from "~/components/workbench/Toggle.vue"
+import { inject } from "vue"
+import { fieldOwnerKey } from "../workbench/reference/owner"
+import FieldKindSelect from "../workbench/Select.vue"
+import FieldControl from "../workbench/reference/Control.vue"
+const fieldOwner = inject(fieldOwnerKey, undefined)
+import IconColumns from "~icons/lucide/columns-2"
+import IconX from "~icons/lucide/x"
 import IconTrash2 from "~icons/lucide/trash-2";
 import IconPlus from "~icons/lucide/plus";
 import IconGripVertical from "~icons/lucide/grip-vertical";
@@ -242,8 +269,7 @@ import IconTrash from "~icons/lucide/trash";
 import IconBulkEdit from "~icons/lucide/edit";
 import IconWrapText from "~icons/lucide/wrap-text";
 import { reactive, ref, watch, computed } from "vue";
-import { flow, pipe } from "fp-ts/function";
-import * as O from "fp-ts/Option";
+import { pipe } from "fp-ts/function";
 import * as A from "fp-ts/Array";
 import { FormDataKeyValue, HoppRESTReqBody, parseRawKeyValueEntriesE } from "@apirequest/data";
 import { isEqual, clone } from "lodash-es";
@@ -265,7 +291,7 @@ type Body = HoppRESTReqBody & { contentType: "multipart/form-data" }
 
 const props = defineProps<{
   modelValue: Body
-  envs: AggregateEnvironment[]
+  envs?: AggregateEnvironment[]
   // Embed-only codemirror scope — `envs` alone must keep workspace editors live
   scopedEnvs?: AggregateEnvironment[]
 }>()
@@ -275,11 +301,21 @@ const emit = defineEmits<{
 }>()
 
 const body = useVModel(props, "modelValue", emit)
+// 只控制列的可见性，展示默认值时保留请求原有的内容类型。
+const showContentType = computed(() => body.value.showIndividualContentType !== false)
 
-type WorkingFormDataKeyValue = { id: number; entry: FormDataKeyValue }
+type WorkingFormDataKeyValue = {
+  id: number
+  entry: FormDataKeyValue
+  draft?: FormDataKeyValue["value"]
+}
 
 const colorMode = useColorMode()
 const t = useI18n()
+const fieldKinds = computed(() => [
+  { value: "text", label: t("request_case.text") },
+  { value: "file", label: t("request_case.file") },
+] as const)
 
 
 const idTicker = ref(0)
@@ -377,23 +413,18 @@ watch(workingParams, (paramsList) => {
   }
 })
 
-// Sync logic between params and working params
+// 仅切换空白行的输入方式时保持请求为空，保留先选文件再填键的操作。
+function formEntries(rows: WorkingFormDataKeyValue[]) {
+  return rows
+    .map(({ entry }) => entry)
+    .filter((entry) => entry.key !== "" || (entry.isFile && entry.value.some(Boolean)))
+}
+
 watch(
   bodyParams,
   (newParamsList) => {
     if (!Array.isArray(newParamsList)) return
-
-    // Sync should overwrite working params
-    const filteredWorkingParams = pipe(
-      workingParams.value,
-      A.filterMap(
-        flow(
-          O.fromPredicate((e) => e.entry.key !== "" || e.entry.isFile),
-          O.map((e) => e.entry)
-        )
-      )
-    )
-
+    const filteredWorkingParams = formEntries(workingParams.value)
     if (!isEqual(newParamsList, filteredWorkingParams)) {
       workingParams.value = pipe(
         newParamsList,
@@ -405,16 +436,7 @@ watch(
 )
 
 watch(workingParams, (newWorkingParams) => {
-  const fixedParams = pipe(
-    newWorkingParams,
-    A.filterMap(
-      flow(
-        O.fromPredicate((e) => e.entry.key !== "" || e.entry.isFile),
-        O.map((e) => e.entry)
-      )
-    )
-  )
-
+  const fixedParams = formEntries(newWorkingParams)
   if (!isEqual(bodyParams.value, fixedParams)) {
     bodyParams.value = fixedParams
   }
@@ -434,7 +456,7 @@ const addBodyParam = () => {
 
 const updateBodyParam = (index: number, entry: FormDataKeyValue) => {
   workingParams.value = workingParams.value.map((h, i) =>
-    i === index ? { id: h.id, entry } : h
+    i === index ? { ...h, entry } : h
   )
 }
 
@@ -558,41 +580,40 @@ const clearContent = () => {
   isBulkEditing.value = false
 }
 
-const setRequestAttachment = (
-  index: number,
-  entry: FormDataKeyValue,
-  event: InputEvent | Event
-) => {
-  // check if file exists or not
-  if ((event.target as HTMLInputElement).files?.length === 0) {
-    updateBodyParam(index, {
-      ...entry,
-      isFile: false,
-      value: "",
-    })
-    return
-  }
+// 切换时仅将当前模式写入请求，另一份输入只在当前编辑行内暂存。
+function switchKind(index: number, kind: string) {
+  const row = workingParams.value[index]
+  const { entry, draft } = row
+  if ((kind === "file") === entry.isFile) return
+  row.draft = entry.value
+  updateBodyParam(index, kind === "file"
+    ? { ...entry, isFile: true, value: Array.isArray(draft) ? draft : [] }
+    : { ...entry, isFile: false, value: typeof draft === "string" ? draft : "" }
+  )
+}
 
-  const fileEntry: FormDataKeyValue = {
-    ...entry,
-    isFile: true,
-    value: Array.from((event.target as HTMLInputElement).files!),
-  }
-  updateBodyParam(index, fileEntry)
+function selectedFiles(entry: FormDataKeyValue) {
+  return entry.isFile ? entry.value.filter((file): file is Blob => !!file) : []
+}
+
+function fileName(file: Blob) {
+  return file instanceof File ? file.name : t("request_case.file")
+}
+
+function removeFile(index: number, entry: FormDataKeyValue, fileIndex: number) {
+  const value = selectedFiles(entry)
+  value.splice(fileIndex, 1)
+  updateBodyParam(index, { ...entry, isFile: true, value })
+}
+
+function setRequestAttachment(index: number, entry: FormDataKeyValue, event: Event) {
+  const input = event.target as HTMLInputElement
+  const value = Array.from(input.files ?? [])
+  if (!value.length) return
+  updateBodyParam(index, { ...entry, isFile: true, value })
+  // 文件名由当前行显示，清空原生选择器后也能再次选择同一文件。
+  input.value = ""
 }
 </script>
 
-<style lang="scss" scoped>
-.file-chips-container {
-  @apply flex flex-1;
-  @apply whitespace-nowrap;
-  @apply overflow-auto;
-  @apply bg-transparent;
-
-  .file-chips-wrapper {
-    @apply flex;
-    @apply p-1;
-    @apply w-0;
-  }
-}
-</style>
+<style scoped src="./body-form.css"></style>

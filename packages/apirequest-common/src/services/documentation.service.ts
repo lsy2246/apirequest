@@ -12,8 +12,6 @@ export type DocumentationType = "collection" | "request"
 export interface PublishedDocInfo {
   id: string
   title: string
-  version: string
-  autoSync: boolean
   url: string
   environmentName?: string | null
   environmentID?: string | null
@@ -91,20 +89,6 @@ export interface SetRequestDocumentationOptions extends BaseDocumentationOptions
   requestIndex?: number // For personal requests
   requestData: HoppRESTRequest | HoppGQLRequest
 }
-
-/**
- * The string identifier for the current live version of documentation.
- * The initial version of a published doc will 'CURRENT'
- */
-export const CURRENT_VERSION_TAG = "CURRENT"
-
-/**
- * Checks whether a published doc version is the live (current) version.
- * A live version is one that has auto-sync enabled — it stays in sync with
- * the collection and will update whenever the collection is updated.
- */
-export const isLiveVersion = (doc: { autoSync: boolean }): boolean =>
-  doc.autoSync
 
 /**
  * This service manages edited documentation for collections and requests.
@@ -291,9 +275,8 @@ export class DocumentationService extends Service {
             existing.push({
               id: doc.id,
               title: doc.title,
-              version: doc.version,
-              autoSync: doc.autoSync,
               url: doc.url,
+              environmentName: doc.environmentName,
               collection: {
                 id: doc.collection.id,
               },
@@ -326,19 +309,6 @@ export class DocumentationService extends Service {
     collectionId: string
   ): PublishedDocInfo[] | undefined {
     return this.publishedDocsMap.value.get(collectionId)
-  }
-
-  /**
-   * Gets a specific published doc version for a collection
-   * @param collectionId The ID of the collection
-   * @param version The version string to find
-   */
-  public getPublishedDocByVersion(
-    collectionId: string,
-    version: string
-  ): PublishedDocInfo | undefined {
-    const docs = this.publishedDocsMap.value.get(collectionId)
-    return docs?.find((doc) => doc.version === version)
   }
 
   /**

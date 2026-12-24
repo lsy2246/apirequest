@@ -1,11 +1,26 @@
-import { parentPort, workerData } from 'node:worker_threads';
-import { executeWorkbenchScript, prepareWorkbenchRequest } from '@apirequest/runner';
+import { parentPort } from 'node:worker_threads';
+import {
+  executeWorkbenchScript,
+  prepareWorkbenchRequest,
+  setRunnerCapacity,
+} from '@apirequest/runner';
 
-const signal = new AbortController().signal;
-const operation = workerData.operation === 'prepare'
-  ? prepareWorkbenchRequest(workerData.input, signal)
-  : executeWorkbenchScript(workerData.input, signal);
-void operation.then(
-  (result) => parentPort?.postMessage({ result }),
-  (error) => parentPort?.postMessage({ error: error instanceof Error ? error.message : 'Script execution failed' }),
-);
+parentPort.on('message', async ({ input, port }) => {
+  const controller = new AbortController();
+  try {
+    setRunnerCapacity(input.capacity);
+    const result =
+      input.operation === 'prepare'
+        ? await prepareWorkbenchRequest(input.input, controller.signal)
+        : await executeWorkbenchScript(input.input, controller.signal);
+    port.postMessage({ result });
+  } catch (error) {
+    port.postMessage({
+      error: error instanceof Error ? error.message : 'Script execution failed',
+    });
+  } finally {
+    controller.abort();
+    port.close();
+  }
+});
+parentPort.postMessage('ready');

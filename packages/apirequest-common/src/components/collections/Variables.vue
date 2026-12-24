@@ -6,7 +6,7 @@
       }}</span>
     </div>
     <div class="flex flex-col border border-divider rounded">
-      <HoppSmartTabs v-model="selectedEnvOption" render-inactive-tabs>
+      <HoppSmartTabs model-value="variables">
         <template #actions>
           <div class="flex flex-1 items-center justify-between">
             <HoppButtonSecondary
@@ -77,17 +77,14 @@
         </template>
 
         <HoppSmartTab
-          v-for="tab in tabsData"
-          :id="tab.id"
-          :key="tab.id"
-          :label="tab.label"
+          id="variables" :label="t('environment.variables')"
         >
           <div class="divide-y divide-dividerLight">
             <HoppSmartPlaceholder
-              v-if="tab.variables.length === 0"
+              v-if="vars.length === 0"
               :src="`/images/states/${colorMode.value}/blockchain.svg`"
-              :alt="tab.emptyStateLabel"
-              :text="tab.emptyStateLabel"
+              :alt="t('empty.collection_variables')"
+              :text="t('empty.collection_variables')"
             >
               <template #body>
                 <HoppButtonSecondary
@@ -102,8 +99,8 @@
 
             <template v-else>
               <div
-                v-for="(env, index) in tab.variables"
-                :key="`${tab.id}-${index}`"
+                v-for="(env, index) in vars"
+                :key="`${index}`"
                 class="flex divide-x divide-dividerLight"
               >
                 <input
@@ -126,7 +123,6 @@
                     :envs="liveEnvs"
                     :auto-complete-env="true"
                     :name="'initialValue' + index"
-                    :secret="tab.isSecret"
                     :readonly="!hasTeamWriteAccess"
                   />
                   <HoppButtonSecondary
@@ -149,7 +145,6 @@
                     :envs="liveEnvs"
                     :auto-complete-env="true"
                     :name="'currentValue' + index"
-                    :secret="tab.isSecret"
                   />
                   <HoppButtonSecondary
                     v-tippy="{ theme: 'tooltip' }"
@@ -190,7 +185,7 @@ import IconTrash2 from "~icons/lucide/trash-2";
 import IconCopyRight from "~icons/lucide/clipboard-paste";
 import IconCopyLeft from "~icons/lucide/clipboard-copy";
 import IconMoreVertical from "~icons/lucide/more-vertical";
-import { computed, ComputedRef, Ref, ref } from "vue";
+import { computed, Ref, ref } from "vue";
 import { useI18n } from "~/composables/i18n";
 import { useToast } from "~/composables/toast";
 import { useColorMode } from "~/composables/theming";
@@ -216,54 +211,9 @@ const props = defineProps<{
   collectionStoreKey?: string
 }>()
 
-type SelectedEnv = "variables" | "secret"
-
-const selectedEnvOption = ref<SelectedEnv>("variables")
-
 const tippyActions = ref<HTMLDivElement | null>(null)
 
 const vars = useVModel(props, "modelValue")
-
-const secretVars = computed(() =>
-  pipe(
-    vars.value,
-    A.filter((e) => e.secret)
-  )
-)
-
-const nonSecretVars = computed(() =>
-  pipe(
-    vars.value,
-    A.filter((e) => !e.secret)
-  )
-)
-
-const tabsData: ComputedRef<
-  {
-    id: string
-    label: string
-    emptyStateLabel: string
-    isSecret: boolean
-    variables: HoppCollectionVariable[]
-  }[]
-> = computed(() => {
-  return [
-    {
-      id: "variables",
-      label: t("environment.variables"),
-      emptyStateLabel: t("empty.collection_variables"),
-      isSecret: false,
-      variables: nonSecretVars.value,
-    },
-    {
-      id: "secret",
-      label: t("environment.secrets"),
-      emptyStateLabel: t("empty.secret_environments"),
-      isSecret: true,
-      variables: secretVars.value,
-    },
-  ]
-})
 
 const clearIcon = refAutoReset<typeof IconTrash2 | typeof IconDone>(
   IconTrash2,
@@ -296,15 +246,12 @@ const addEnvironmentVariable = () => {
     key: "",
     currentValue: "",
     initialValue: "",
-    secret: selectedEnvOption.value === "secret",
+    secret: false,
   })
 }
 
 const clearContent = () => {
-  vars.value = vars.value.filter((e) =>
-    selectedEnvOption.value === "secret" ? !e.secret : e.secret
-  )
-
+  vars.value = []
   clearIcon.value = IconDone
   toast.success(`${t("state.cleared")}`)
 }

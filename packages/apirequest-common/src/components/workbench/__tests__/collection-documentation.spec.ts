@@ -29,6 +29,7 @@ let el: HTMLElement | undefined
 afterEach(() => {
   app?.unmount()
   el?.remove()
+  vi.unstubAllGlobals()
   vi.resetAllMocks()
 })
 
@@ -70,7 +71,7 @@ const catalog = {
 const entry = {
   id: "publication",
   title: "Workspace",
-  url: "https://example.test/view/slug/current",
+  url: "https://example.test/view/slug",
   requestCount: 2,
   options: { shareHistory: false, channelIDs: [] },
 }
@@ -109,6 +110,7 @@ describe("documentation publication", () => {
     let options = entry.options
     mocks.api.mockImplementation(async (path, body) => {
       if (path === "publications") return body ? details : []
+      if (path === "site-settings") return { siteURL: "https://example.test" }
       if (path === "publications/scope") return catalog
       if (path === "publications/variables")
         return [
@@ -119,7 +121,7 @@ describe("documentation publication", () => {
               id,
               value: body.environmentID
                 ? "https://active.example.test"
-                : "https://global.example.test",
+                : "<<TS_BASE>>",
             })),
           },
         ]
@@ -185,7 +187,17 @@ describe("documentation publication", () => {
     expect(mocks.api.mock.calls.map(([path]) => path)).toEqual([
       "publications",
       "publications/scope",
+      "site-settings",
     ])
+    const address = el.querySelector<HTMLInputElement>("#publication-slug")!
+    address.value = "a.json"
+    address.dispatchEvent(new Event("input"))
+    await nextTick()
+    expect(address.getAttribute("aria-invalid")).toBe("true")
+    address.value = "slug"
+    address.dispatchEvent(new Event("input"))
+    await nextTick()
+    expect(el.textContent).toContain("https://example.test/view/slug.json")
     const title = el.querySelector<HTMLInputElement>(
       '[role="dialog"] input[type="text"], [role="dialog"] input:not([type])'
     )!
@@ -223,18 +235,32 @@ describe("documentation publication", () => {
     expect(checkbox("Second").indeterminate).toBe(true)
     expect(selectAll.indeterminate).toBe(true)
 
-    expect(
-      el.querySelector('[aria-label="documentation.publish.environment"]')
-    ).toBeNull()
-    expect(
-      el.querySelector('[aria-label="workbench_publications.variables"]')
-    ).toBeNull()
-    expect(
-      mocks.api.mock.calls.some(([path]) => path === "publications/variables")
-    ).toBe(false)
+    await vi.waitFor(() => expect(el!.querySelector("input[placeholder='<<TS_BASE>>']")).not.toBeNull())
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    const environment = el.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="documentation.publish.environment"]')!
+    expect(environment.textContent).toContain("environment.no_environment")
+    environment.focus()
+    environment.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
+    await vi.waitFor(() => expect(document.querySelector('[role="option"][data-state="checked"]')?.textContent).toContain("environment.no_environment"))
+    const staging = Array.from(document.querySelectorAll('[role="option"]')).find(option => option.textContent?.includes("Staging"))!
+    staging.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    await vi.waitFor(() => expect(el!.querySelector("input[placeholder='https://active.example.test']")).not.toBeNull())
+    const variable = el.querySelector<HTMLInputElement>("input[placeholder='https://active.example.test']")!
+    expect(variable.value).toBe("")
+    expect(el.textContent).not.toContain("draft.preview")
+    variable.value = "https://override.example.test"
+    variable.dispatchEvent(new Event("input"))
+    await nextTick()
     button("documentation.publish.button").click()
     await flush()
     expect(mocks.api).toHaveBeenCalledWith("publications", {
+      slug: "slug",
+      environmentID: "env-1",
+      variableSettings: [{ key: "TS_BASE", value: "https://override.example.test" }],
       title: "Workspace",
       requestIDs: ["keep", "single"],
     })
@@ -264,15 +290,19 @@ describe("documentation publication", () => {
     mocks.api.mockClear()
     button("workbench_publications.settings").click()
     await flush()
+    expect(el.textContent).not.toContain("draft.preview")
     expect(checkbox("Workspace").indeterminate).toBe(true)
     el.querySelector<HTMLButtonElement>(
       'button[aria-label="Another collection"]'
     )!.click()
     await flush()
     expect(checkbox("Standalone").checked).toBe(true)
+    await vi.waitFor(() => expect(button("action.save").disabled).toBe(false))
     button("action.save").click()
     await flush()
     expect(mocks.api).toHaveBeenCalledWith("publications/publication", {
+      environmentID: "env-1",
+      variableSettings: [],
       title: "Workspace",
       requestIDs: ["keep", "single"],
     })
@@ -295,9 +325,10 @@ describe("documentation publication", () => {
     expect(access.getAttribute("aria-checked")).toBe("false")
     access.click()
     await nextTick()
+    await vi.waitFor(() => expect(button("action.save").disabled).toBe(false))
     button("action.save").click()
     await flush()
-    expect(mocks.api.mock.calls).toEqual([
+    expect(mocks.api.mock.calls.filter(([path]) => path.endsWith("/options"))).toEqual([
       [
         "publications/publication/options",
         { shareHistory: true, channelIDs: [] },
@@ -314,9 +345,12 @@ describe("documentation publication", () => {
     checkbox("Another collection").click()
     await nextTick()
     mocks.api.mockClear()
+    await vi.waitFor(() => expect(button("action.save").disabled).toBe(false))
     button("action.save").click()
     await flush()
     expect(mocks.api).toHaveBeenCalledWith("publications/publication", {
+      environmentID: "env-1",
+      variableSettings: [],
       title: "Workspace",
       requestIDs: ["keep"],
       options: { shareHistory: false, channelIDs: [] },

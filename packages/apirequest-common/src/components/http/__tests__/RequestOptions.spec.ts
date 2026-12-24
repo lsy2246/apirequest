@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue"
+import { createApp, defineComponent, h, nextTick, type App } from "vue"
 import RequestOptions from "../RequestOptions.vue"
 import { getDefaultRESTRequest } from "~/helpers/rest/default"
 
@@ -42,16 +42,11 @@ afterEach(() => {
   scripts.mounts.clear()
 })
 
-async function mountOptions(environment?: { name: string }) {
+async function mountOptions() {
   const target = document.createElement("div")
   const request = getDefaultRESTRequest()
-  const doc = { type: "request", request, isDirty: false }
   app = createApp(RequestOptions, {
     modelValue: request, optionTab: "bodyParams",
-    variableEnvironment: environment && reactive({
-      document: doc,
-      get name() { return environment.name },
-    }),
   })
   app.component("EnvironmentsSelector", {
     props: ["requestDocument"],
@@ -84,21 +79,14 @@ async function mountOptions(environment?: { name: string }) {
   return { target, click, active: () => target.firstElementChild?.getAttribute("data-active") }
 }
 
-it("places environment selection inside Variables and shows only an explicit override on the tab", async () => {
-  const environment = reactive({ name: "" })
-  const { click, target } = await mountOptions(environment)
-  const label = () => target.querySelector('[data-label="requestVariables"]')?.textContent
-  expect(label()).toBe("tab.variables")
-  expect(target.querySelector("[data-environment]")).toBeNull()
+it("变量面板只编辑请求变量，环境选择沿用工作区", async () => {
+  const { click, target, active } = await mountOptions()
+  expect(target.textContent).not.toContain("variables content")
   await click("requestVariables")
-  expect(target.querySelector("[data-environment]")).not.toBeNull()
+  expect(active()).toBe("requestVariables")
   expect(target.textContent).toContain("variables content")
-  environment.name = "Sandbox"
-  await nextTick()
-  expect(label()).toBe("tab.variables · Sandbox")
-  environment.name = ""
-  await nextTick()
-  expect(label()).toBe("tab.variables")
+  expect(target.querySelector('[data-label="requestVariables"]')?.textContent).toBe("tab.variables")
+  expect(target.querySelector("[data-environment]")).toBeNull()
 })
 
 it("keeps the current panel until the requested script editor is ready", async () => {

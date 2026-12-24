@@ -4,6 +4,10 @@
 }
 
 :3000 {
+	@publication path_regexp publication ^/view/[a-zA-Z0-9_-]+[.]json(/[a-zA-Z0-9_-]+)?/?$
+	handle @publication {
+		reverse_proxy localhost:8080
+	}
 	try_files {path} /
 	root * /site/selfhost-web
 	file_server

@@ -71,7 +71,7 @@ beforeEach(() => {
                 url: "http://127.0.0.1:1234/mcp",
                 headers: { Authorization: "Bearer test" },
               }
-            : { command: "node", args: [], env: { TOKEN: "test" } },
+            : { url: "https://192.168.1.68:3300/mcp", headers: { Authorization: "Bearer test" } },
         },
       }
     if (path.startsWith("proposals?")) return { items: [], nextCursor: null }
@@ -273,7 +273,7 @@ it("copies the connection JSON for an already saved token", async () => {
     guide: {},
   }
   await mount(false, false)
-  const config = { mcpServers: { apirequest: { command: "node", env: { APIREQUEST_MCP_TOKEN: "fixture" } } } }
+  const config = { mcpServers: { apirequest: { url: "http://127.0.0.1:3170/mcp", headers: { Authorization: "Bearer fixture" } } } }
   mocks.api.mockResolvedValueOnce(config)
   button("workbench_mcp.copy_json").click()
   await vi.waitFor(() => expect(mocks.write).toHaveBeenCalledWith(JSON.stringify(config, null, 2)))
@@ -294,8 +294,8 @@ it("keeps other copy buttons available and preserves expanded permissions while 
     guide: {},
   }
   let finish!: (value: unknown) => void
-  const firstConfig = { mcpServers: { first: { command: "first" } } }
-  const secondConfig = { mcpServers: { second: { command: "second" } } }
+  const firstConfig = { mcpServers: { first: { url: "http://127.0.0.1:3170/mcp", headers: { Authorization: "Bearer first" } } } }
+  const secondConfig = { mcpServers: { second: { url: "http://127.0.0.1:3170/mcp", headers: { Authorization: "Bearer second" } } } }
   mocks.api.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
   mocks.api.mockResolvedValueOnce(secondConfig)
   await mount(false, false)
@@ -577,7 +577,7 @@ describe("MCP connection copy", () => {
     complete()
     await vi.waitFor(() => expect(mocks.success).toHaveBeenCalledWith("state.copied_to_clipboard"))
     expect(mocks.write).toHaveBeenCalledWith(
-      expect.stringContaining('"mcpServers"')
+      JSON.stringify({ mcpServers: { apirequest: { url: "https://192.168.1.68:3300/mcp", headers: { Authorization: "Bearer test" } } } }, null, 2)
     )
     expect(mocks.success).toHaveBeenCalledWith("state.copied_to_clipboard")
   })

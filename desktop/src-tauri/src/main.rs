@@ -50,7 +50,7 @@ async fn workbench_store(
 ) -> CommandResult<Value> {
     let database = database.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let namespace = "kernel.v1";
+        let namespace = "kernel";
         let result = match action {
             StoreAction::Page { scope, skip, take } => database
                 .store_page_without(&scope, namespace, skip, take.min(100), &[])
@@ -121,7 +121,7 @@ fn workbench_copy_curl(app: AppHandle, text: String) -> CommandResult<()> {
             .state::<Arc<Workspace>>()
             .store_put(&StoreEntry {
                 scope: "smoke".into(),
-                namespace: "kernel.v1".into(),
+                namespace: "kernel".into(),
                 key: "copiedCurl".into(),
                 value: Value::String(text),
             })

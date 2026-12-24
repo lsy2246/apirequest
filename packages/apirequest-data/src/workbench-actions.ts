@@ -254,10 +254,6 @@ register(
   "service",
   both
 )
-register(
-  "automation_report.compare", "automation_report", "read", { id, baseId: id },
-  "Compare a saved run with a baseline by request, case and iteration"
-)
 register("automation_report.export", "automation_report", "read", byID, "Export JSON without recovery or environment values")
 register(
   "automation_report.remove",

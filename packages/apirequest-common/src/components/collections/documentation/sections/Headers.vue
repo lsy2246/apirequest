@@ -11,12 +11,11 @@
     <div class="px-4 py-2 flex flex-col">
       <div class="space-y-3">
         <div
-          class="grid grid-cols-[8rem_16rem_1fr_12rem] gap-4 border-b border-divider pb-2 text-secondaryDark font-semibold items-center"
+          class="header-row border-b border-divider pb-2 text-secondaryDark font-semibold items-center"
         >
           <span class="truncate">{{ t("documentation.key") }}</span>
           <span class="truncate">{{ t("documentation.value") }}</span>
           <span class="truncate">{{ t("documentation.description") }}</span>
-          <span class="truncate"></span>
         </div>
 
         <template v-if="inheritedHeaders">
@@ -24,23 +23,23 @@
           <div
             v-for="(header, index) in inheritedHeaders"
             :key="`inherited-${index}`"
-            class="grid grid-cols-[8rem_16rem_1fr_12rem] gap-4 items-center"
+            class="header-row items-center"
           >
             <span
-              class="font-medium text-secondaryDark truncate"
+              class="font-medium text-secondaryDark"
               :title="header.inheritedHeader.key"
               >{{ header.inheritedHeader.key }}</span
             >
-            <span class="truncate" :title="header.inheritedHeader.value">{{
+            <span class="font-mono" :title="header.inheritedHeader.value">{{
               header.inheritedHeader.value
             }}</span>
             <span
-              class="text-xs text-secondaryLight truncate"
+              class="text-xs text-secondaryLight"
               :title="header.inheritedHeader.description"
             >
               {{ header.inheritedHeader.description }}
             </span>
-            <div class="truncate">
+            <div class="col-span-full">
               <span class="text-tiny text-secondaryLight">
                 {{
                   t("documentation.inherited_from", { name: header.parentName })
@@ -54,21 +53,20 @@
         <div
           v-for="(header, index) in headers"
           :key="index"
-          class="grid grid-cols-[8rem_16rem_1fr_12rem] gap-4 items-center"
+          class="header-row items-center"
         >
           <span
-            class="font-medium text-secondaryDark truncate"
+            class="font-medium text-secondaryDark"
             :title="header.key"
             >{{ header.key }}</span
           >
-          <span class="truncate" :title="header.value">{{ header.value }}</span>
+          <span class="font-mono" :title="header.value">{{ header.value }}</span>
           <span
-            class="text-xs text-secondaryLight truncate"
+            class="text-xs text-secondaryLight"
             :title="header.description"
           >
             {{ header.description }}
           </span>
-          <div></div>
         </div>
         <div
           v-if="
@@ -100,3 +98,12 @@ function hasItems<T>(value: T[] | undefined): boolean {
   return !!value && value.length > 0
 }
 </script>
+
+<style scoped>
+.header-row {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 1.5fr;
+  gap: 0.25rem 1rem;
+  overflow-wrap: anywhere;
+}
+</style>

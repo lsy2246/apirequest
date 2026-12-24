@@ -1,123 +1,134 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHandler, instructions, tools, lineReader } from './workbench-mcp.mjs'
-const env={APIREQUEST_MCP_TOKEN:'unit-test-only',APIREQUEST_BACKEND:'http://127.0.0.1:3171',APIREQUEST_ORIGIN:'http://127.0.0.1:3000'}
-const initialize=h=>h({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}})
-test('初始化、能力发现和未知方法',async()=>{
- const h=createHandler(env, async () => ({
-   ok: true,
-   json: async () => ({permissions:[{resource:'collection',access:'read'},{resource:'mock',access:'write'}]})
- }))
- assert.equal((await h({jsonrpc:'2.0',id:1,method:'tools/list'})).error.code,-32002)
- assert.equal((await initialize(h)).result.protocolVersion,'2025-11-25')
- const listed=(await h({jsonrpc:'2.0',id:2,method:'tools/list'})).result.tools
- assert.equal(listed.length,7)
- assert.deepEqual(listed.find(tool=>tool.name==='workbench_get').inputSchema.properties.entity.enum,['collection','mock'])
- assert.deepEqual(listed.find(tool=>tool.name==='workbench_propose_change').inputSchema.properties.entity.enum,['mock'])
- assert.equal((await h({jsonrpc:'2.0',id:3,method:'does/not/exist'})).error.code,-32601)
- assert.equal(await h({jsonrpc:'2.0',method:'notifications/initialized'}),null)
- assert.ok(!tools.some(t=>/approve|policy|token/.test(t.name)))
- assert.ok(listed.some(t=>t.name==="workbench_execute"))
-})
-test('只向配置的回环后端发送令牌，禁止重定向',async()=>{
- let calls=0
- const h=createHandler(env,async(url,opts)=>{calls++;assert.equal(url.hostname,'127.0.0.1');assert.equal(opts.headers.Authorization,'Bearer unit-test-only');assert.equal(opts.redirect,'error');return {ok:true,json:async()=>({items:[]})}})
- await initialize(h)
- const result=await h({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'workbench_list',arguments:{entity:'collection'}}})
- assert.equal(result.result.isError,false);assert.equal(calls,2)
-})
-test('初始化、提示词和指南获取最新说明，停用或令牌失效后不会复用旧内容', async () => {
- let current = instructions + '\n\n## Workspace owner instructions\n使用中文'
- const h = createHandler(env, async (_, options) => {
-   assert.equal(JSON.parse(options.body).name, 'workbench_help')
-   if (!current) return {ok:false,status:401,json:async()=>({})}
-   return {ok:true,json:async()=>({instructions:current})}
- })
- assert.equal((await initialize(h)).result.instructions, current)
- const get = async (method, params) => (await h({jsonrpc:'2.0',id:2,method,params})).result
- const read = async () => (await get('resources/read',{uri:'apirequest://guide'})).contents[0].text
- const prompt = async () => (await get('prompts/get',{name:'manage-workbench'})).messages[0].content.text
- current += '，优先复用变量'
- assert.equal(await read(),current)
- assert.equal(await prompt(),current)
- current = instructions
- assert.equal(await prompt(),instructions)
- current = undefined
- assert.equal(await read(),instructions)
-})
-test('不受信任的地址和缺少令牌不会发出网络请求',async()=>{
- for(const config of [{...env,APIREQUEST_BACKEND:'https://untrusted.example'}, {...env,APIREQUEST_BACKEND:'http://user:password@127.0.0.1:3171'}, {...env,APIREQUEST_MCP_TOKEN:''}]){
- const h=createHandler(config,async()=>{throw new Error('Must not send')});await initialize(h)
- const result=await h({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'workbench_help'}})
- assert.equal(result.result.isError,true)
- assert.ok(!result.result.content[0].text.includes('unit-test-only'))
- }
-})
-test('远端失败作为工具错误返回，不伪装成功',async()=>{
- const h=createHandler(env,async()=>({ok:false,status:409,json:async()=>({message:'Conflict'})}));await initialize(h)
- const result=await h({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'workbench_help'}})
- assert.equal(result.result.isError,true);assert.equal(result.result.content[0].text,'Conflict')
-})
+import { createRequire } from 'node:module'
 
-test('工具发现后采用服务端桥接配置', async () => {
-  const limits = { concurrency: 8, timeoutMs: 20000, inputChars: 1024 }
-  const bridge = { concurrency: 13, timeoutMs: 33000, inputChars: 201 * 1024 * 1024 }
-  const h = createHandler(env, async () => ({
-    ok: true, json: async () => ({ permissions: [], bridge }),
-  }), limits)
-  await initialize(h)
-  await h({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
-  assert.deepEqual(limits, bridge)
-})
+const require = createRequire(new URL('../packages/apirequest-backend/package.json', import.meta.url))
+require('reflect-metadata')
+const { Test } = require('@nestjs/testing')
+const { ConfigService } = require('@nestjs/config')
+const { ConflictException, UnauthorizedException, VersioningType } = require('@nestjs/common')
+const { ThrottlerBehindProxyGuard } = require('./dist/src/guards/throttler-behind-proxy.guard')
+const { McpHttpController } = require('./dist/src/workbench-mcp/mcp-http.controller')
+const { WorkbenchMcpService } = require('./dist/src/workbench-mcp/mcp.service')
 
-test('授予读写与执行权限后可发现工作台与执行工具，读取字段不脱敏',async()=>{
- const permissions=[{resource:'workspace',access:'full'},{resource:'request',access:'full'}]
- const h=createHandler(env,async(_url,opts)=>{
-  const {name}=JSON.parse(opts.body)
-  return {ok:true,json:async()=>name==='workbench_help'?{permissions}:{value:'raw-business-value'}}
- })
- await initialize(h)
- const {result}=await h({jsonrpc:'2.0',id:2,method:'tools/list'})
- assert.deepEqual(result.tools.map(tool=>tool.name),tools.map(tool=>tool.name))
- assert.deepEqual(result.tools.find(tool=>tool.name==='workbench_propose_change').inputSchema.properties.entity.enum,['request'])
- const value=await h({jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'workbench_execute',arguments:{action:'request.get',params:{id:'one'}}}})
- assert.equal(JSON.parse(value.result.content[0].text).value,'raw-business-value')
-})
-
-test('内网桥接只允许证书校验开启的同源私有 IPv4 HTTPS', async () => {
-  const trusted = 'https://192.168.1.2:3300'
-  async function probe(base, origin, extra = {}) {
-    let sent = false
-    const h = createHandler({ ...env, APIREQUEST_BACKEND: base, APIREQUEST_ORIGIN: origin, ...extra },
-      async (url, options) => {
-        sent = true
-        assert.equal(url.origin, trusted)
-        assert.equal(options.headers.Origin, trusted)
-        assert.equal(options.redirect, 'error')
-        return { ok: true, json: async () => ({}) }
-      })
-    await initialize(h)
-    const { result } = await h({ jsonrpc:'2.0', id:2, method:'tools/call', params:{name:'workbench_help'} })
-    assert.equal(result.isError, !sent)
-    return sent
+const version = '2025-11-25'
+const headers = {
+  Authorization: 'Bearer fixture',
+  'Content-Type': 'application/json',
+  Accept: 'application/json, text/event-stream',
+}
+async function fixture(t) {
+  const service = {
+    permissions: [{ resource: 'collection', access: 'read' }, { resource: 'mock', access: 'write' }],
+    prompt: 'Current guide',
+    authorize: async token => {
+      if (token !== 'fixture' || service.revoked) throw new UnauthorizedException()
+      return { uid: 'owner', epoch: 'one', permissions: service.permissions }
+    },
+    instructions: async () => service.prompt,
+    tool: async (name, args) => ({ name, args }),
   }
-  assert.equal(await probe(trusted, trusted), true)
-  for (const address of ['http://10.0.0.1', 'https://172.32.1.1', 'https://example.org',
-    'https://192.168.example.org', 'https://169.254.169.254', trusted + '/path', trusted + '?a=1'])
-    assert.equal(await probe(address, address), false)
-  assert.equal(await probe(trusted, 'https://192.168.1.2:3301'), false)
-  assert.equal(await probe(trusted, undefined), false)
-  assert.equal(await probe(trusted, trusted, { NODE_TLS_REJECT_UNAUTHORIZED: '0' }), false)
+  const values = { VITE_BASE_URL: 'http://127.0.0.1:3000' }
+  const module = await Test.createTestingModule({
+    controllers: [McpHttpController],
+    providers: [
+      { provide: WorkbenchMcpService, useValue: service },
+      { provide: ConfigService, useValue: { get: key => values[key] } },
+    ],
+  }).overrideGuard(ThrottlerBehindProxyGuard).useValue({ canActivate: () => true }).compile()
+  const app = module.createNestApplication()
+  app.enableVersioning({ type: VersioningType.URI })
+  await app.listen(0, '127.0.0.1')
+  t.after(() => app.close())
+  const base = await app.getUrl()
+  values.VITE_BACKEND_GQL_URL = base + '/graphql'
+  const post = (body, custom = headers) => fetch(base + '/mcp', {
+    method: 'POST', headers: custom, body: JSON.stringify(body),
+  })
+  const rpc = async (method, params = {}) => {
+    const response = await post({ jsonrpc: '2.0', id: 0, method, params })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const data = await response.json()
+    assert.equal(data.id, 0)
+    assert.equal(data.jsonrpc, '2.0')
+    return data
+  }
+  return { service, post, rpc, base }
+}
+
+test('native clients may omit Origin, but every POST requires a valid token', async t => {
+  const { post, service } = await fixture(t)
+  const msg = { jsonrpc: '2.0', id: 'one', method: 'ping' }
+  assert.equal((await post(msg)).status, 200)
+  assert.equal((await post(msg, { ...headers, Origin: 'https://untrusted.example' })).status, 403)
+  assert.equal((await post(msg, { ...headers, Origin: 'http://127.0.0.1:3000' })).status, 200)
+  const denied = await post(msg, { 'Content-Type': 'application/json', 'X-Workbench-Local': '1' })
+  assert.equal(denied.status, 401)
+  assert.equal(denied.headers.get('www-authenticate'), 'Bearer')
+  service.revoked = true
+  assert.equal((await post({ ...msg, method: 'tools/list' })).status, 401)
 })
 
-test('一次超长输入只拒绝当前行，后续调用和分段消息仍可读取', () => {
-  const lines = []
-  let errors = 0
-  const feed = lineReader({ inputChars: 4 }, line => lines.push(line), () => errors++)
-  feed('ok\n12345')
-  feed('6789\nabcd\n12345\n')
-  feed('pi')
-  feed('ng\n')
-  assert.deepEqual(lines, ['ok', 'abcd', 'ping'])
-  assert.equal(errors, 2)
+test('stateless Streamable HTTP negotiates JSON responses and accepts notifications without a body', async t => {
+  const { base, post, rpc } = await fixture(t)
+  const get = await fetch(base + '/mcp', { headers })
+  assert.equal(get.status, 405)
+  assert.equal(get.headers.get('allow'), 'POST')
+  const init = await rpc('initialize', { protocolVersion: version })
+  assert.equal(init.result.protocolVersion, version)
+  assert.deepEqual(init.result.capabilities, { tools: {}, resources: {}, prompts: {} })
+  const notification = await post({ jsonrpc: '2.0', method: 'notifications/initialized' })
+  assert.equal(notification.status, 202)
+  assert.equal(await notification.text(), '')
+  const ping = { jsonrpc: '2.0', id: 1, method: 'ping' }
+  assert.equal((await post(ping, { ...headers, 'MCP-Protocol-Version': 'unsupported' })).status, 400)
+  assert.equal((await post(ping, { ...headers, Accept: 'text/plain' })).status, 406)
+  assert.equal((await post(ping, { ...headers, 'Content-Type': 'text/plain' })).status, 415)
+  assert.equal((await post([ping])).status, 400)
+  assert.equal((await post({ ...ping, id: null })).status, 400)
+  assert.equal((await rpc('unknown')).error.code, -32601)
+})
+
+test('discovery scopes entity lists to current permissions without modifying the shared catalog', async t => {
+  const { service, rpc } = await fixture(t)
+  const list = async () => (await rpc('tools/list')).result.tools
+  const tools = await list()
+  const entities = name => tools.find(t => t.name === name).inputSchema.properties.entity.enum
+  assert.deepEqual(entities('workbench_get'), ['collection', 'mock'])
+  assert.deepEqual(entities('workbench_propose_change'), ['mock'])
+  assert.ok(!tools.some(t => /approve|policy|token|workbench_state/.test(t.name)))
+  service.permissions = [{ resource: 'workspace', access: 'full' }, { resource: 'request', access: 'full' }]
+  const full = await list()
+  assert.ok(full.some(t => t.name === 'workbench_state'))
+  assert.ok(full.some(t => t.name === 'workbench_cancel'))
+  assert.deepEqual(full.find(t => t.name === 'workbench_get').inputSchema.properties.entity.enum, ['request'])
+  service.permissions = [{ resource: 'collection', access: 'read' }]
+  assert.ok(!(await list()).some(t => t.name === 'workbench_propose_change'))
+})
+
+test('initialization, resource reads and prompt requests use the current instructions', async t => {
+  const { service, rpc } = await fixture(t)
+  assert.equal((await rpc('initialize', { protocolVersion: version })).result.instructions, service.prompt)
+  service.prompt = 'Updated guide'
+  const { uri } = (await rpc('resources/list')).result.resources[0]
+  const { name } = (await rpc('prompts/list')).result.prompts[0]
+  assert.equal((await rpc('resources/read', { uri })).result.contents[0].text, service.prompt)
+  assert.equal((await rpc('prompts/get', { name })).result.messages[0].content.text, service.prompt)
+})
+
+test('only catalog tools run, preserving tool data and separating protocol and tool errors', async t => {
+  const { service, rpc } = await fixture(t)
+  const call = (name, args = {}) => rpc('tools/call', { name, arguments: args })
+  const result = (await call('workbench_list', { entity: 'collection' })).result
+  assert.equal(result.isError, false)
+  assert.deepEqual(JSON.parse(result.content[0].text), { name: 'workbench_list', args: { entity: 'collection' } })
+  assert.equal((await call('approve')).error.code, -32602)
+  assert.equal((await call('workbench_list', [])).error.code, -32602)
+  service.tool = async () => { throw new ConflictException('Conflict') }
+  const failed = (await call('workbench_list')).result
+  assert.equal(failed.isError, true)
+  assert.equal(failed.content[0].text, 'Conflict')
+  service.tool = async () => { throw new Error('private exception') }
+  assert.doesNotMatch(JSON.stringify(await call('workbench_list')), /private exception/)
 })

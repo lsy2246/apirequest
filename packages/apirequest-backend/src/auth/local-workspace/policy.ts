@@ -2,7 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { IncomingHttpHeaders } from 'http';
 
-export const LOCAL_WORKSPACE_UID = 'workbench-local-owner-v1';
+export const LOCAL_WORKSPACE_UID = 'workbench-local-owner';
 export type LocalWorkspaceConfig = {
   origins: string[];
   host: string;

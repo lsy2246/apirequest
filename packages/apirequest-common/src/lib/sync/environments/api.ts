@@ -12,11 +12,7 @@ export const createUserEnvironment = (name: string, variables: string) =>
     variables,
   })()
 
-// `variables` is the pre-stringified JSON payload — callers decide which
-// shape to serialise (a bare `Environment.variables` array for regular
-// envs, a `GlobalEnvironment` wrapper `{ v, variables }` for the global
-// env). Mirrors `createUserEnvironment` and lets the global-env caller
-// preserve the wrapper shape on the wire without a union type / cast.
+// 普通环境直接传变量数组，全局环境传 { variables }，两者都已序列化。
 export const updateUserEnvironment = (
   id: string,
   name: string,

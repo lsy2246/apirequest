@@ -9,6 +9,7 @@ import type { HoppRequestDocument } from "~/helpers/tab/document";
  * switches away from it.
  */
 export type ProtocolDraft<T> = {
+  debugRequest?: T
   request: T
   /**
    * The tab's dirty flag at snapshot time. Restoring a draft returns the tab

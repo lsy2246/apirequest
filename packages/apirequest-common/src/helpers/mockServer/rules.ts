@@ -1,4 +1,4 @@
-import { workbenchLimit } from "@apirequest/data"
+import { workbenchLimit, type RequestSource } from "@apirequest/data"
 export type RuleServer = {
   id: string
   name: string
@@ -13,6 +13,7 @@ export type RuleServer = {
 export type MockRulePreview = Pick<
   MockRule,
   | "id"
+  | "source"
   | "name"
   | "enabled"
   | "method"
@@ -31,6 +32,7 @@ export type MockRulePreview = Pick<
   >[]
 }
 export type MockRule = {
+  source?: RequestSource
   id: string
   name: string
   enabled: boolean

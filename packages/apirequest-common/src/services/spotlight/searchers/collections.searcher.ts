@@ -9,7 +9,6 @@ import IconFolder from "~icons/lucide/folder";
 import IconImport from "~icons/lucide/folder-down";
 import RESTRequestSpotlightEntry from "~/components/app/spotlight/entry/RESTRequest.vue";
 import { HoppCollection, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data";
-import { WorkspaceService } from "~/services/workspace.service";
 import { invokeAction } from "~/helpers/actions";
 import { isGQLRequest } from "~/helpers/request-type";
 import { ensureRemoteRequest, ensureRemoteFolder, remoteRequestLocation, searchRemoteRequests, usesLazyRemoteCollections } from "~/helpers/remote-collections";
@@ -30,7 +29,6 @@ export class CollectionsSpotlightSearcherService
   public searcherSectionTitle = this.t("collection.my_collections")
   private readonly workspaceTab = this.bind(WorkspaceTabsService)
   private readonly spotlight = this.bind(SpotlightService)
-  private readonly workspaceService = this.bind(WorkspaceService)
   override onServiceInit() {
     this.spotlight.registerSearcher(this)
   }
@@ -80,7 +78,7 @@ export class CollectionsSpotlightSearcherService
         },
       },
     })
-    if (pageCategory === "rest" || pageCategory === "graphql") {
+    if (pageCategory === "rest") {
       minisearch.add({
         id: `create-collection`,
         name: this.t("collection.new"),
@@ -104,9 +102,6 @@ export class CollectionsSpotlightSearcherService
       text: this.t("collection.import_collection"),
     }
     scopeHandle.run(() => {
-      const isPersonalWorkspace = computed(
-        () => this.workspaceService.currentWorkspace.value.type === "personal"
-      )
       let searchGeneration = 0
       watch(query, async (query) => {
         const ticket = ++searchGeneration

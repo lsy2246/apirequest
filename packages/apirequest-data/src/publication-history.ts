@@ -38,9 +38,10 @@ export type RevisionDelivery = {
   error?: string
 }
 export type RevisionInfo = {
+  hash?: string
   revision: number
   createdOn: string
-  trigger: "publish" | "refresh" | "settings" | "baseline"
+  trigger: "publish" | "refresh" | "settings"
   summary: RevisionSummary
   deliveries?: RevisionDelivery[]
 }
@@ -80,12 +81,12 @@ export function revisionPayload(
     summary: tree.summary ?? info.summary,
     changes: notificationChanges(tree),
     url,
-    ...(shareHistory && info.revision > 1
+    ...(shareHistory && info.revision > 1 && (source === "desktop" || info.hash)
       ? {
           historyUrl:
             source === "desktop"
               ? url + "/history/" + info.revision + "/" + (info.revision - 1)
-              : url + "?history=" + info.revision,
+              : url + "/" + info.hash,
         }
       : {}),
   }

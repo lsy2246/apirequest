@@ -3,7 +3,6 @@ import { ReadableStream } from "node:stream/web"
 import { readWorkbenchEvents } from "../workbench-realtime"
 
 const event = {
-  schemaVersion: 1,
   source: "backend",
   epoch: "session",
   seq: 1,
@@ -33,7 +32,7 @@ describe("workbench event stream", () => {
   it("rejects invalid envelopes and oversized unfinished frames", async () => {
     await expect(
       readWorkbenchEvents(
-        stream([new TextEncoder().encode('data: {"schemaVersion":2}\n\n')]),
+        stream([new TextEncoder().encode('data: {"seq":-1}\n\n')]),
         () => {}
       )
     ).rejects.toThrow("invalid_event")

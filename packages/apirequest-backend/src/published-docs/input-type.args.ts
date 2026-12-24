@@ -1,5 +1,5 @@
 import { InputType, Field, ArgsType, ID } from '@nestjs/graphql';
-import { IsBoolean, IsEnum, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { OffsetPaginationArgs } from 'src/types/input-types.args';
 import { WorkspaceType } from 'src/types/WorkspaceTypes';
 
@@ -32,26 +32,6 @@ export class CreatePublishedDocsArgs {
   })
   title: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @Field({
-    name: 'version',
-    description: 'Version of the published document',
-  })
-  @Matches(/^[a-zA-Z0-9.-]+$/, {
-    message:
-      'Version must only contain alphanumeric characters, dots, and hyphens',
-  })
-  version: string;
-
-  @IsBoolean()
-  @Field({
-    name: 'autoSync',
-    description:
-      'Whether the published document should auto-sync with the source',
-  })
-  autoSync: boolean;
-
   @IsEnum(WorkspaceType)
   @Field(() => WorkspaceType, {
     name: 'workspaceType',
@@ -75,14 +55,6 @@ export class CreatePublishedDocsArgs {
   })
   collectionID: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @Field({
-    name: 'metadata',
-    description: 'Metadata associated with the published document',
-  })
-  metadata: string;
-
   @Field({
     name: 'environmentID',
     description:
@@ -104,38 +76,6 @@ export class UpdatePublishedDocsArgs {
   @IsString()
   @IsOptional()
   title?: string;
-
-  @Field({
-    name: 'version',
-    description: 'Version of the published document',
-    nullable: true,
-  })
-  @IsString()
-  @IsOptional()
-  @Matches(/^[a-zA-Z0-9.-]+$/, {
-    message:
-      'Version must only contain alphanumeric characters, dots, and hyphens',
-  })
-  version?: string;
-
-  @Field({
-    name: 'autoSync',
-    description:
-      'Whether the published document should auto-sync with the source',
-    nullable: true,
-  })
-  @IsBoolean()
-  @IsOptional()
-  autoSync?: boolean;
-
-  @Field({
-    name: 'metadata',
-    description: 'Metadata associated with the published document',
-    nullable: true,
-  })
-  @IsString()
-  @IsOptional()
-  metadata?: string;
 
   @Field({
     name: 'environmentID',

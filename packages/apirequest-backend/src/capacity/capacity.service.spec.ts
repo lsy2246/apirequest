@@ -60,7 +60,7 @@ describe('service capacity', () => {
 
   it('uses the JSON transport setting for MCP and still rejects unsafe keys', async () => {
     const { service } = fixture();
-    const path = '/v1/workbench-mcp/tool';
+    const path = '/mcp';
     expect(service.jsonBodyLimit(path)).toBe(100 * MIB);
     await service.save(owner, { jsonBodyMaxMiB: 2 }, 0);
     expect(service.jsonBodyLimit(path)).toBe(2 * MIB);
@@ -152,7 +152,7 @@ describe('service capacity', () => {
           kind: 'request', id: 'request:' + index, name: '请求', data: {},
         })),
       }).success).toBe(true);
-      expect(service.jsonBodyLimit('/v1/workbench-mcp/tool')).toBe(100 * MIB);
+      expect(service.jsonBodyLimit('/mcp')).toBe(100 * MIB);
       expect(workbenchLimit('caseDefaultTimeoutMs')).toBe(4_000_000);
       expect(capacityLimit('taskResultMinutes')).toBe(120);
     } finally {

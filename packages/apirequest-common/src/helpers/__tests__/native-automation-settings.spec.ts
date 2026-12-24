@@ -109,3 +109,12 @@ describe("native automation settings", () => {
     )
   })
 })
+
+it("deletes only the selected desktop plan", async () => {
+  await nativeMcpAPI("automation/plans/plan/delete", {})
+  expect(applyConfig).toHaveBeenCalledWith(
+    { entity: "automation", operation: "delete", id: "plan" },
+    before,
+    undefined
+  )
+})

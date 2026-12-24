@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { RequestSourceSchema } from "../request-source"
 import { HoppGQLResponseOriginalRequest } from "./original-request"
 
 export const HoppGQLResponseHeaders = z.array(
@@ -14,6 +15,10 @@ export type HoppGQLResponseHeader = z.infer<
 
 export const HoppGQLRequestResponse = z.object({
   name: z.string(),
+  description: z.string().optional(),
+  position: z.number().int().nonnegative().optional(),
+  source: RequestSourceSchema.optional(),
+  exampleID: z.string().optional(),
   originalRequest: HoppGQLResponseOriginalRequest,
   // Transport-level status. GQL responses are usually HTTP 200, but transport
   // failures can surface non-200s; keep these for parity with the REST shape.

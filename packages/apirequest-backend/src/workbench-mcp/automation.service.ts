@@ -1,3 +1,6 @@
+import { automationSelection } from './automation-selection';
+import { lockSelections } from './automation-deletion';
+import type { Prisma } from 'src/generated/prisma/client';
 import {
   BadRequestException,
   ConflictException,
@@ -12,10 +15,11 @@ import { Interval } from '@nestjs/schedule';
 import { CronTime } from 'cron';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { WorkerPool } from 'src/capacity/worker-pool';
 import * as E from 'fp-ts/Either';
 import {
   getAutomationConfig,
+  emptyAutomationPlan,
   validScheduleInterval,
   Environment,
   EnvironmentVariable,
@@ -56,7 +60,7 @@ type Schedule = {
   environmentID: string | null;
   rule: Rule | null;
   draftRule?: Rule | null;
-  overrides: { key: string; secret: boolean; value: string }[];
+  overrides: { key: string; value: string }[];
   nextRunAt: number | null;
   leaseUntil?: number;
 };
@@ -148,10 +152,8 @@ function variables(
   overrides: Schedule['overrides'] = [],
 ): Variable[] {
   return EnvironmentVariable.array().parse(raw ?? []).map((row) => {
-    const override = overrides.find(
-      (item) => item.key === row.key && item.secret === row.secret,
-    );
-    return { ...row, currentValue: override?.value ?? row.currentValue };
+    const override = overrides.find((item) => item.key === row.key);
+    return { ...row, secret: false, currentValue: override?.value ?? row.currentValue };
   });
 }
 
@@ -161,7 +163,7 @@ export class WorkbenchAutomationService
 {
   private readonly logger = new Logger(WorkbenchAutomationService.name);
   private readonly startedAt = Date.now();
-  private readonly workers = new Set<Worker>();
+  private readonly workers = new WorkerPool(join(__dirname, 'automation.worker.js'));
   private readonly activeRuns = new Map<
     string,
     {
@@ -185,6 +187,7 @@ export class WorkbenchAutomationService
   }
 
   async onApplicationBootstrap() {
+    this.workers.warm();
     for (;;) {
       const rows = await this.prisma.workbenchConfig.findMany({
         where: { kind: reportKind, runSummary: null },
@@ -238,6 +241,8 @@ export class WorkbenchAutomationService
     }
     const snapshot = execution === undefined ? undefined : this.executionSnapshot(execution);
     const plan = snapshot ? undefined : await this.domain.get('automation', planID, ownerUid);
+    if (plan && emptyAutomationPlan(plan))
+      throw new BadRequestException('No test cases selected');
     const environmentId=input.environmentId;
     if (environmentId !== undefined && environmentId !== null && (typeof environmentId!=="string" || !environmentId))
       throw new BadRequestException("Invalid environment");
@@ -541,9 +546,12 @@ export class WorkbenchAutomationService
   ) {}
 
   private async planConfig(
+    tx: Prisma.TransactionClient,
     ownerUid: string,
     raw: unknown,
     expectedRevisions?: unknown,
+    resolve?: Awaited<ReturnType<typeof automationSelection>>,
+    unchangedScope?: AutomationConfig['followSelection'],
   ): Promise<AutomationConfig> {
     const config = getAutomationConfig(raw as Partial<AutomationConfig>);
     if (!config.selectedRequestIDs) return config;
@@ -551,7 +559,7 @@ export class WorkbenchAutomationService
     const selected = new Set(config.selectedCaseIDs ?? []);
     if (!requestIDs.length || !selected.size)
       throw new BadRequestException('No test cases selected');
-    const requests = await this.prisma.userRequest.count({
+    const requests = await tx.userRequest.count({
       where: { userUid: ownerUid, type: 'REST', id: { in: requestIDs } },
     });
     if (requests !== requestIDs.length)
@@ -559,6 +567,7 @@ export class WorkbenchAutomationService
     const snapshotRows = await this.requestCases!.batchSnapshot(
       ownerUid,
       requestIDs,
+      tx,
     );
     const current = snapshotRows.cases;
     const currentIDs = new Set(
@@ -583,11 +592,73 @@ export class WorkbenchAutomationService
           'Request cases changed; reopen and try again',
         );
     }
+    const followSelection = unchangedScope ??
+      (resolve ?? await automationSelection(tx, ownerUid))(config, true).followSelection;
     return {
       ...config,
+      followSelection,
       requestCases: undefined,
       selectedRequestIDs: requestIDs,
     };
+  }
+
+  // 只增删一个用例的引用，保留计划内其他选择、运行配置和独立存储的调度。
+  async changeCaseMembership(ownerUid: string, input: unknown) {
+    object(input);
+    const { requestID, caseID, changes } = input;
+    if (typeof requestID !== 'string' || !requestID ||
+        typeof caseID !== 'string' || !caseID ||
+        !Array.isArray(changes) || !changes.length)
+      throw new BadRequestException('Invalid case selection');
+    const selected = new Map<string, boolean>();
+    for (const change of changes) {
+      object(change);
+      if (typeof change.id !== 'string' || !change.id ||
+          typeof change.include !== 'boolean' || selected.has(change.id))
+        throw new BadRequestException('Invalid plan selection');
+      selected.set(change.id, change.include);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await lockSelections(tx, ownerUid);
+      const rows = await tx.workbenchConfig.findMany({
+        where: { ownerUid, kind: 'automation', id: { in: [...selected.keys()] } },
+      });
+      if (rows.length !== selected.size)
+        throw new NotFoundException('Configuration not found');
+      const snapshot = await this.requestCases!.batchSnapshot(ownerUid, [requestID], tx);
+      const entries = snapshot.cases[requestID] ?? [];
+      if (!entries.some(entry => entry.id === caseID))
+        throw new BadRequestException('Selected case no longer exists');
+      const resolve = await automationSelection(tx, ownerUid);
+      for (const row of rows) {
+        const plan = decode<{ config?: Partial<AutomationConfig> }>(row.value);
+        if (!plan.config?.selectedCaseIDs || !plan.config.selectedRequestIDs)
+          throw new BadRequestException('请在原计划中调整按目录执行的范围');
+        plan.config = resolve(plan.config);
+        const cases = new Set(plan.config.selectedCaseIDs);
+        if (cases.has(caseID) === selected.get(row.id)) continue;
+        const requests = new Set(plan.config.selectedRequestIDs);
+        if (selected.get(row.id)) {
+          cases.add(caseID);
+          requests.add(requestID);
+        } else {
+          cases.delete(caseID);
+          if (!entries.some(entry => cases.has(entry.id))) requests.delete(requestID);
+        }
+        if (!cases.size) throw new BadRequestException('计划中至少保留一条用例');
+        const config = { ...plan.config, selectedCaseIDs: [...cases], selectedRequestIDs: [...requests] };
+        const checked = await this.planConfig(tx, ownerUid, config, undefined, resolve);
+        config.followSelection = checked.followSelection;
+        const result = await tx.workbenchConfig.updateMany({
+          where: { ownerUid, kind: 'automation', id: row.id, revision: row.revision },
+          data: { value: encode({ ...plan, config }), revision: { increment: 1 } },
+        });
+        if (!result.count) throw new ConflictException('Plan changed while saving');
+      }
+    });
+    workbenchEvents.publish(ownerUid, 'plans');
+    return { ok: true };
   }
 
   async schedules(ownerUid: string) {
@@ -852,21 +923,19 @@ export class WorkbenchAutomationService
     if (rule && input.overrides !== undefined) {
       if (!Array.isArray(input.overrides))
         throw new BadRequestException('Invalid environment values');
-      const allowed = new Map(
-        variables(env?.variables).map(({ key, secret }) => [key, secret]),
+      const allowed = new Set(
+        variables(env?.variables).map(({ key }) => key),
       );
       for (const item of input.overrides) {
         object(item);
         if (
           typeof item.key !== 'string' ||
-          typeof item.secret !== 'boolean' ||
           typeof item.value !== 'string'
         )
           throw new BadRequestException('Invalid environment value');
-        if (allowed.get(item.key) === item.secret) {
+        if (allowed.has(item.key)) {
           overrides.push({
             key: item.key,
-            secret: item.secret,
             value: item.value,
           });
         }
@@ -910,8 +979,9 @@ export class WorkbenchAutomationService
       : {};
     if (!planID) {
       const id = randomUUID();
-      await this.prisma.$transaction([
-        this.prisma.workbenchConfig.create({
+      await this.prisma.$transaction(async (tx) => {
+        await lockSelections(tx, ownerUid);
+        await tx.workbenchConfig.create({
           data: {
             id,
             ownerUid,
@@ -921,14 +991,15 @@ export class WorkbenchAutomationService
               ...targetFields,
               environmentID,
               config: await this.planConfig(
+                tx,
                 ownerUid,
                 input.config,
                 input.caseRevisions,
               ),
             }),
           },
-        }),
-        this.prisma.workbenchConfig.create({
+        });
+        await tx.workbenchConfig.create({
           data: {
             id: `${id}:schedule`,
             ownerUid,
@@ -942,14 +1013,15 @@ export class WorkbenchAutomationService
               nextRunAt,
             }),
           },
-        }),
-      ]);
+        });
+      });
       workbenchEvents.publish(ownerUid, 'automation');
       workbenchEvents.publish(ownerUid, 'plans');
       return { planID: id, environmentID, rule, nextRunAt };
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await lockSelections(tx, ownerUid);
       // 先锁计划行再写定时配置，和删除操作保持相同顺序。
       const { count } = await tx.workbenchConfig.updateMany({
         where: { id: planID, ownerUid, kind: 'automation' },
@@ -959,7 +1031,9 @@ export class WorkbenchAutomationService
       const plan = await tx.workbenchConfig.findFirst({
         where: { id: planID, ownerUid, kind: 'automation' },
       });
-      const before = decode<Record<string, unknown>>(plan.value);
+      const before = decode<{ config?: Partial<AutomationConfig> }>(plan.value);
+      if (emptyAutomationPlan(before) && (!hasTarget || !input.config))
+        throw new BadRequestException('No test cases selected');
       await tx.workbenchConfig.updateMany({
         where: { id: planID, ownerUid, kind: 'automation' },
         data: {
@@ -970,12 +1044,16 @@ export class WorkbenchAutomationService
             ...(input.config !== undefined
               ? {
                   config: await this.planConfig(
+                    tx,
                     ownerUid,
                     {
                       ...Object(before.config),
                       ...Object(input.config),
                     },
                     input.caseRevisions,
+                    undefined,
+                    'selectedCaseIDs' in Object(input.config) || 'selectedRequestIDs' in Object(input.config)
+                      ? undefined : before.config?.followSelection,
                   ),
                 }
               : {}),
@@ -1606,16 +1684,6 @@ export class WorkbenchAutomationService
   ): Promise<Record<string, unknown>> {
     if (runID && this.activeRuns.get(runID)?.stopRequested) throw new Error('stopped');
     if (this.closing) throw new Error('runner_error');
-    // 执行进程只接收这轮的数据，脚本和 CLI 不能读取后端进程的凭证或向服务日志输出请求。
-    const worker = new Worker(join(__dirname, 'automation.worker.js'), {
-      workerData: { ...(workerData as object), capacity: capacitySnapshot() },
-      env: {},
-      stdout: true,
-      stderr: true,
-    });
-    this.workers.add(worker);
-    worker.stdout.resume();
-    worker.stderr.resume();
     const caseConfig = (workerData as { config?: AutomationConfig }).config;
     const caseCount = Object.values(caseConfig?.requestCases ?? {})
       .flat()
@@ -1635,7 +1703,8 @@ export class WorkbenchAutomationService
     const runBudget = Math.max(timeoutMs, caseBudget + 30_000);
     let cancelTimer: (() => void) | undefined;
     try {
-      return await new Promise((resolve, reject) => {
+      const input = { ...(workerData as object), capacity: capacitySnapshot() };
+      return await this.workers.run<Record<string, unknown>>(input, undefined, (port, reject) => {
         let lastCompleted = 0;
         let remaining = runBudget;
         let resumedAt = Date.now();
@@ -1663,9 +1732,9 @@ export class WorkbenchAutomationService
               }
               void onStatus?.('running').catch(reject);
             }
-            worker.postMessage({ action });
+            port.postMessage({ action });
           });
-        worker.on('message', async (data) => {
+        port.on('message', async (data) => {
           if (data.paused) {
             if (data.auto) paused = true;
             if (paused)
@@ -1697,28 +1766,23 @@ export class WorkbenchAutomationService
                 if (!timerPaused) armTimer();
               }
               await onProgress?.(data.progress);
-              worker.postMessage({ action: 'ack' });
+              port.postMessage({ action: 'ack' });
             } catch (error) {
               reject(error);
             }
             return;
           }
-          if (data.result) resolve(data.result);
-          else reject(new Error(data.error, { cause: data.details }));
+          if (!data.result && !data.error) reject(new Error('runner_error'));
         });
-        worker.once('error', reject);
-        worker.once('exit', () => reject(new Error('runner_error')));
       });
     } finally {
       cancelTimer?.();
       if (runID) this.runActions.delete(runID);
-      await worker.terminate();
-      this.workers.delete(worker);
     }
   }
 
   async onModuleDestroy() {
     this.closing = true;
-    await Promise.all([...this.workers].map((worker) => worker.terminate()));
+    await this.workers.close();
   }
 }

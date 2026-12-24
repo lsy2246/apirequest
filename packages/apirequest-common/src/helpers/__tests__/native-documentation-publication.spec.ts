@@ -3,6 +3,7 @@ import { getDefaultRESTRequest } from "@apirequest/data"
 import {
   configurations,
   localPublicationCatalog,
+  previewLocalPublication,
   localPublicationDetails,
   publishedDocumentation,
   refreshLocalPublicationSnapshot,
@@ -71,14 +72,20 @@ describe("native documentation publication", () => {
       ...getDefaultRESTRequest(),
       _ref_id: "include",
       name: "Public",
+      body: { contentType: "multipart/form-data", body: [
+        { key: "hidden", active: false, value: "disabled-body" },
+        { key: "image", active: true, isFile: true, value: ["local-file"] },
+        { key: "public", active: true, value: "example-body" },
+      ] },
       responses: {
         example: {
           name: "Example",
           code: 201,
           status: "已创建 <订单>",
+          description: "Example-only description",
           body: "{}",
           headers: [],
-          originalRequest: getDefaultRESTRequest(),
+          originalRequest: { ...getDefaultRESTRequest(), endpoint: "https://sample.test/?key=example" },
         },
       },
       endpoint: "https://example.test/<<prefix>>/<<API_KEY>>",
@@ -87,6 +94,8 @@ describe("native documentation publication", () => {
     local.collections.push({
       _ref_id: "root",
       name: "Workspace",
+      auth: { authType: "bearer", token: "<<PRIVATE_AUTH>>" },
+      headers: [{ key: "X-Parent", value: "shared", active: true }],
       requests: [],
       folders: [
         {
@@ -124,7 +133,14 @@ describe("native documentation publication", () => {
       "root",
       "other",
     ])
+    const preview = previewLocalPublication(input)
+    expect(preview.html).not.toContain("https://sample.test/?key=example")
+    expect(preview.html).toContain("X-Parent: shared")
+    expect(preview.html).toContain("example-body")
+    expect(preview.html).not.toContain("Example-only description")
+    expect(preview.html).not.toMatch(/disabled-body|local-file|PRIVATE_AUTH/)
     const saved = await saveLocalPublication("id", input, false)
+    expect(saved.publicationHTML).toBe(preview.html)
     expect(
       localPublicationDetails(saved, "http://127.0.0.1:3000/docs/id").requests
     ).toMatchObject([
@@ -219,14 +235,14 @@ describe("native documentation publication", () => {
         true
       ).variables
     ).toEqual([
-      { key: "API_KEY", secret: true, uses: [{ id: "include" }] },
+      { key: "API_KEY", secret: false, uses: [{ id: "include" }] },
       {
         key: "prefix",
         secret: false,
-        uses: [{ id: "include", value: "staging" }],
+        uses: [{ id: "include" }],
       },
     ])
-    expect(linked.publicationHTML).toContain("/staging/&lt;&lt;API_KEY&gt;&gt;")
+    expect(linked.publicationHTML).toContain("/default/&lt;&lt;API_KEY&gt;&gt;")
     expect(linked.publicationHTML).not.toContain("private")
     const cleared = await saveLocalPublication(
       "one-collection",
@@ -234,7 +250,7 @@ describe("native documentation publication", () => {
       true
     )
     expect(cleared.environmentID).toBeNull()
-    expect(cleared.publicationHTML).toContain("/global-default/")
+    expect(cleared.publicationHTML).toContain("/&lt;&lt;prefix&gt;&gt;/")
 
     const override = await saveLocalPublication(
       "one-collection",
@@ -244,7 +260,7 @@ describe("native documentation publication", () => {
         variableSettings: [
           {
             key: "prefix",
-            requests: [{ id: "include", value: "published-example" }],
+            value: "published-example",
           },
         ],
       },
@@ -254,7 +270,7 @@ describe("native documentation publication", () => {
     expect(override.variableSettings).toEqual([
       {
         key: "prefix",
-        requests: [{ id: "include", value: "published-example" }],
+        value: "published-example",
       },
     ])
     publicRequest.description = "After variable refresh"
@@ -278,10 +294,10 @@ it("protects old desktop snapshots and compares actual published content without
   }, false)
   expect(doc.revisions[0].deliveries).toMatchObject([{ status: "pending", channelID: "test" }])
   await expect(publishedDocumentation(doc.id, "history/1")).rejects.toThrow()
+  expect(await refreshLocalPublicationSnapshot(doc)).toEqual({ requestCount: 1, revision: 1, changed: false })
   request.endpoint = "https://private.test/orders?secret=changed"
-  expect(await refreshLocalPublicationSnapshot(doc)).toEqual({ revision: 1, changed: false })
   request.description = "Updated"
-  expect(await refreshLocalPublicationSnapshot(doc)).toEqual({ revision: 2, changed: true })
+  expect(await refreshLocalPublicationSnapshot(doc)).toEqual({ requestCount: 1, revision: 2, changed: true })
   await updateLocalDocument(doc.id, current => { current.options = { shareHistory: true, channelIDs: [] } })
   const page = await publishedDocumentation(doc.id, "history/2/1")
   if (typeof page === "string") throw new Error("Expected HTML")
@@ -290,7 +306,7 @@ it("protects old desktop snapshots and compares actual published content without
   const comparison = new DOMParser().parseFromString(page.html, "text/html").querySelector("section")!
   expect(Array.from(comparison.children, cell => cell.textContent)).toEqual([
     "Orders", "Orders",
-    "请求", "GET /orders", "GET /orders",
+    "请求", "GET https://private.test/orders?secret=hidden", "GET https://private.test/orders?secret=changed",
     "说明", "Original <script>", "Updated",
   ])
   expect(page.html).toContain("<details><summary>")
@@ -300,9 +316,9 @@ it("protects old desktop snapshots and compares actual published content without
   expect(full.html).toContain("<details><summary>")
   // The request shares the document title. Only the request should be expandable.
   expect(full.html.match(/<summary>Orders<\/summary>/g)).toHaveLength(1)
-  expect(full.html).toContain("<b>请求</b><pre>GET /orders</pre>")
+  expect(full.html).toContain("<b>请求</b><pre>GET https://private.test/orders?secret=changed</pre>")
   expect(full.html).not.toContain("<details open")
-  expect(page.html).not.toMatch(/private.test|secret=|deliveries|eventId/)
+  expect(page.html).not.toMatch(/deliveries|eventId/)
   await expect(publishedDocumentation(doc.id, "history/3")).rejects.toThrow()
   await updateLocalDocument(doc.id, current => { current.options = { shareHistory: false, channelIDs: [] } })
   await expect(publishedDocumentation(doc.id, "history/2/1")).rejects.toThrow()
@@ -342,7 +358,7 @@ it("returns device-local values only in tool reads and checks the variable key",
   for (const id of ["env", "Global"]) {
     expect(result.find(row => row.id === id)?.data.variables).toEqual([
       { ...variables[0], currentValue: id },
-      { ...variables[1], initialValue: "initial", currentValue: id },
+      variables[1],
       variables[2],
     ])
   }
@@ -359,4 +375,34 @@ it("only includes nested request content with request access", async () => {
   const [full] = await configurations("collection", { includeRequests: true })
   expect(limited.data.requests).toBe(1)
   expect(full.data.requests).toEqual(requests)
+})
+
+it("follows complete desktop folders after saving without rewriting the published page", async () => {
+  const { applyConfig } = await import("../native-workbench-config")
+  const request = { ...getDefaultRESTRequest(), _ref_id: "old-ref", id: "old-id", name: "Existing" }
+  const folder = { _ref_id: "follow", name: "Follow", folders: [], requests: [request] }
+  local.collections.push(folder)
+  const doc = await saveLocalPublication("follow-doc", {
+    title: "Follow", requestIDs: ["old-id"],
+  }, false)
+  expect(doc.followFolderIDs).toEqual(["follow"])
+  const plan = { id: "plan", config: { selectedRequestIDs: ["old-id"], selectedCaseIDs: ["a"] } }
+  local.values.set("workbench.request-cases", { "old-ref": [{ id: "a" }] })
+  await applyConfig({ entity: "automation", operation: "create", id: "plan" }, undefined, plan)
+  folder.requests.push({ ...request, _ref_id: "new-ref", id: "new-id", name: "New API" })
+  local.values.set("workbench.request-cases", {
+    "old-ref": [{ id: "a" }, { id: "b" }], "new-ref": [{ id: "c" }],
+  })
+  const current = (await configurations("automation"))[0].data
+  expect(current.config).toMatchObject({
+    selectedRequestIDs: ["old-id", "new-id"], selectedCaseIDs: ["a", "b", "c"],
+  })
+  const snapshot = (await configurations("documentation")).find(item => item.id === doc.id)!.data
+  expect(snapshot.publicationHTML).not.toContain("New API")
+  expect(await refreshLocalPublicationSnapshot(snapshot)).toMatchObject({ requestCount: 2 })
+  expect((await configurations("documentation")).find(item => item.id === doc.id)!.data.publicationHTML).toContain("New API")
+  await applyConfig({ entity: "automation", operation: "update", id: "plan" }, current, plan)
+  expect((await configurations("automation"))[0].data.config).toMatchObject({
+    selectedCaseIDs: ["a"], followSelection: { folderIDs: [], requestIDs: [] },
+  })
 })

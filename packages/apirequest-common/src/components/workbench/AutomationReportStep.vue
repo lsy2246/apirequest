@@ -26,6 +26,18 @@
           snapshot?.address ?? step.endpoint
         }}</code>
       </div>
+      <div v-if="failed" class="mt-2 flex flex-wrap gap-4 text-xs text-accent">
+        <button v-if="snapshot" :disabled="busy" @click="jump('debug')">{{ t("draft.open") }}</button>
+        <template v-if="step.sourceRequest?.id">
+          <button :disabled="busy" @click="jump('request')">{{ t("links.viewRequest") }}</button>
+          <button v-if="step.sourceRequest.caseID" :disabled="busy" @click="jump('case')">{{ t("workbench.edit_case") }}</button>
+          <button :disabled="busy" @click="jump('logs')">{{ t("links.logs") }}</button>
+        </template>
+      </div>
+      <p v-if="issue" role="status" class="text-xs text-amber-600">{{ issue }}</p>
+      <button v-for="m in matches" :key="m.server + m.rule" class="mr-3 text-xs text-accent" @click="logs(m)">
+        {{ m.name }}
+      </button>
     </header>
     <div class="flex items-center gap-5 border-b border-dividerLight px-5">
       <button
@@ -177,7 +189,8 @@
   </article>
 </template>
 <script setup lang="ts">
-import { computed } from "vue"
+import { computed, ref } from "vue"
+import { useRouter } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import type { WorkbenchReportStep } from "~/composables/workbenchReports"
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
@@ -196,9 +209,49 @@ const props = defineProps<{
   caseName: string
   tab: DetailTab
 }>()
-const emit = defineEmits<{ (e: "update:tab", value: DetailTab): void }>()
+const emit = defineEmits<{ (e: "update:tab", value: DetailTab): void; (e: "navigate"): void }>()
 const t = useI18n()
 const snapshot = computed(() => props.step.requestSnapshot)
+const router = useRouter()
+const busy = ref(false), issue = ref("")
+const matches = ref<{ server: string; rule: string; name: string }[]>([])
+async function logs(m: {server: string; rule: string}) {
+  await router.push({ path: "/mock", query: { server: m.server, rule: m.rule, panel: "logs" } })
+  emit("navigate")
+}
+async function jump(action: "debug" | "request" | "case" | "logs") {
+  const step = props.step
+  const id = step.sourceRequest?.id
+  const caseID = step.sourceRequest?.caseID
+  busy.value = true
+  issue.value = ""
+  matches.value = []
+  try {
+    const { openTarget, loadTarget, replayDocument } = await import("./links/navigation")
+    if (action === "debug" && step.requestSnapshot) {
+      await openTarget(router, replayDocument(step.name, step.requestSnapshot))
+    } else if (id && action === "logs") {
+      const { mockRuleAPI } = await import("~/helpers/mockServer/rules")
+      const { useWorkbenchRequestCases } = await import("~/composables/workbenchRequestCases")
+      const { relationships } = await import("./links/relations")
+      const doc = await loadTarget(id)
+      const [cases, servers] = await Promise.all([
+        useWorkbenchRequestCases().loadRequest(id),
+        mockRuleAPI<import("~/helpers/mockServer/rules").RuleServer[]>(),
+      ])
+      const result = await relationships(doc.request, cases.filter(c => c.id === caseID), servers)
+      matches.value = result.rules.map(({ server, rule }) => ({ server: server.id, rule: rule.id, name: server.name + " / " + rule.name }))
+      issue.value = t(matches.value.length ? "links.chooseLog" : "links.noRule")
+      return
+    } else if (id) {
+      const doc = await loadTarget(id)
+      doc.requestModePreference = "design"
+      await openTarget(router, doc, action === "case" ? caseID : undefined)
+    } else return
+    emit("navigate")
+  } catch (e) { issue.value = String(e) }
+  finally { busy.value = false }
+}
 const requestGroups = computed(() =>
   [
     { title: "report_inspector.query", fields: snapshot.value?.query ?? [] },

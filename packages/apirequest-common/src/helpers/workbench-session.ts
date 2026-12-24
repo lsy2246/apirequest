@@ -1,3 +1,5 @@
+import { requestForSave } from "./tab/request-inheritance"
+import { savedRequest } from "./tab/saved-request"
 import { z } from "zod"
 import { cloneDeep } from "lodash-es"
 import { v4 as uuid } from "uuid"
@@ -22,13 +24,9 @@ import { InitializationService } from "~/services/initialization.service"
 import { CookieJarService } from "~/services/cookie-jar.service"
 import { getDefaultRESTRequest } from "./rest/default"
 import {
-  ensureRemoteRequest,
-  ensureRemoteRequestLocation,
   remoteCollectionLocation,
 } from "./remote-collections"
 import {
-  restCollectionStore,
-  navigateToFolderWithIndexPath,
   cascadeParentCollectionForProperties,
   saveRESTRequestAs,
   editRESTRequest,
@@ -170,7 +168,7 @@ async function details(tab: Tab) {
       connection: socketForDocument(doc).connectionState$.value,
     }
   if (doc.type !== "request" && doc.type !== "gql-request") return { tabId: tab.id, type: doc.type }
-  const snapshot = await wireDraft(doc.request)
+  const snapshot = await wireDraft(requestForSave<Draft>(doc))
   return {
     tabId: tab.id,
     type: doc.type,
@@ -178,22 +176,6 @@ async function details(tab: Tab) {
     request: snapshot,
     revision: await revisionOf(snapshot),
   }
-}
-
-async function savedRequest(requestId: string) {
-  const location =
-    (await ensureRemoteRequestLocation({ id: requestId })) ??
-    (await ensureRemoteRequestLocation({ _ref_id: requestId }))
-  if (!location) throw new Error("Request not found in workspace")
-  const folder = navigateToFolderWithIndexPath(
-    restCollectionStore.value.state,
-    location.folderPath.split("/").map(Number)
-  )
-  const saved = folder?.requests[location.requestIndex]
-  if (!saved) throw new Error("Request moved or removed")
-  const request = cloneDeep(await ensureRemoteRequest(saved))
-  if (request.id !== requestId && request._ref_id !== requestId) throw new Error("Request changed location")
-  return { request, location }
 }
 
 async function open(tabs: WorkspaceTabsService, p: ActionCall["params"]) {
@@ -240,15 +222,19 @@ function sessionResponse(tab: Tab) {
 async function send(tab: Tab, operationName?: string, scope?: RequestExecutionScope) {
   const doc = tab.document
   if (doc.type === "request") {
-    if (!doc.request.endpoint.trim()) throw new Error("Missing request URL")
+    const current = scope ? doc.request : requestForSave(doc)
+    if (!current.endpoint.trim()) throw new Error("Missing request URL")
     if (doc.cancelFunction) throw new Error("Request is already running")
-    await runRESTRequest(doc, { scope, isolatedEnvs: !!scope })
+    // 可见标签使用当前输入，独立执行仍取传入请求，记录执行前的请求以供保存配对示例。
+    doc.sentRequest = cloneDeep({ ...current, responses: {} })
+    await runRESTRequest(doc, { scope, isolatedEnvs: !!scope, input: doc.sentRequest })
   } else if (doc.type === "gql-request") {
-    const request = cloneDeep(doc.request)
+    const request = cloneDeep(scope ? doc.request : requestForSave(doc))
     const op = getOperationAST(parse(request.query), operationName)
     if (!op) throw new Error("Select a GraphQL operation")
     if (scope && op.operation === "subscription")
       throw new Error("Use a visible GraphQL tab for subscriptions")
+    doc.sentRequest = cloneDeep({ ...request, responses: {} })
     const inherited = doc.inheritedProperties
     await gql().runTabGQLOperation(tab.id, {
       url: request.url,
@@ -642,10 +628,10 @@ export async function executeSessionAction(call: ActionCall): Promise<unknown> {
   const tab = tabs.getTabRef(tabId).value
   const doc = tab.document
   if (p.revision && (doc.type === "request" || doc.type === "gql-request")) {
-    const snapshot = JSON.stringify(doc.request)
+    const snapshot = JSON.stringify(requestForSave<Draft>(doc))
     if (
-      (await draftRevision(doc.request)) !== p.revision ||
-      snapshot !== JSON.stringify(doc.request) ||
+      (await draftRevision(requestForSave<Draft>(doc))) !== p.revision ||
+      snapshot !== JSON.stringify(requestForSave<Draft>(doc)) ||
       !tabsOf(tabs).some((row) => row.id === tabId)
     )
       throw new Error("Draft changed. Read the tab again.")
@@ -751,8 +737,8 @@ export async function executeSessionAction(call: ActionCall): Promise<unknown> {
     await gql().connectTab(
       tabId,
       {
-        url: doc.request.url,
-        request: cloneDeep(doc.request),
+        url: requestForSave(doc).url,
+        request: cloneDeep(requestForSave(doc)),
         inheritedHeaders: inherited?.headers.map((row) => row.inheritedHeader) ?? [],
         inheritedVariables: inherited?.variables,
         inheritedAuth: inherited?.auth?.inheritedAuth as HoppGQLAuth | undefined,
@@ -774,11 +760,11 @@ export async function executeSessionAction(call: ActionCall): Promise<unknown> {
     if (doc.type === "request") {
       if (!doc.response || !["success", "fail"].includes(doc.response.type) || !("body" in doc.response))
         throw new Error("No response to save")
-      doc.request.responses[p.name] = makeRESTResponseExample(p.name, doc.response)
+      doc.request.responses[p.name] = makeRESTResponseExample(p.name, doc.response, doc.sentRequest ?? doc.request)
     } else {
       const event = gql().getTabMessageEvent(tabId).value
       if (!event || event === "reset" || event.type !== "response") throw new Error("No response to save")
-      doc.request.responses[p.name] = makeGQLResponseExample(p.name, doc.request, event)
+      doc.request.responses[p.name] = makeGQLResponseExample(p.name, doc.sentRequest ?? doc.request, event)
     }
     doc.isDirty = true
     return details(tab)
@@ -786,15 +772,15 @@ export async function executeSessionAction(call: ActionCall): Promise<unknown> {
   if (action === "tab.duplicate") {
     const duplicate = tabs.createNewTab(
       doc.type === "request"
-        ? { type: "request", request: cloneDeep(doc.request), isDirty: true }
-        : { type: "gql-request", request: cloneDeep(doc.request), isDirty: true }
+        ? { type: "request", request: cloneDeep(requestForSave(doc)), isDirty: true }
+        : { type: "gql-request", request: cloneDeep(requestForSave(doc)), isDirty: true }
     )
     return details(duplicate)
   }
   if (action === "tab.save") {
     const target = p.collectionId && remoteCollectionLocation({ id: p.collectionId, _ref_id: p.collectionId })
     if (p.collectionId && !target) throw new Error("Collection not found")
-    const draft = cloneDeep(doc.request)
+    const draft = cloneDeep(requestForSave<Draft>(doc))
     if (target) {
       delete draft.id
       draft._ref_id = generateUniqueRefId("req")
@@ -813,8 +799,9 @@ export async function executeSessionAction(call: ActionCall): Promise<unknown> {
       const baseline = baselines.get(doc)
       if (baseline && baseline !== JSON.stringify(request))
         throw new Error("Saved request changed. Reload before saving.")
-      if (p.revision !== (await draftRevision(doc.request))) throw new Error("Draft changed while saving")
+      if (p.revision !== (await draftRevision(requestForSave<Draft>(doc)))) throw new Error("Draft changed while saving")
       editRESTRequest(location.folderPath, location.requestIndex, draft)
+      doc.request = draft
     }
     baselines.set(doc, JSON.stringify(draft))
     doc.isDirty = false
@@ -826,35 +813,38 @@ export async function executeSessionAction(call: ActionCall): Promise<unknown> {
     if (doc.type !== "request") throw new Error("Select a REST tab")
     const { parseCurlToHoppRESTReq } = await import("./curl")
     const { mergeCurlRequest } = await import("./curl/merge-request")
-    if ((await draftRevision(doc.request)) !== p.revision) throw new Error("Draft changed")
-    const request = mergeCurlRequest(doc.request, parseCurlToHoppRESTReq(p.command))
-    edits.undo.push(cloneDeep(doc.request))
+    if ((await draftRevision(requestForSave<Draft>(doc))) !== p.revision) throw new Error("Draft changed")
+    const request = mergeCurlRequest(requestForSave(doc), parseCurlToHoppRESTReq(p.command))
+    edits.undo.push(cloneDeep(requestForSave<Draft>(doc)))
     edits.redo.length = 0
     doc.request = request
   } else if (action === "tab.undo" || action === "tab.redo") {
     const undo = action === "tab.undo"
     const entry = (undo ? edits.undo : edits.redo).pop()
     if (!entry) throw new Error("No previous edit")
-    ;(undo ? edits.redo : edits.undo).push(cloneDeep(doc.request))
+    ;(undo ? edits.redo : edits.undo).push(cloneDeep(requestForSave<Draft>(doc)))
     doc.request = entry
   } else {
     const patch = { ...p.data }
     if (action === "tab.format") {
       if (doc.type === "request")
         patch.body = {
-          ...doc.request.body,
-          body: JSON.stringify(JSON.parse(String(doc.request.body.body)), null, 2),
+          ...requestForSave(doc).body,
+          body: JSON.stringify(JSON.parse(String(requestForSave(doc).body.body)), null, 2),
         }
-      else patch.variables = JSON.stringify(JSON.parse(doc.request.variables || "{}"), null, 2)
+      else patch.variables = JSON.stringify(JSON.parse(requestForSave(doc).variables || "{}"), null, 2)
     } else if (action !== "tab.update") throw new Error("Unsupported workspace action")
     if ("id" in patch || "_ref_id" in patch) throw new Error("Request identity cannot be modified")
     if (patch.body) patch.body = decodeBody(patch.body)
-    const value = { ...doc.request, ...patch }
+    const value = { ...requestForSave<Draft>(doc), ...patch }
     const next = doc.type === "request" ? HoppRESTRequest.parse(value) : HoppGQLRequest.parse(value)
-    edits.undo.push(cloneDeep(doc.request))
+    edits.undo.push(cloneDeep(requestForSave<Draft>(doc)))
     edits.redo.length = 0
     doc.request = next
   }
+  // 编辑、撤销和重做后保持当前调试输入与刚返回的版本一致。
+  if (doc.debugRequest && (doc.requestModePreference ?? "debug") === "debug")
+    doc.debugRequest = cloneDeep({...doc.request,responses:{},description:null})
   doc.isDirty = true
   return details(tab)
 }

@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { createApp, h, nextTick, reactive, type App } from "vue"
-import { getDefaultRESTRequest, HoppRESTRequest } from "@apirequest/data"
+import { getDefaultRESTRequest, HoppRESTRequest, namedExamples } from "@apirequest/data"
 import RequestDesign from "../RequestDesign.vue"
 import ResponseExamples from "~/components/collections/documentation/sections/Response.vue"
-import RequestOptions from "~/components/http/RequestOptions.vue"
+
 import { LATEST_RESPONSE_NAME } from "~/helpers/tab/saved-response"
 
 vi.mock("~/composables/i18n", () => ({ useI18n: () => (key: string) => key }))
@@ -20,7 +20,7 @@ vi.mock("~/helpers/request-option-components", () => ({
 let app: App
 afterEach(() => app.unmount())
 
-function mount(design: boolean) {
+function mount(design: boolean, drag = false, exampleIntent?: import("~/helpers/tab/document").ExampleIntent) {
   const request = reactive(getDefaultRESTRequest())
   request.preRequestScript = "prepare()"
   request.testScript = "check()"
@@ -38,10 +38,19 @@ function mount(design: boolean) {
     ])
   )
   app = design
-    ? createApp(RequestDesign, { modelValue: request, envs: [] })
-    : createApp(ResponseExamples, { responses: request.responses })
+    ? createApp(RequestDesign, { modelValue: request, envs: [], exampleIntent })
+    : createApp(ResponseExamples, {
+        responses: request.responses,
+      })
+  // 调用拖拽组件的排序方法，验证它发出的更新确实写回请求。
+  let move: ((from: number, to: number) => void) | undefined
+  if (drag) app.mixin({
+    mounted() {
+      if (this.$options.name === "draggable")
+        move = (this as unknown as { updatePosition: typeof move }).updatePosition
+    },
+  })
   app.component("CollectionsDocumentationSectionsResponse", ResponseExamples)
-  app.component("HttpRequestOptions", RequestOptions)
   app.component("HoppSmartTabs", {
     template: '<div><slot /><slot name="actions" /></div>',
   })
@@ -58,11 +67,57 @@ function mount(design: boolean) {
     app.component(name, () => h("div"))
   const el = document.createElement("div")
   app.mount(el)
-  return { el, request }
+  return { el, request, move }
 }
+it("路径占位符和 JSON 正文保留原值，查询区只计入查询参数", async () => {
+  const { el, request } = mount(true)
+  request.endpoint = "/orders/{id}/:item"
+  request.body = { contentType: "application/json", body: '{"model":"a"}' }
+  await nextTick()
+  const params = el.querySelector<HTMLDetailsElement>(".input-section")!
+  expect(params.open).toBe(false)
+  expect(params.querySelector(".section-count")).toBeNull()
+  expect(el.textContent).not.toMatch(/路径参数|字段说明/)
+  expect(request.body.body).toBe('{"model":"a"}')
+  request.endpoint += "?limit=10"
+  await nextTick()
+  expect(params.querySelector(".section-count")?.textContent).toBe("1")
+  expect(request.endpoint).toBe("/orders/{id}/:item?limit=10")
+})
+
+it("响应示例直接编辑 JSON 正文，省去字段说明折叠区", async () => {
+  const { el, request } = mount(true)
+  request.responses["正常结果"].body = '{"id":123}'
+  await nextTick()
+  expect(el.querySelector("textarea")?.value).toBe('{"id":123}')
+  expect(el.textContent).not.toContain("字段说明")
+})
+it("目录复制命令与设计共用示例编辑器，保留其余未保存输入", async () => {
+  const {request}=mount(true,false,{action:"copy",key:"正常结果"})
+  await nextTick()
+  expect(namedExamples(request.responses)).toHaveLength(3)
+  expect(request.responses["正常结果 workbench.response_copy"].body).toBe("正常结果")
+  expect(request.responses["空结果"].body).toBe("空结果")
+})
+it("拖动标签后顺序可保存，当前编辑的示例保持选中", async () => {
+  const { el, request, move } = mount(true, true)
+  expect(move).toBeTypeOf("function")
+  move!(1, 0)
+  await nextTick()
+  const labels = Array.from(el.querySelectorAll("button[aria-pressed]"))
+  expect(labels[0].textContent).toContain("空结果")
+  expect(labels[1].getAttribute("aria-pressed")).toBe("true")
+  expect(request.responses["空结果"].position).toBe(0)
+  expect(request.responses["正常结果"].position).toBe(1)
+  expect(request.responses[LATEST_RESPONSE_NAME].position).toBeUndefined()
+})
 it("shows one request body and distinct named expected responses, keeping scripts in debug", () => {
   const { el, request } = mount(true)
   expect(el.textContent).toContain("workbench.expected_responses")
+  expect(el.textContent).not.toContain("draft.open")
+  expect(el.textContent).not.toContain("links.createMock")
+  expect(el.textContent).not.toContain("links.createCase")
+  expect(el.textContent).not.toMatch(/draft\.(notes|earlier|later|default|include)/)
   expect(el.textContent).toContain("200 · 正常结果")
   expect(el.textContent).toContain("200 · 空结果")
   expect(el.textContent?.match(/tab\.body/g)).toHaveLength(1)
@@ -250,5 +305,62 @@ it("labels saved examples with the same status code in documentation", () => {
   const { el } = mount(false)
   expect(el.textContent).toContain("200 · 正常结果")
   expect(el.textContent).toContain("200 · 空结果")
-  expect(el.textContent).toContain("200 · response.latest")
+  expect(el.textContent).not.toContain("response.latest")
+  expect(el.textContent).not.toContain(LATEST_RESPONSE_NAME)
+})
+
+it("复制响应示例时保留原请求，支持键盘调整顺序", async () => {
+  const { el, request } = mount(true)
+  request.responses["正常结果"].originalRequest.endpoint = "/orders/42"
+  el.querySelector<HTMLButtonElement>('button[aria-label="action.duplicate"]')!.click()
+  await nextTick()
+  const copy = request.responses["正常结果 workbench.response_copy"]
+  expect(copy.originalRequest.endpoint).toBe("/orders/42")
+  copy.originalRequest.endpoint = "/orders/43"
+  expect(request.responses["正常结果"].originalRequest.endpoint).toBe("/orders/42")
+  const button = el.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!
+  for (let i = 0; i < 2; i++) {
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true }))
+    await nextTick()
+  }
+  expect(copy.position).toBe(0)
+  const saved = JSON.parse(JSON.stringify(request.responses))
+  expect(namedExamples(saved)[0][0]).toBe("正常结果 workbench.response_copy")
+  expect(saved[LATEST_RESPONSE_NAME].position).toBeUndefined()
+})
+
+it("响应示例只提供响应体和响应头，切换时保留原请求的场景差异", async () => {
+  const { el, request } = mount(true)
+  request.body = { contentType: "application/json", body: '{"model":"a"}' }
+  const sample = request.responses["正常结果"]
+  sample.originalRequest.body = { contentType: "application/json", body: '{"model":"a","stream":true}' }
+  await nextTick()
+  const buttons = Array.from(el.querySelectorAll("button")).filter(
+    (button) => button.textContent?.trim() === "response.body" || button.textContent?.trim() === "response.headers"
+  )
+  expect(buttons.map((b) => b.textContent?.trim())).toEqual(["response.body", "response.headers"])
+  expect(el.textContent).not.toMatch(/draft\.request|示例差异|调整此示例/)
+  buttons[1].click()
+  await nextTick()
+  expect(el.textContent).toContain("workbench.add_header")
+  buttons[0].click()
+  await nextTick()
+  expect(el.querySelector("textarea")?.value).toBe(sample.body)
+  expect(sample.originalRequest.body.body).toBe('{"model":"a","stream":true}')
+})
+
+it("设计页三个区块可独立展开，收起参数后正文和请求头保持打开", async () => {
+  const {el,request}=mount(true)
+  const sections=Array.from(el.querySelectorAll<HTMLDetailsElement>(".input-section"))
+  expect(sections).toHaveLength(3)
+  expect(el.querySelector("[role=tablist]")).toBeNull()
+  const [params,headers,body]=sections
+  headers.open=true
+  body.open=true
+  request.endpoint="/orders?status=open"
+  await nextTick()
+  expect(params.open).toBe(true)
+  params.querySelector("summary")!.click()
+  await nextTick()
+  expect(sections.map(s=>s.open)).toEqual([false,true,true])
 })

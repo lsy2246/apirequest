@@ -1,50 +1,56 @@
 <template>
   <div class="flex-1 overflow-y-auto">
     <div v-if="request" :class="readOnly ? 'space-y-4' : 'space-y-8'">
-      <div class="flex-col space-y-4">
-        <div class="flex items-center justify-between mb-2">
-          <div class="flex min-w-0 items-center gap-3">
-            <span
-              v-if="isGqlRequest"
-              class="flex flex-shrink-0 items-center rounded px-2 py-1"
-            >
-              <IconGraphql class="svg-icons h-4 w-4 text-accent" />
-            </span>
-            <span
-              v-else
-              class="flex-shrink-0 px-2 py-1 text-xs font-mono rounded"
-              :class="getMethodClass(requestMethod)"
-            >
-              {{ requestMethod }}
-            </span>
-            <h1 class="min-w-0 truncate text-2xl font-bold text-secondaryDark">
-              {{ requestName }}
-            </h1>
-          </div>
-          <HoppSmartItem
-            :icon="IconExternalLink"
-            :title="t('documentation.open_request_in_new_tab')"
-            @click="openInNewTab"
-          />
+      <div class="flex items-center justify-between">
+        <div class="flex min-w-0 items-center gap-3">
+          <span
+            v-if="isGqlRequest"
+            class="flex flex-shrink-0 items-center rounded px-2 py-1"
+          >
+            <IconGraphql class="svg-icons h-4 w-4 text-accent" />
+          </span>
+          <span
+            v-else
+            class="flex-shrink-0 px-2 py-1 text-xs font-mono rounded"
+            :class="getMethodClass(requestMethod)"
+          >
+            {{ requestMethod }}
+          </span>
+          <h1 class="min-w-0 break-words text-xl font-bold text-secondaryDark">
+            {{ requestName }}
+          </h1>
         </div>
-        <div
-          class="text-secondaryLight text-sm break-all bg-primaryLight py-1 pl-2 rounded-md flex justify-between items-center"
+        <HoppSmartItem
+          :icon="IconExternalLink"
+          :title="t('documentation.open_request_in_new_tab')"
+          @click="openInNewTab"
+        />
+      </div>
+
+      <div class="space-y-2">
+        <h2
+          class="text-sm font-semibold text-secondaryDark flex items-end px-4 p-2 border-b border-divider"
         >
-          <span>
-            {{ requestUrl }}
-          </span>
-          <span>
+          {{ t("documentation.request_url") }}
+        </h2>
+        <div class="px-4 py-2">
+          <div class="flex items-center justify-between gap-2 rounded-md bg-primaryLight py-1 pl-3">
+            <span class="min-w-0 break-all font-mono text-sm text-secondaryDark">
+              {{ requestUrl }}
+            </span>
             <HoppSmartItem
+              class="shrink-0"
               :icon="IconCopy"
-              @click="copyToClipboard(requestUrl)"
+              :title="t('documentation.copy_to_clipboard')"
+              @click="copyText(requestUrl)"
             />
-          </span>
+          </div>
         </div>
       </div>
 
       <template v-if="isGqlRequest">
         <CollectionsDocumentationSectionsQuery
-          :query="publishedExample((request as HoppGQLRequest).query)"
+          :query="resolvePublishedValue((request as HoppGQLRequest).query)"
         />
 
         <CollectionsDocumentationSectionsAuth
@@ -53,21 +59,18 @@
         />
 
         <CollectionsDocumentationSectionsHeaders
-          :headers="exampleHeaders"
-          :inherited-headers="exampleInheritedHeaders"
+          :headers="requestHeaders"
+          :inherited-headers="requestInheritedHeaders"
         />
 
         <CollectionsDocumentationSectionsGqlVariables
-          :variables="publishedExample((request as HoppGQLRequest).variables)"
-        />
-
-        <CollectionsDocumentationSectionsResponse
-          :responses="request.responses"
+          :variables="resolvePublishedValue((request as HoppGQLRequest).variables)"
         />
       </template>
 
       <template v-else>
         <slot
+          v-if="!publicPage"
           name="curl"
           :request="request as HoppRESTRequest"
           :inherited-properties="inheritedProperties"
@@ -87,27 +90,38 @@
         </slot>
 
         <CollectionsDocumentationSectionsHeaders
-          :headers="exampleHeaders"
-          :inherited-headers="exampleInheritedHeaders"
+          :headers="requestHeaders"
+          :inherited-headers="requestInheritedHeaders"
         />
 
         <CollectionsDocumentationSectionsParameters
           :params="(request as HoppRESTRequest)?.params || []"
-          :published-environment="publishedEnvironment"
+          :published-environment="publicPage ? undefined : publishedEnvironment"
         />
 
         <CollectionsDocumentationSectionsVariables
+          v-if="!publicPage"
           :variables="(request as HoppRESTRequest)?.requestVariables || []"
         />
 
         <CollectionsDocumentationSectionsRequestBody
-          :body="exampleBody"
+          :body="requestBody"
         />
 
-        <CollectionsDocumentationSectionsResponse
-          :responses="request.responses"
+        <!-- 公开页先展示请求字段，再展示代码。工作台原有的自定义代码插槽保持原位。 -->
+        <CollectionsDocumentationSectionsCurlView
+          v-if="publicPage"
+          :request="request as HoppRESTRequest"
+          :inherited-properties="inheritedProperties"
+          :published-environment="publishedEnvironment"
+          :eager="eagerCodeSample"
         />
       </template>
+      <CollectionsDocumentationSectionsResponse
+        :key="requestId"
+        :responses="request.responses"
+      />
+      <ReadReference :request="request" />
       <CollectionsDocumentationMarkdownEditor
         v-model="editableContent"
         :placeholder="t('documentation.add_request_description')"
@@ -132,16 +146,15 @@ const CollectionsDocumentationSectionsCurlView = defineAsyncComponent(
 </script>
 
 <script lang="ts" setup>
+import ReadReference from "~/components/workbench/reference/Read.vue"
 import { useClipboard } from "~/composables/clipboard"
 import {
-  applyPublicationVariableOverrides,
   Environment,
   HoppCollectionVariable,
   HoppGQLRequest,
   HoppRESTRequest,
   isGQLRequest,
   parseTemplateString,
-  type PublicationVariableOverride,
 } from "@apirequest/data"
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
 import { ref, computed, watch } from "vue"
@@ -180,12 +193,12 @@ const props = withDefaults(
     requestIndex?: number | null
     requestID?: string | null
     teamID?: string
+    publicPage?: boolean
     readOnly?: boolean
     embedded?: boolean
     eagerCodeSample?: boolean
     inheritedProperties?: HoppInheritedProperty
     environmentVariables?: Environment["variables"]
-    variableOverrides?: PublicationVariableOverride[]
   }>(),
   {
     documentationDescription: "",
@@ -248,6 +261,8 @@ const inheritedProperties = computed(() => {
   return undefined
 })
 const publishedEnvironment = computed<Environment | undefined>(() => {
+  // 公开请求已在生成快照时替换过变量。手填的占位符和示例里的文本按字面展示。
+  if (props.publicPage) return { id: "published", name: "Published", variables: [] }
   if (!props.environmentVariables || !props.request) {
     return undefined
   }
@@ -281,41 +296,41 @@ const publishedEnvironment = computed<Environment | undefined>(() => {
     id: "published",
     name: "Published",
     // 在作用域回退完成后保留空值的占位符，避免空值抢占其他作用域的有效值。
-    variables: applyPublicationVariableOverrides(variables.map((variable) => ({
+    variables: variables.map((variable) => ({
       ...variable,
       currentValue:
         variable.currentValue || variable.initialValue || `<<${variable.key}>>`,
-    })), props.variableOverrides ?? []),
+    })),
   }
 })
 
-function publishedExample(value: string) {
+function resolvePublishedValue(value: string) {
   const variables = publishedEnvironment.value?.variables
   return variables?.length
     ? parseTemplateString(value, variables, false, true, true)
     : value
 }
 
-function exampleHeader<T extends { key: string; value: string }>(header: T): T {
-  return { ...header, key: publishedExample(header.key), value: publishedExample(header.value) }
+function requestHeader<T extends { key: string; value: string }>(header: T): T {
+  return { ...header, key: resolvePublishedValue(header.key), value: resolvePublishedValue(header.value) }
 }
 
-const exampleHeaders = computed(() => (props.request?.headers ?? []).map(exampleHeader))
-const exampleInheritedHeaders = computed(() => inheritedProperties.value?.headers.map((header) => ({
+const requestHeaders = computed(() => (props.request?.headers ?? []).map(requestHeader))
+const requestInheritedHeaders = computed(() => inheritedProperties.value?.headers.map((header) => ({
   ...header,
-  inheritedHeader: exampleHeader(header.inheritedHeader),
+  inheritedHeader: requestHeader(header.inheritedHeader),
 })))
 
-const exampleBody = computed(() => {
+const requestBody = computed(() => {
   const body = (props.request as HoppRESTRequest | null)?.body
   if (!body || !publishedEnvironment.value?.variables.length) return body
   if (body.contentType === "multipart/form-data") {
     return {
       ...body,
-      body: body.body?.map((part) => part.isFile ? part : exampleHeader(part)) ?? null,
+      body: body.body?.map((part) => part.isFile ? part : requestHeader(part)) ?? null,
     }
   }
-  return typeof body.body === "string" ? { ...body, body: publishedExample(body.body) } : body
+  return typeof body.body === "string" ? { ...body, body: resolvePublishedValue(body.body) } : body
 })
 watch(
   () => props.documentationDescription,
@@ -375,12 +390,14 @@ const requestUrl = computed<string>(() => {
   if (!props.request) return ""
   if (isGqlRequest.value) {
     const url = (props.request as HoppGQLRequest).url || ""
+    if (props.publicPage) return url
     return publishedEnvironment.value
       ? parseTemplateString(url, publishedEnvironment.value.variables, false, true, true)
       : url
   }
 
   const request = props.request as HoppRESTRequest
+  if (props.publicPage) return request.endpoint
   const variables = publishedEnvironment.value?.variables ?? [
     ...transformRequestVariablesToAggregateEnv(request.requestVariables),
     ...(inheritedProperties.value?.variables ?? []).flatMap(({ inheritedVariables }) =>
@@ -404,12 +421,21 @@ const requestUrl = computed<string>(() => {
   }
   return url
 })
-const copyToClipboard = (text: string | undefined) => {
-  if (text !== undefined) return copyText(text)
-}
 const openInNewTab = () => {
   if (props.embedded) {
     emit("open-request")
+    return
+  }
+  if (props.publicPage && props.request) {
+    // 公开文档打开独立的接口副本，不关联工作区的保存位置。
+    const request = cloneDeep(props.request)
+    delete request.id
+    delete request._ref_id
+    if (isGQLRequest(request))
+      workspaceTabs.createNewTab({ type: "gql-request", request, isDirty: false, cursorPosition: 0, inheritedProperties: inheritedProperties.value })
+    else workspaceTabs.createNewTab({ type: "request", request, isDirty: false, inheritedProperties: inheritedProperties.value })
+    emit("close-modal")
+    if (props.readOnly) void router.push("/")
     return
   }
   if (props.request) {
@@ -483,52 +509,22 @@ const openInNewTab = () => {
 </script>
 
 <style scoped>
-/* CodeMirror customization */
-:deep(.curl-code-mirror) {
-  @apply bg-primaryDark font-mono text-sm;
-  border: none;
+:deep(.doc-code .hljs-string) {
+  color: var(--editor-process-color);
 }
 
-:deep(.curl-code-mirror .CodeMirror) {
-  height: auto;
-  max-height: 200px;
-  @apply bg-primaryLight;
+:deep(.doc-code .hljs-attr),
+:deep(.doc-code .hljs-variable) {
+  color: var(--editor-operator-color);
 }
 
-:deep(.curl-code-mirror .CodeMirror-scroll) {
-  min-height: 60px;
-  max-height: 200px;
+:deep(.doc-code .hljs-number),
+:deep(.doc-code .hljs-literal),
+:deep(.doc-code .hljs-keyword) {
+  color: var(--editor-constant-color);
 }
 
-:deep(.curl-code-mirror .cm-string) {
-  @apply text-green-400;
-}
-
-:deep(.curl-code-mirror .cm-variable) {
-  @apply text-accent;
-}
-
-:deep(.curl-code-mirror .cm-comment) {
-  @apply text-gray-400;
-}
-
-:deep(.curl-code-mirror .cm-attribute) {
-  @apply text-orange-400;
-}
-
-:deep(.curl-code-mirror .CodeMirror-gutters) {
-  @apply bg-primaryDark border-r border-divider;
-}
-
-/* Auto-resizing textarea */
-.auto-resize-textarea {
-  min-height: 100px;
-  overflow-y: hidden;
-}
-
-/* Make textarea match its content height */
-textarea {
-  box-sizing: border-box;
-  border: 1px solid transparent;
+:deep(.doc-code .hljs-comment) {
+  color: var(--editor-meta-color);
 }
 </style>

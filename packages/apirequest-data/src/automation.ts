@@ -16,6 +16,10 @@ export const AutomationConfigSchema = z
     requestCases: CaseMapSchema.optional(),
     selectedCaseIDs: z.array(z.string()).optional(),
     selectedRequestIDs: z.array(z.string()).optional(),
+    followSelection: z.object({
+      folderIDs: z.array(z.string()),
+      requestIDs: z.array(z.string()),
+    }).optional(),
     casesOnly: z.boolean().optional(),
     webhook: z
       .object({
@@ -37,6 +41,96 @@ export const AutomationConfigSchema = z
 
 export type AutomationConfig = z.infer<typeof AutomationConfigSchema>
 
-export function getAutomationConfig(config: Partial<AutomationConfig> = {}): AutomationConfig {
+export function getAutomationConfig(
+  config: Partial<AutomationConfig> = {}
+): AutomationConfig {
   return AutomationConfigSchema.parse(config)
+}
+
+export type AutomationDeletionTarget =
+  | { kind: "collection" | "request"; id: string }
+  | { kind: "case"; id: string; requestID: string }
+
+export type AutomationDeletionImpact = {
+  cases: number
+  plans: number
+  schedules: number
+}
+
+export type AutomationDeletion = {
+  collections: Set<string>
+  // A missing remaining list means the request itself is being deleted.
+  requests: Map<string, { removed: string[]; remaining?: string[] }>
+}
+
+export type AutomationTarget = {
+  requestID?: string
+  collectionID?: string
+  config?: Partial<AutomationConfig>
+}
+
+export function emptyAutomationPlan(plan: AutomationTarget) {
+  return plan.config?.selectedRequestIDs?.length === 0
+}
+
+// Only change references touched by this deletion. A collection-only plan
+// continues to run the live contents of its collection until that root is deleted.
+export function removeAutomationReferences(
+  plan: AutomationTarget,
+  deletion: AutomationDeletion
+): AutomationTarget | undefined {
+  const config = plan.config ?? {}
+  const ids =
+    config.selectedRequestIDs ?? (plan.requestID ? [plan.requestID] : [])
+  const selected = new Set(config.selectedCaseIDs)
+  const removed = new Set<string>()
+  const dropped = new Set<string>()
+  const rootDeleted =
+    !!plan.collectionID && deletion.collections.has(plan.collectionID)
+  const snapshots = config.requestCases && { ...config.requestCases }
+  let changed = rootDeleted
+  for (const id of ids) {
+    const change = deletion.requests.get(id)
+    if (!change) continue
+    const affected = new Set(change.removed)
+    for (const caseID of change.removed) {
+      if (selected.has(caseID)) removed.add(caseID)
+    }
+    if (
+      !change.remaining ||
+      (change.removed.some((key) => selected.has(key)) &&
+        !change.remaining.some((key) => selected.has(key)))
+    ) {
+      dropped.add(id)
+      if (snapshots) delete snapshots[id]
+    } else if (snapshots?.[id]?.some((entry) => affected.has(entry.id))) {
+      snapshots[id] = snapshots[id].filter((entry) => !affected.has(entry.id))
+      changed = true
+    }
+  }
+  if (!changed && !removed.size && !dropped.size) return
+  const kept = ids.filter((id) => !dropped.has(id))
+  const next = { ...config }
+  if (snapshots) next.requestCases = snapshots
+  if (config.selectedCaseIDs)
+    next.selectedCaseIDs = config.selectedCaseIDs.filter(
+      (id) => !removed.has(id)
+    )
+  if (!kept.length || next.selectedCaseIDs?.length === 0) {
+    delete next.requestCases
+    delete next.followSelection
+    return {
+      ...plan,
+      requestID: undefined,
+      collectionID: undefined,
+      config: { ...next, selectedRequestIDs: [], selectedCaseIDs: [] },
+    }
+  }
+  if (config.selectedRequestIDs) next.selectedRequestIDs = kept
+  return {
+    ...plan,
+    collectionID: rootDeleted ? undefined : plan.collectionID,
+    requestID: kept.length === 1 ? kept[0] : undefined,
+    config: next,
+  }
 }

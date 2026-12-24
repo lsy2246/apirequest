@@ -65,7 +65,10 @@
           }}
         </h3>
         <p class="mt-1 min-h-4 break-words text-xs text-secondaryLight">
-          <template v-if="schedules[plan.id]?.nextRunAt">
+          <span v-if="kind === 'automation' && emptyAutomationPlan(plan)" class="text-amber-600">
+            {{ t("workbench_schedule.needs_setup") }}
+          </span>
+          <template v-else-if="schedules[plan.id]?.nextRunAt">
             {{
               t("workbench_schedule.next_run", {
                 time: new Date(schedules[plan.id].nextRunAt!).toLocaleString(),
@@ -138,6 +141,7 @@
           v-if="kind === 'automation'"
           :label="t('test.run')"
           :disabled="
+            emptyAutomationPlan(plan) ||
             checkingRunStatus ||
             runStates[plan.id]?.status === 'preparing' ||
             (automationScheduling &&
@@ -150,7 +154,7 @@
           @click="load(plan, true)"
         />
         <HoppButtonSecondary
-          v-if="scheduling"
+          v-if="managePlans"
           :label="t('action.delete')"
           :disabled="loading"
           :loading="deletingPlanID === plan.id"
@@ -218,7 +222,7 @@ import { useService } from "dioc/vue"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
 import IconWorkflow from "~icons/lucide/workflow"
 import { useRouter } from "vue-router"
-import { getAutomationConfig, type HoppRESTRequest } from "@apirequest/data"
+import { emptyAutomationPlan, getAutomationConfig, type HoppRESTRequest } from "@apirequest/data"
 import { useI18n } from "~/composables/i18n"
 import { useWorkbenchCollections } from "~/composables/workbenchCollections"
 import {
@@ -278,7 +282,7 @@ const submittedRuns = new Map<string, string>()
 const setRunState = (id: string, status: RunStatus, message?: string) => {
   runStates.value = { ...runStates.value, [id]: { status, message } }
 }
-const statusForPlan = (planID: string) => {
+const statusForPlan = (planID: string): { status: RunStatus; message?: string } | undefined => {
   if (runStates.value[planID]) return runStates.value[planID]
   if (startingRunTabs.value[planID]) return { status: "running" as const }
   const latest = [...(props.backendReports ?? []), ...reports.value]
@@ -393,7 +397,6 @@ const orderedPlans = computed(() => {
 })
 const automationScheduling =
   props.kind === "automation" && workbenchSchedulesAvailable()
-const scheduling = automationScheduling && props.allowScheduling
 const managePlans = props.kind === "automation" && props.allowScheduling
 const initialSchedules = props.initialData?.schedules
 const schedules = ref<Record<string, AutomationSchedule>>(Object.fromEntries(
@@ -546,6 +549,7 @@ const deletePlan = async () => {
 const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
   if (immediately) {
     if (
+      emptyAutomationPlan(plan) ||
       props.checkingRunStatus ||
       runStates.value[plan.id]?.status === "preparing" ||
       pendingRunners.value.some((pending) => pending.plan.id === plan.id)
@@ -571,6 +575,8 @@ const load = async (plan: SavedWorkbenchPlan, immediately = false) => {
       controller.signal
     )
     if (!alive) return
+    if (immediately && emptyAutomationPlan(current))
+      throw new Error(t("workbench_schedule.needs_setup"))
     if (current.environmentID) {
       const index = environmentsStore.value.environments.findIndex(
         (env) => env.id === current.environmentID

@@ -6,7 +6,7 @@ import * as E from "fp-ts/Either";
 import { Ref, watch } from "vue";
 import { invokeAction } from "~/helpers/actions";
 import { getService } from "~/modules/dioc";
-import { AggregateEnvironment, aggregateEnvsWithCurrentValue$, getAggregateEnvsWithCurrentValue, getCurrentEnvironment, getSelectedEnvironmentType } from "~/newstore/environments";
+import { AggregateEnvironment, aggregateEnvsWithCurrentValue$, getAggregateEnvsWithCurrentValue, getCurrentEnvironment } from "~/newstore/environments";
 import { SecretEnvironmentService } from "~/services/secret-environment.service";
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
 import { CurrentValueService } from "~/services/current-environment-value.service";
@@ -149,7 +149,6 @@ const cursorTooltipField = (aggregateEnvs: AggregateEnvironment[]) =>
             : parsedCurrent.right
         }
       }
-      const selectedEnvType = getSelectedEnvironmentType()
       // Set the icon based on the source environment
       const envTypeIcon = `<span class="inline-flex items-center justify-center my-1">${
         tooltipEnv?.sourceEnv === "Global"
@@ -165,33 +164,15 @@ const cursorTooltipField = (aggregateEnvs: AggregateEnvironment[]) =>
         editIcon.className =
           "ml-2 cursor-pointer text-accent hover:text-accentDark"
         editIcon.addEventListener("click", () => {
-          let invokeActionType:
-            | "modals.my.environment.edit"
-            | "modals.team.environment.edit"
-            | "modals.global.environment.update" = "modals.my.environment.edit"
-          if (tooltipEnv?.sourceEnv === "Global")
-            invokeActionType = "modals.global.environment.update"
-          else if (selectedEnvType === "MY_ENV")
-            invokeActionType = "modals.my.environment.edit"
-          else {
-            invokeActionType = "modals.my.environment.edit"
-          }
-          if (
-            tooltipEnv?.sourceEnv === "RequestVariable" &&
-            workspaceTabs.currentActiveTab.value?.document.type === "request"
-          ) {
-            workspaceTabs.currentActiveTab.value!.document.optionTabPreference =
-              "requestVariables"
-          } else {
-            invokeAction(invokeActionType, {
-              envName: tooltipEnv?.sourceEnv === "Global" ? "Global" : envName,
-              variableName: parsedEnvKey,
-              isSecret: tooltipEnv?.secret,
-            })
-          }
+          const global = tooltipEnv?.sourceEnv === "Global"
+          invokeAction(global ? "modals.global.environment.update" : "modals.my.environment.edit", {
+            envName: global ? "Global" : envName,
+            variableName: parsedEnvKey,
+            isSecret: tooltipEnv?.secret,
+          })
         })
         editIcon.innerHTML = `<span class="inline-flex items-center justify-center my-1">${IconEdit}</span>`
-        if (tooltipEnv?.sourceEnv !== "CollectionVariable")
+        if (tooltipEnv?.sourceEnv !== "CollectionVariable" && tooltipEnv?.sourceEnv !== "RequestVariable")
           tooltip.appendChild(editIcon)
       }
       return {
@@ -317,66 +298,12 @@ export class HoppEnvironmentPlugin {
       )
       return
     }
-    // Watch the current active tab to update the variables accordingly
-    watch(
-      () => workspaceTabs.currentActiveTab.value,
-      (currentTab) => {
-        const doc = currentTab?.document
-        const request =
-          doc?.type === "example-response"
-            ? doc.response.originalRequest
-            : doc && "request" in doc
-              ? doc.request
-              : undefined
-        const inheritedProperties =
-          doc && "inheritedProperties" in doc
-            ? doc.inheritedProperties
-            : undefined
-        // Extract collection variables safely, handling undefined or non-inherited-property types
-        const collectionVariables =
-          inheritedProperties && "variables" in inheritedProperties
-            ? inheritedProperties.variables
-            : []
-        // Get request variables if available, otherwise use empty array
-        const requestVariables =
-          request && "requestVariables" in request
-            ? request.requestVariables
-            : []
-        this.envs = getEffectiveVariablesForRequest(
-          requestVariables,
-          collectionVariables,
-          getAggregateEnvsWithCurrentValue(),
-          false
-        )
-        this.editorView.value?.dispatch({
-          effects: this.compartment.reconfigure([
-            cursorTooltipField(this.envs),
-            environmentHighlightStyle(this.envs),
-          ]),
-        })
-      },
-      { immediate: true, deep: true }
-    )
-    subscribeToStream(aggregateEnvsWithCurrentValue$, (envs) => {
-      // Recompute request and collection variables from current tab to avoid stale closure values
-      const tab = workspaceTabs.currentActiveTab.value
-      const doc = tab?.document
-      const request =
-        doc?.type === "example-response"
-          ? doc.response.originalRequest
-          : doc && "request" in doc
-            ? doc.request
-            : undefined
-      const inheritedProperties =
-        doc && "inheritedProperties" in doc
-          ? doc.inheritedProperties
-          : undefined
-      // Get request variables if available, otherwise use empty array
-      const requestVariables =
-        request && "requestVariables" in request ? request.requestVariables : []
+    // 切换标签与切换环境共用同一取值顺序，只有示例编辑器使用示例自己的变量。
+    const refresh = (envs: AggregateEnvironment[]) => {
+      const doc = workspaceTabs.currentActiveTab.value?.document
       this.envs = getEffectiveVariablesForRequest(
-        requestVariables,
-        inheritedProperties?.variables ?? [],
+        doc?.type === "example-response" ? doc.response.originalRequest.requestVariables : undefined,
+        doc && "inheritedProperties" in doc ? doc.inheritedProperties?.variables : undefined,
         envs,
         false
       )
@@ -386,7 +313,13 @@ export class HoppEnvironmentPlugin {
           environmentHighlightStyle(this.envs),
         ]),
       })
-    })
+    }
+    watch(
+      () => workspaceTabs.currentActiveTab.value,
+      () => refresh(getAggregateEnvsWithCurrentValue()),
+      { immediate: true, deep: true }
+    )
+    subscribeToStream(aggregateEnvsWithCurrentValue$, refresh)
   }
   get extension() {
     return this.compartment.of([

@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import {
   getDefaultRESTRequest,
   newRequestCase,
+  resolvePlanSelection,
   type RequestCase,
 } from "@apirequest/data";
 import { runWorkbenchAutomation, type WorkbenchRecovery } from "../../workbench";
@@ -84,6 +85,21 @@ function input(cases: RequestCase[], config: Record<string, unknown> = {}) {
   };
 }
 describe("saved cases through the background HTTP runner", () => {
+  it("后台执行类型断言，并为失败报告保留来源和调试快照", async () => {
+    const entry = newRequestCase();
+    entry.source = {kind: "example", requestID: "source", exampleID: "order", revision: "a".repeat(64)};
+    entry.assertions = [
+      {id:"a", target:"json", path:"inherited", operator:"type", expected:"string"},
+      {id:"b", target:"json", path:"marker", operator:"type", expected:"number"},
+    ];
+    const result = await runWorkbenchAutomation(input([entry], {casesOnly:true}));
+    expect(result.summary).toMatchObject({completed:1,failed:1});
+    expect(result.steps[0]).toMatchObject({
+      sourceRequest: {id:"source",caseID:entry.id}, requestSnapshot: {method:"GET",address:endpoint},
+    });
+    expect(result.automation).toMatchObject({passedTests:1,failedTests:1});
+  });
+
   it("checks event order and reports a failed SSE field in a background run", async () => {
     const entry = newRequestCase();
     entry.name = "SSE";
@@ -426,5 +442,25 @@ describe("saved cases through the background HTTP runner", () => {
     expect(
       result.steps[1].assertions.at(-1)?.expectResults[0].message
     ).toContain("expected: 201, actual: 200");
+  });
+
+  it("runs the latest cases in a fully checked folder without changing the saved IDs", async () => {
+    const first = newRequestCase();
+    const second = newRequestCase();
+    const extra = newRequestCase();
+    const run = input([first, second]);
+    const saved = resolvePlanSelection(
+      { selectedCaseIDs: [first.id], selectedRequestIDs: ["source"], casesOnly: true },
+      [run.collection],
+      { source: [first] },
+      true,
+    );
+    run.collection.requests.push({ ...run.collection.requests[0], id: "new" });
+    const requestCases = { source: [first, second], new: [extra] };
+    const config = resolvePlanSelection(saved, [run.collection], requestCases);
+    const result = await runWorkbenchAutomation({ ...run, config: { ...config, requestCases } });
+    expect(result.summary.completed).toBe(3);
+    expect(result.steps.map(step => step.sourceRequest?.caseID)).toEqual([first.id, second.id, extra.id]);
+    expect(saved.selectedCaseIDs).toEqual([first.id]);
   });
 });

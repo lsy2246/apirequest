@@ -1,3 +1,4 @@
+import { automationDeletion, publishDeletion } from '../workbench-mcp/automation-deletion';
 import { requestPayload } from 'src/request-payload';
 import { ConflictException, Injectable } from '@nestjs/common';
 import { USER_COLL_DEST_SAME, USER_COLL_IS_PARENT_COLL, USER_COLL_NOT_FOUND, USER_COLL_NOT_SAME_TYPE, USER_COLL_NOT_SAME_USER, USER_COLL_REORDERING_FAILED, USER_COLL_SAME_NEXT_COLL, USER_COLL_SHORT_TITLE, USER_COLL_ALREADY_ROOT, USER_NOT_FOUND, USER_NOT_OWNER, USER_COLL_INVALID_JSON, USER_COLL_DATA_INVALID, USER_COLLECTION_CREATION_FAILED } from 'src/errors';
@@ -414,6 +415,7 @@ export class UserCollectionService {
     );
     if (E.isLeft(isDeleted)) return E.left(isDeleted.left);
 
+    publishDeletion(userID);
     this.pubsub.publish(`user_coll/${collection.right.userUid}/deleted`, {
       id: collection.right.id,
       type: ReqType[collection.right.type],
@@ -528,6 +530,7 @@ export class UserCollectionService {
               collection.parentID,
             );
 
+            await automationDeletion(tx, userID, { kind: 'collection', id: collection.id }, true);
             try {
               await tx.userCollection.delete({
                 where: { id: collection.id },

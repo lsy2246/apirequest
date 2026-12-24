@@ -52,6 +52,9 @@
           <DebugRequest :server-i-d="server.id" :initial-path="initialPath" />
         </details>
         <section v-if="mode === 'logs'" class="space-y-3">
+          <button v-if="ruleFilter" class="text-accent" @click="ruleFilter = undefined">
+            {{ t('links.filter') }} · {{ server.rules.find(row => row.id === ruleFilter)?.name }} ×
+          </button>
           <template v-if="!detail">
             <details class="log-panel">
               <summary>{{ t("mock_tools.assert_requests") }}</summary>
@@ -334,6 +337,7 @@ import LogPayload from "./LogPayload.vue"
 import MockResponseBody from "./MockResponseBody.vue"
 const props = defineProps<{
   server: RuleServer
+  initialRule?: string
   initialPath?: string
   mode: "logs" | "settings"
 }>()
@@ -377,8 +381,10 @@ function checkRequests() {
   })
 }
 let logListChanged = false
+const ruleFilter = ref(props.initialRule)
 const filtered = computed(() =>
   (logPage.value?.entries ?? []).filter((v) =>
+    (!ruleFilter.value || v.mockMatch?.ruleID === ruleFilter.value) &&
     (v.requestMethod + " " + v.requestPath + " " + (v.mockMatch?.name || ""))
       .toLowerCase()
       .includes(search.value.toLowerCase())

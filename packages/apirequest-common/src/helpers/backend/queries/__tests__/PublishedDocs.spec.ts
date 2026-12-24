@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { getPublishedDocBySlugREST, getPublishedDocOutline, getPublishedDocSection } from "../PublishedDocs"
+import { getDefaultRESTRequest, getDefaultGQLRequest } from "@apirequest/data"
+import { translatePublishedRequest, getPublishedDocBySlugREST, getPublishedDocOutline, getPublishedDocSection } from "../PublishedDocs"
 vi.mock("~/helpers/backend/GQLClient", () => ({ runGQLQuery: vi.fn() }))
 vi.mock("~/helpers/backend/operation", () => ({ backendOperation: vi.fn() }))
 const fetchMock = vi.fn()
@@ -112,4 +113,13 @@ describe("public documentation error classification", () => {
       left: "published_docs/load_failed",
     })
   })
+})
+
+it("REST 和 GraphQL 的公开示例只含响应，打开调试时使用接口定义", () => {
+  for (const definition of [getDefaultRESTRequest(), getDefaultGQLRequest()]) {
+    const response = { name: "ok", code: 200, headers: [], status: "OK", body: "{}" }
+    const request = translatePublishedRequest({ ...definition, responses: { ok: response } })
+    expect(request.responses.ok).toMatchObject(response)
+    expect(definition).toMatchObject(request.responses.ok.originalRequest)
+  }
 })

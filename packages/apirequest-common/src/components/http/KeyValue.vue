@@ -188,3 +188,27 @@ const deleteEntity = (index: number) => {
   emit("deleteEntity", index)
 }
 </script>
+
+<style scoped>
+/* 设计页各行共用键、值和描述列，长值只在单元格内滚动。 */
+.draggable-content.design-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1fr) 2rem 2rem;
+  min-height: 2.5rem;
+}
+.design-row > * { min-width: 0; }
+.design-row > span { display: flex; align-items: center; justify-content: center; }
+.design-row > input { width: 100%; padding-inline: .625rem; }
+.design-row :deep(.autocomplete-wrapper) { padding-block: 0; }
+.design-row :deep(.cm-scroller) { align-items: center; }
+@container (max-width: 44rem) {
+  .design-row :deep(.cm-line) { padding-inline: .5rem; }
+}
+@container (max-width: 34rem) {
+  .draggable-content.design-row {
+    grid-template-columns: 1.75rem minmax(0, 1fr) minmax(0, 1.35fr) 2rem 2rem;
+    grid-template-rows: 2.375rem auto;
+  }
+  .design-row > input { grid-area: 2/2/3/-1; min-height: 2rem; }
+}
+</style>

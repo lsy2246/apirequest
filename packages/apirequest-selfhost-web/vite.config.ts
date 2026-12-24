@@ -448,15 +448,16 @@ export default defineConfig({
             const pages = ${JSON.stringify(pageAssets)}
             let path = location.pathname.replace(/\\/$/, "") || "/"
             if (path === "/load-test") path = "/"
-            const publishedDoc = /^\\/view\\/([^/]+)\\/([^/]+)$/.exec(path)
+            const publishedDoc = /^\\/view\\/([^/]+)(?:\\/([^/]+))?$/.exec(path)
             if (publishedDoc) {
               path = "/view/_id/_version"
               document.documentElement.setAttribute("data-workbench-document", "")
               document.title = "API Request • 接口文档"
               try {
+                if (new URLSearchParams(location.search).get("article") === "1") return
                 const api = globalThis.import_meta_env?.VITE_BACKEND_API_URL ?? ${publishedDocsApi}
                 const slug = encodeURIComponent(decodeURIComponent(publishedDoc[1]))
-                const version = encodeURIComponent(decodeURIComponent(publishedDoc[2]))
+                const version = encodeURIComponent(decodeURIComponent(publishedDoc[2] || "latest"))
                 const base = new URL(api.replace(/\\/$/, "") + "/published-docs/" + slug + "/" + version, location.href).href
                 const preload = suffix => {
                   const url = base + suffix

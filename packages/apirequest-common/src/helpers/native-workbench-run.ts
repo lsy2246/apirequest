@@ -1,9 +1,10 @@
 import {
-  compareAutomationReports,
   exportAutomationReport,
   workbenchLimit,
   scheduleDeadline,
   getAutomationConfig,
+  makeCollection,
+  emptyAutomationPlan,
   HoppRESTRequest,
   validateLoadTestConfig,
   type ActionCall,
@@ -23,6 +24,8 @@ import { startRunnerTab, resumeRecordedRun } from "./test-runner/recorded-run"
 import { configurations } from "./native-workbench-config"
 import { prepareLoadTest } from "./load-test/prepare"
 import { captureInitialEnvironmentState } from "./RequestRunner"
+import { restCollectionStore } from "~/newstore/collections"
+import { selectAutomationRequests } from "./request-cases/automation"
 import { remoteCollectionLocation } from "./remote-collections"
 
 type LoadJob = {
@@ -45,15 +48,10 @@ export async function executeNativeRun({ action, params: p }: ActionCall) {
     await remove(id)
     return { id, deleted: true }
   }
-  if (action === "automation_report.compare" || action === "automation_report.export") {
-    const read = (key: string) => {
-      const report = reports.value.find((item) => item.id === key && item.kind === "automation")
-      if (!report) throw new Error("Report not found")
-      return report
-    }
-    return action === "automation_report.compare"
-      ? compareAutomationReports(read(p.baseId), read(id))
-      : exportAutomationReport(read(id))
+  if (action === "automation_report.export") {
+    const report = reports.value.find((item) => item.id === id && item.kind === "automation")
+    if (!report) throw new Error("Report not found")
+    return exportAutomationReport(report)
   }
   if (action === "load_test.start" || action === "load_test.run") {
     let { name, request, config } = p
@@ -114,13 +112,21 @@ export async function executeNativeRun({ action, params: p }: ActionCall) {
     if (p.execution) throw new Error("Desktop runs use saved plans")
     const plan = (await configurations("automation")).find((entry) => entry.id === p.planId)?.data
     if (!plan) throw new Error("Automation plan not found")
+    const config = getAutomationConfig(plan.config as Parameters<typeof getAutomationConfig>[0])
+    if (emptyAutomationPlan({config})) throw new Error("No test cases selected")
     const collectionID = String(plan.collectionID)
     const entry = remoteCollectionLocation({ id: collectionID, _ref_id: collectionID })
-    if (!entry) throw new Error("Automation collection not found")
-    const collection = cloneDeep(entry.collection)
-    const config = getAutomationConfig(plan.config as Parameters<typeof getAutomationConfig>[0])
+    const selected = config.selectedRequestIDs
+    if (!entry && !selected) throw new Error("Automation collection not found")
+    const collection = cloneDeep(selected ? makeCollection({
+      name: String(plan.name), description: null, _ref_id: "automation-selection",
+      folders: selectAutomationRequests(restCollectionStore.value.state, selected),
+      requests: [], headers: [], variables: [],
+      auth: { authType: "none", authActive: false },
+      preRequestScript: "", testScript: "",
+    }) : entry!.collection)
     if (config.selectedCaseIDs) config.requestCases = cloneDeep(await useWorkbenchRequestCases().loadAll())
-    if (plan.requestID) config.selectedRequestIDs = [String(plan.requestID)]
+    if (!selected && plan.requestID) config.selectedRequestIDs = [String(plan.requestID)]
     const environment = captureInitialEnvironmentState(
       String((p.environmentId === undefined ? plan.environmentID : p.environmentId) ?? "")
     )

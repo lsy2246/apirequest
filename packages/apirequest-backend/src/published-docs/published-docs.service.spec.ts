@@ -1,37 +1,38 @@
+import { projectSnapshot } from './public-snapshot';
 import { Prisma, PublishedDocs as DBPublishedDocs } from 'src/generated/prisma/client';
 import { mockDeep, mockReset } from 'jest-mock-extended';
 import {
-  PUBLISHED_DOCS_CREATION_FAILED,
   PUBLISHED_DOCS_DELETION_FAILED,
   PUBLISHED_DOCS_INVALID_COLLECTION,
   PUBLISHED_DOCS_NOT_FOUND,
-  PUBLISHED_DOCS_UPDATE_FAILED,
-  TEAM_ENVIRONMENT_NOT_FOUND,
-  TEAM_INVALID_ID,
-  USER_ENVIRONMENT_NOT_FOUND,
 } from 'src/errors';
 import * as E from 'fp-ts/Either';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { User } from 'src/user/user.model';
 import { WorkspaceType } from 'src/types/WorkspaceTypes';
 import { PublishedDocsService } from './published-docs.service';
+import { PublishedDocsController } from './published-docs.controller';
 import { PublishedDocs } from './published-docs.model';
 import { UserCollectionService } from 'src/user-collection/user-collection.service';
-import {
-  CreatePublishedDocsArgs,
-  UpdatePublishedDocsArgs,
-} from './input-type.args';
 import { ConfigService } from '@nestjs/config';
 
-const mockPrisma = mockDeep<PrismaService>();
+// 只模拟用到的数据库操作，避免深度展开 Prisma 的递归查询条件和关联对象。
+type MockDelegate<T extends keyof PrismaService, K extends keyof PrismaService[T]> =
+  Record<K, jest.Mock>;
+const mockPrisma = mockDeep<{
+  publishedDocs: MockDelegate<'publishedDocs', 'findFirst' | 'findUnique' | 'findMany' |
+    'create' | 'update' | 'updateMany' | 'delete' | 'deleteMany'>;
+  publicationRevision: MockDelegate<'publicationRevision', 'findFirst' | 'create' | 'groupBy'>;
+  user: MockDelegate<'user', 'findUnique'>;
+  userRequestSummary: MockDelegate<'userRequestSummary', 'findMany'>;
+  userCollection: MockDelegate<'userCollection', 'findMany' | 'findUnique'>;
+  userEnvironment: MockDelegate<'userEnvironment', 'findFirst' | 'findUnique'>;
+  $transaction: jest.Mock;
+}>();
 const mockUserCollectionService = mockDeep<UserCollectionService>();
 const mockConfigService = mockDeep<ConfigService>();
 
-const publishedDocsService = new PublishedDocsService(
-  mockPrisma,
-  mockUserCollectionService,
-  { url: (path: string) => `${mockConfigService.get("VITE_BASE_URL")}/${path}` } as any,
-);
+let publishedDocsService: PublishedDocsService;
 
 const currentTime = new Date();
 
@@ -40,20 +41,15 @@ const user: User = {
   email: 'dwight@dundermifflin.com',
   displayName: 'Dwight Schrute',
   photoURL: 'https://en.wikipedia.org/wiki/Dwight_Schrute',
-  isAdmin: false,
   lastLoggedOn: currentTime,
   lastActiveOn: currentTime,
   createdOn: currentTime,
-  currentGQLSession: {} as any,
-  currentRESTSession: {} as any,
 };
 
 const userPublishedDoc: DBPublishedDocs = {
   id: 'pub_doc_1',
   slug: 'slug-collection-1',
   title: 'User API Documentation',
-  version: '1.0.0',
-  autoSync: true,
   documentTree: {},
   workspaceType: WorkspaceType.USER,
   workspaceID: user.uid,
@@ -71,8 +67,6 @@ const userPublishedDocCasted: PublishedDocs = {
   id: userPublishedDoc.id,
   slug: userPublishedDoc.slug,
   title: userPublishedDoc.title,
-  version: userPublishedDoc.version,
-  autoSync: userPublishedDoc.autoSync,
   documentTree: JSON.stringify(userPublishedDoc.documentTree),
   workspaceType: userPublishedDoc.workspaceType,
   workspaceID: userPublishedDoc.workspaceID,
@@ -81,48 +75,18 @@ const userPublishedDocCasted: PublishedDocs = {
   environmentVariables: null,
   createdOn: userPublishedDoc.createdOn,
   updatedOn: userPublishedDoc.updatedOn,
-  url: `${mockConfigService.get('VITE_BASE_URL')}/view/${userPublishedDoc.slug}/${userPublishedDoc.version}`,
-};
-
-const teamPublishedDoc: DBPublishedDocs = {
-  id: 'pub_doc_2',
-  slug: 'slug-team-collection-1',
-  title: 'Team API Documentation',
-  version: '1.0.0',
-  autoSync: true,
-  documentTree: {},
-  workspaceType: WorkspaceType.TEAM,
-  workspaceID: 'team_1',
-  collectionID: 'team_collection_1',
-  creatorUid: user.uid,
-  metadata: {},
-  environmentID: null,
-  environmentName: null,
-  environmentVariables: null,
-  createdOn: currentTime,
-  updatedOn: currentTime,
-};
-
-const teamPublishedDocCasted: PublishedDocs = {
-  id: teamPublishedDoc.id,
-  slug: teamPublishedDoc.slug,
-  title: teamPublishedDoc.title,
-  version: teamPublishedDoc.version,
-  autoSync: teamPublishedDoc.autoSync,
-  documentTree: JSON.stringify(teamPublishedDoc.documentTree),
-  workspaceType: teamPublishedDoc.workspaceType,
-  workspaceID: teamPublishedDoc.workspaceID,
-  metadata: JSON.stringify(teamPublishedDoc.metadata),
-  environmentName: null,
-  environmentVariables: null,
-  createdOn: teamPublishedDoc.createdOn,
-  updatedOn: teamPublishedDoc.updatedOn,
-  url: `${mockConfigService.get('VITE_BASE_URL')}/view/${teamPublishedDoc.slug}/${teamPublishedDoc.version}`,
+  url: `${mockConfigService.get('VITE_BASE_URL')}/view/${userPublishedDoc.slug}`,
 };
 
 beforeEach(() => {
   mockReset(mockPrisma);
+  mockPrisma.publicationRevision.create.mockResolvedValue({ createdOn: currentTime });
   mockReset(mockUserCollectionService);
+  publishedDocsService = new PublishedDocsService(
+    mockPrisma as unknown as PrismaService,
+    mockUserCollectionService,
+    { url: (path: string) => `${mockConfigService.get("VITE_BASE_URL")}/${path}` } as any,
+  );
 });
 
 describe('getPublishedDocByID', () => {
@@ -162,17 +126,11 @@ describe('getPublishedDocByID', () => {
     expect(result).toEqualLeft(PUBLISHED_DOCS_NOT_FOUND);
   });
 
-  void 0;
-
-  void 0;
 });
 
 describe('getAllUserPublishedDocs', () => {
   test('should return a list of user published documents with pagination', async () => {
     mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([userPublishedDoc]);
-    mockPrisma.userCollection.findMany.mockResolvedValueOnce([
-      { id: 'collection_1' },
-    ] as any);
 
     const result = await publishedDocsService.getAllUserPublishedDocs(
       user.uid,
@@ -184,7 +142,6 @@ describe('getAllUserPublishedDocs', () => {
 
   test('should return an empty array when no documents found', async () => {
     mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([]);
-    mockPrisma.userCollection.findMany.mockResolvedValueOnce([]);
 
     const result = await publishedDocsService.getAllUserPublishedDocs(
       user.uid,
@@ -196,9 +153,6 @@ describe('getAllUserPublishedDocs', () => {
   test('should return paginated results correctly', async () => {
     const docs = [userPublishedDoc, { ...userPublishedDoc, id: 'pub_doc_3' }];
     mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([docs[0]]);
-    mockPrisma.userCollection.findMany.mockResolvedValueOnce([
-      { id: 'collection_1' },
-    ] as any);
 
     const result = await publishedDocsService.getAllUserPublishedDocs(
       user.uid,
@@ -207,304 +161,6 @@ describe('getAllUserPublishedDocs', () => {
     expect(result).toHaveLength(1);
   });
 
-  test('should filter out published docs with non-existent collections', async () => {
-    const doc1 = {
-      ...userPublishedDoc,
-      id: 'pub_doc_1',
-      collectionID: 'collection_1',
-    };
-    const doc2 = {
-      ...userPublishedDoc,
-      id: 'pub_doc_2',
-      collectionID: 'collection_2',
-    };
-    const doc3 = {
-      ...userPublishedDoc,
-      id: 'pub_doc_3',
-      collectionID: 'collection_3',
-    };
-
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([doc1, doc2, doc3]);
-    // Only collection_1 and collection_3 exist
-    mockPrisma.userCollection.findMany.mockResolvedValueOnce([
-      { id: 'collection_1' },
-      { id: 'collection_3' },
-    ] as any);
-
-    const result = await publishedDocsService.getAllUserPublishedDocs(
-      user.uid,
-      { skip: 0, take: 10 },
-    );
-
-    // Should only return docs with existing collections
-    expect(result).toHaveLength(2);
-    expect(result.map((d) => d.id)).toEqual(['pub_doc_1', 'pub_doc_3']);
-  });
-
-  test('should delete published docs with non-existent collections', async () => {
-    const doc1 = {
-      ...userPublishedDoc,
-      id: 'pub_doc_1',
-      collectionID: 'collection_1',
-    };
-    const doc2 = {
-      ...userPublishedDoc,
-      id: 'pub_doc_2',
-      collectionID: 'collection_deleted',
-    };
-
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([doc1, doc2]);
-    mockPrisma.userCollection.findMany.mockResolvedValueOnce([
-      { id: 'collection_1' },
-    ] as any);
-    mockPrisma.publishedDocs.deleteMany.mockResolvedValueOnce({
-      count: 1,
-    } as any);
-
-    await publishedDocsService.getAllUserPublishedDocs(user.uid, {
-      skip: 0,
-      take: 10,
-    });
-
-    expect(mockPrisma.publishedDocs.deleteMany).toHaveBeenCalledWith({
-      where: {
-        id: { in: ['pub_doc_2'] },
-      },
-    });
-  });
-
-  test('should not call deleteMany when all collections exist', async () => {
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([userPublishedDoc]);
-    mockPrisma.userCollection.findMany.mockResolvedValueOnce([
-      { id: 'collection_1' },
-    ] as any);
-
-    await publishedDocsService.getAllUserPublishedDocs(user.uid, {
-      skip: 0,
-      take: 10,
-    });
-
-    expect(mockPrisma.publishedDocs.deleteMany).not.toHaveBeenCalled();
-  });
-});
-
-void 0;
-
-describe('createPublishedDoc', () => {
-  const createArgs: CreatePublishedDocsArgs = {
-    title: 'New API Documentation',
-    version: '1.0.0',
-    autoSync: true,
-    workspaceType: WorkspaceType.USER,
-    workspaceID: user.uid,
-    collectionID: 'collection_1',
-    metadata: '{}',
-  };
-
-  void 0;
-
-  test.each([{ matches: [] }, { matches: [{ id: 'one' }, { id: 'two' }] }])(
-    'rejects local references without a unique match in the current workspace ($matches)',
-    async ({ matches }) => {
-      mockPrisma.userCollection.findUnique.mockResolvedValueOnce(null);
-      mockPrisma.userCollection.findMany.mockResolvedValueOnce(matches as any);
-
-      const result = await publishedDocsService.createPublishedDoc(
-        { ...createArgs, collectionID: 'coll_local_reference' },
-        user,
-      );
-
-      expect(result).toEqualLeft(PUBLISHED_DOCS_INVALID_COLLECTION);
-      expect(mockPrisma.publishedDocs.create).not.toHaveBeenCalled();
-    },
-  );
-
-  test('should successfully create a user published document with valid inputs', async () => {
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.create.mockResolvedValueOnce(userPublishedDoc);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right).toMatchObject(userPublishedDocCasted);
-    }
-  });
-
-  void 0;
-
-  void 0;
-
-  void 0;
-
-  test('should throw PUBLISHED_DOCS_INVALID_COLLECTION when user collection is invalid', async () => {
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce(null);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-    expect(result).toEqualLeft(PUBLISHED_DOCS_INVALID_COLLECTION);
-  });
-
-  void 0;
-
-  test('should throw PUBLISHED_DOCS_INVALID_COLLECTION when collection does not belong to user', async () => {
-    // When Prisma queries with where: { id: 'collection_1', userUid: user.uid }
-    // and the collection doesn't belong to the user, it returns null
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce(null);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-    expect(result).toEqualLeft(PUBLISHED_DOCS_INVALID_COLLECTION);
-  });
-
-  test('should throw error when metadata is invalid JSON', async () => {
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      { ...createArgs, metadata: '{invalid' },
-      user,
-    );
-    expect(E.isLeft(result)).toBe(true);
-  });
-
-  test('should throw PUBLISHED_DOCS_CREATION_FAILED on database error', async () => {
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.create.mockRejectedValueOnce(
-      new Error('Database error'),
-    );
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-    expect(result).toEqualLeft(PUBLISHED_DOCS_CREATION_FAILED);
-  });
-});
-
-describe('updatePublishedDoc', () => {
-  const updateArgs: UpdatePublishedDocsArgs = {
-    title: 'Updated API Documentation',
-    version: '2.0.0',
-    autoSync: false,
-    metadata: '{"key": "value"}',
-  };
-
-  test('should successfully update a published document with valid inputs', async () => {
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-    // autoSync switching from true → false requires exporting collection snapshot
-    mockUserCollectionService.exportUserCollectionToJSONObject.mockResolvedValueOnce(
-      E.right({} as any),
-    );
-    mockPrisma.publishedDocs.update.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      title: updateArgs.title,
-      version: updateArgs.version,
-      autoSync: updateArgs.autoSync,
-    });
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      userPublishedDoc.id,
-      updateArgs,
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.title).toBe(updateArgs.title);
-      expect(result.right.version).toBe(updateArgs.version);
-      expect(result.right.autoSync).toBe(updateArgs.autoSync);
-    }
-  });
-
-  test('should throw PUBLISHED_DOCS_NOT_FOUND when document ID is invalid', async () => {
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(null);
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      'invalid_id',
-      updateArgs,
-      user,
-    );
-    expect(result).toEqualLeft(PUBLISHED_DOCS_NOT_FOUND);
-  });
-
-  test('should throw PUBLISHED_DOCS_UPDATE_FAILED when user does not have access', async () => {
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      creatorUid: 'different_user',
-    });
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      userPublishedDoc.id,
-      updateArgs,
-      user,
-    );
-    expect(result).toEqualLeft(PUBLISHED_DOCS_UPDATE_FAILED);
-  });
-
-  void 0;
-
-  void 0;
-
-  void 0;
-
-  test('should throw error when metadata is invalid JSON', async () => {
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      userPublishedDoc.id,
-      { ...updateArgs, metadata: '{invalid' },
-      user,
-    );
-    expect(E.isLeft(result)).toBe(true);
-  });
-
-  test('should update only provided fields', async () => {
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-    mockPrisma.publishedDocs.update.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      title: 'Only Title Updated',
-    });
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      userPublishedDoc.id,
-      { title: 'Only Title Updated' },
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.title).toBe('Only Title Updated');
-    }
-  });
-
-  test('should throw PUBLISHED_DOCS_UPDATE_FAILED on database error', async () => {
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-    mockPrisma.publishedDocs.update.mockRejectedValueOnce(
-      new Error('Database error'),
-    );
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      userPublishedDoc.id,
-      updateArgs,
-      user,
-    );
-    expect(result).toEqualLeft(PUBLISHED_DOCS_UPDATE_FAILED);
-  });
 });
 
 describe('deletePublishedDoc', () => {
@@ -518,10 +174,6 @@ describe('deletePublishedDoc', () => {
     );
     expect(result).toEqualRight(true);
   });
-
-  void 0;
-
-  void 0;
 
   test('should throw PUBLISHED_DOCS_NOT_FOUND when document ID is invalid', async () => {
     mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(null);
@@ -545,8 +197,6 @@ describe('deletePublishedDoc', () => {
     );
     expect(result).toEqualLeft(PUBLISHED_DOCS_DELETION_FAILED);
   });
-
-  void 0;
 
   test('should throw PUBLISHED_DOCS_DELETION_FAILED on database error', async () => {
     mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
@@ -604,8 +254,6 @@ describe('getPublishedDocsCollection', () => {
     expect(result).toEqualRight(userCollection);
   });
 
-  void 0;
-
   test('should throw PUBLISHED_DOCS_NOT_FOUND when document ID is invalid', async () => {
     mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(null);
 
@@ -614,17 +262,13 @@ describe('getPublishedDocsCollection', () => {
     expect(result).toEqualLeft(PUBLISHED_DOCS_NOT_FOUND);
   });
 
-  test('should throw PUBLISHED_DOCS_INVALID_COLLECTION when user collection is not found', async () => {
+  test('删除源目录后仍可查询发布列表，关联返回空值', async () => {
     mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
     mockPrisma.userCollection.findUnique.mockResolvedValueOnce(null);
-
-    const result = await publishedDocsService.getPublishedDocsCollection(
-      userPublishedDoc.id,
-    );
-    expect(result).toEqualLeft(PUBLISHED_DOCS_INVALID_COLLECTION);
+    const result = await publishedDocsService.getPublishedDocsCollection(userPublishedDoc.id);
+    expect(result).toEqualRight(null);
+    expect(mockPrisma.publishedDocs.delete).not.toHaveBeenCalled();
   });
-
-  void 0;
 });
 
 describe('checkPublishedDocsAccess', () => {
@@ -644,473 +288,6 @@ describe('checkPublishedDocsAccess', () => {
     expect(result).toBe(false);
   });
 
-  void 0;
-
-  void 0;
-
-  void 0;
-});
-
-describe('getPublishedDocsVersions', () => {
-  test('should return all versions for a given slug ordered by autoSync and createdOn', async () => {
-    const mockDbRecords = [
-      {
-        id: 'pub_doc_1',
-        slug: 'slug-collection-1',
-        version: '1.0.0',
-        title: 'API Docs v1',
-        autoSync: true,
-        collectionID: 'coll_1',
-        creatorUid: 'user_1',
-        workspaceType: 'USER' as any,
-        workspaceID: 'workspace_1',
-        documentTree: { folders: [] },
-        metadata: { description: 'v1' },
-        environmentID: null,
-        environmentName: null,
-        environmentVariables: null,
-        createdOn: new Date(),
-        updatedOn: new Date(),
-      },
-      {
-        id: 'pub_doc_2',
-        slug: 'slug-collection-1',
-        version: '2.0.0',
-        title: 'API Docs v2',
-        autoSync: true,
-        collectionID: 'coll_1',
-        creatorUid: 'user_1',
-        workspaceType: 'USER' as any,
-        workspaceID: 'workspace_1',
-        documentTree: { folders: [] },
-        metadata: { description: 'v2' },
-        environmentID: null,
-        environmentName: null,
-        environmentVariables: null,
-        createdOn: new Date(),
-        updatedOn: new Date(),
-      },
-      {
-        id: 'pub_doc_3',
-        slug: 'slug-collection-1',
-        version: '3.0.0',
-        title: 'API Docs v3',
-        autoSync: false,
-        collectionID: 'coll_1',
-        creatorUid: 'user_1',
-        workspaceType: 'USER' as any,
-        workspaceID: 'workspace_1',
-        documentTree: { folders: [] },
-        metadata: { description: 'v3' },
-        environmentID: null,
-        environmentName: null,
-        environmentVariables: null,
-        createdOn: new Date(),
-        updatedOn: new Date(),
-      },
-    ];
-
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce(
-      mockDbRecords as any,
-    );
-
-    const result =
-      await publishedDocsService.getPublishedDocsVersions('slug-collection-1');
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      // cast() adds versions array, stringifies documentTree/metadata, and adds url
-      expect(result.right).toHaveLength(3);
-      expect(result.right[0]).toMatchObject({
-        id: 'pub_doc_1',
-        slug: 'slug-collection-1',
-        version: '1.0.0',
-        title: 'API Docs v1',
-        autoSync: true,
-      });
-      expect(result.right[0].url).toContain('/view/slug-collection-1/1.0.0');
-      expect(result.right[0].versions).toEqual([]);
-    }
-  });
-
-  test('should return PUBLISHED_DOCS_NOT_FOUND when no versions found', async () => {
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([]);
-
-    const result =
-      await publishedDocsService.getPublishedDocsVersions('non-existent-slug');
-
-    expect(result).toEqualLeft(PUBLISHED_DOCS_NOT_FOUND);
-  });
-
-  test('should query with correct orderBy clause for autoSync priority', async () => {
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([]);
-
-    await publishedDocsService.getPublishedDocsVersions('test-slug');
-
-    expect(mockPrisma.publishedDocs.findMany).toHaveBeenCalledWith({
-      where: { slug: 'test-slug' },
-      orderBy: [{ autoSync: 'desc' }, { createdOn: 'desc' }],
-    });
-  });
-});
-
-describe('getPublishedDocBySlugPublic', () => {
-  test('should return published document by slug and version with autoSync enabled', async () => {
-    const collectionData = {
-      id: 'collection_1',
-      name: 'Test Collection',
-      folders: [],
-      requests: [],
-    };
-
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      autoSync: true,
-    });
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      {
-        id: userPublishedDoc.id,
-        slug: userPublishedDoc.slug,
-        version: userPublishedDoc.version,
-        title: userPublishedDoc.title,
-        autoSync: userPublishedDoc.autoSync,
-      },
-    ] as any);
-    mockUserCollectionService.exportUserCollectionToJSONObject.mockResolvedValueOnce(
-      E.right(collectionData as any),
-    );
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'slug-collection-1',
-      '1.0.0',
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.slug).toBe('slug-collection-1');
-      expect(result.right.version).toBe('1.0.0');
-      expect(result.right.documentTree).toBe(JSON.stringify(collectionData));
-    }
-  });
-
-  test('should return published document with stored documentTree when autoSync is false', async () => {
-    const storedDocTree = { folders: [], requests: [] };
-
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      autoSync: false,
-      documentTree: storedDocTree,
-    });
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      {
-        id: userPublishedDoc.id,
-        slug: userPublishedDoc.slug,
-        version: userPublishedDoc.version,
-        title: userPublishedDoc.title,
-        autoSync: false,
-      },
-    ] as any);
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'slug-collection-1',
-      '1.0.0',
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.documentTree).toBe(JSON.stringify(storedDocTree));
-    }
-  });
-
-  test('should throw PUBLISHED_DOCS_NOT_FOUND when slug and version combination not found', async () => {
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([]);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(null);
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'non-existent-slug',
-      '1.0.0',
-    );
-
-    expect(result).toEqualLeft(PUBLISHED_DOCS_NOT_FOUND);
-  });
-
-  test('should use unique constraint slug_version for lookup', async () => {
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      {
-        id: 'v1',
-        slug: 'test-slug',
-        version: '2.0.0',
-        title: 'V1',
-        autoSync: true,
-      },
-    ] as any);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(null);
-
-    await publishedDocsService.getPublishedDocBySlugPublic(
-      'test-slug',
-      '2.0.0',
-    );
-
-    expect(mockPrisma.publishedDocs.findUnique).toHaveBeenCalledWith({
-      where: {
-        slug_version: {
-          slug: 'test-slug',
-          version: '2.0.0',
-        },
-      },
-    });
-  });
-
-  test('should fetch all versions for the slug', async () => {
-    const allVersions = [
-      {
-        id: 'v1',
-        slug: 'test-slug',
-        version: '1.0.0',
-        title: 'V1',
-        autoSync: true,
-      },
-      {
-        id: 'v2',
-        slug: 'test-slug',
-        version: '2.0.0',
-        title: 'V2',
-        autoSync: true,
-      },
-    ];
-
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      autoSync: false,
-    });
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce(allVersions as any);
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'test-slug',
-      '1.0.0',
-    );
-
-    expect(E.isRight(result)).toBe(true);
-  });
-
-  test('should use first version as default when no version specified and versions exist', async () => {
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      {
-        id: 'v1',
-        slug: 'test-slug',
-        version: 'CURRENT',
-        title: 'V1',
-        autoSync: true,
-      },
-    ] as any);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      version: 'CURRENT',
-      autoSync: false,
-    });
-
-    await publishedDocsService.getPublishedDocBySlugPublic('test-slug', null);
-
-    expect(mockPrisma.publishedDocs.findUnique).toHaveBeenCalledWith({
-      where: {
-        slug_version: {
-          slug: 'test-slug',
-          version: 'CURRENT',
-        },
-      },
-    });
-  });
-});
-
-describe('createPublishedDoc - slug generation and race conditions', () => {
-  const createArgs: CreatePublishedDocsArgs = {
-    title: 'New API Documentation',
-    version: '1.0.0',
-    autoSync: true,
-    workspaceType: WorkspaceType.USER,
-    workspaceID: user.uid,
-    collectionID: 'collection_1',
-    metadata: '{}',
-  };
-
-  test('should generate new slug for first version of a collection', async () => {
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    // No existing docs for this collection
-    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.publishedDocs.create.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      slug: expect.any(String),
-    });
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    expect(mockPrisma.publishedDocs.findFirst).toHaveBeenCalledWith({
-      where: {
-        collectionID: 'collection_1',
-        workspaceType: WorkspaceType.USER,
-        workspaceID: user.uid,
-        NOT: { slug: { startsWith: 'publication-' } },
-      },
-      orderBy: {
-        createdOn: 'asc',
-      },
-    });
-  });
-
-  test('should reuse existing slug for subsequent versions of same collection', async () => {
-    const existingSlug = 'existing-slug-abc';
-    const existingDoc = {
-      ...userPublishedDoc,
-      slug: existingSlug,
-      version: '1.0.0',
-    };
-
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(existingDoc);
-    mockPrisma.publishedDocs.create.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      slug: existingSlug,
-      version: '2.0.0',
-    });
-
-    const result = await publishedDocsService.createPublishedDoc(
-      { ...createArgs, version: '2.0.0' },
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.slug).toBe(existingSlug);
-    }
-  });
-
-  test('should retry on race condition (P2002 error) up to 3 times', async () => {
-    const uniqueConstraintError = {
-      code: 'P2002',
-      meta: { target: ['slug', 'version'] },
-    };
-
-    mockPrisma.userCollection.findUnique.mockResolvedValue({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValue(null);
-
-    // First two attempts fail with P2002, third succeeds
-    mockPrisma.publishedDocs.create
-      .mockRejectedValueOnce(uniqueConstraintError)
-      .mockRejectedValueOnce(uniqueConstraintError)
-      .mockResolvedValueOnce(userPublishedDoc);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    expect(mockPrisma.publishedDocs.create).toHaveBeenCalledTimes(3);
-  });
-
-  test('should fail after max retries (3 attempts)', async () => {
-    const uniqueConstraintError = {
-      code: 'P2002',
-      meta: { target: ['slug', 'version'] },
-    };
-
-    mockPrisma.userCollection.findUnique.mockResolvedValue({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValue(null);
-
-    // All attempts fail with P2002
-    mockPrisma.publishedDocs.create.mockRejectedValue(uniqueConstraintError);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-
-    expect(result).toEqualLeft(PUBLISHED_DOCS_CREATION_FAILED);
-    expect(mockPrisma.publishedDocs.create).toHaveBeenCalledTimes(3);
-  });
-
-  test('should not retry on non-P2002 errors', async () => {
-    const otherError = new Error('Database connection failed');
-
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.publishedDocs.create.mockRejectedValueOnce(otherError);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-
-    expect(result).toEqualLeft(PUBLISHED_DOCS_CREATION_FAILED);
-    expect(mockPrisma.publishedDocs.create).toHaveBeenCalledTimes(1);
-  });
-
-  test('should store null documentTree when autoSync is true', async () => {
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.publishedDocs.create.mockResolvedValueOnce(userPublishedDoc);
-
-    await publishedDocsService.createPublishedDoc(
-      { ...createArgs, autoSync: true },
-      user,
-    );
-
-    expect(mockPrisma.publishedDocs.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          documentTree: null,
-        }),
-      }),
-    );
-  });
-
-  test('should fetch and store documentTree when autoSync is false', async () => {
-    const collectionData = { folders: [], requests: [] };
-
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(null);
-    mockUserCollectionService.exportUserCollectionToJSONObject.mockResolvedValueOnce(
-      E.right(collectionData as any),
-    );
-    mockPrisma.publishedDocs.create.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      documentTree: collectionData,
-    });
-
-    await publishedDocsService.createPublishedDoc(
-      { ...createArgs, autoSync: false },
-      user,
-    );
-
-    expect(
-      mockUserCollectionService.exportUserCollectionToJSONObject,
-    ).toHaveBeenCalledWith(user.uid, 'collection_1');
-  });
 });
 
 describe('scoped documentation publication', () => {
@@ -1150,7 +327,6 @@ describe('scoped documentation publication', () => {
   };
   const existingSnapshot = {
     ...userPublishedDoc,
-    autoSync: false,
     metadata: { scopedRequestCount: 1 },
     documentTree: {
       name: selection.title,
@@ -1160,11 +336,104 @@ describe('scoped documentation publication', () => {
   };
 
   beforeEach(() => {
-    mockReset(mockPrisma);
     mockPrisma.$transaction.mockImplementation(async (callback: any) => callback(mockPrisma));
+    mockPrisma.userCollection.findMany.mockResolvedValue([]);
+    mockPrisma.userRequestSummary.findMany.mockResolvedValue([]);
     mockPrisma.publicationRevision.findFirst.mockResolvedValue(null);
-    mockReset(mockUserCollectionService);
     mockConfigService.get.mockReturnValue('https://api.example.test');
+  });
+
+  test('按保存时的选区跟随新增子目录，仅在更新快照后发布', async () => {
+    const metadata = { ...existingSnapshot.metadata, followFolderIDs: [other.id] };
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({ ...existingSnapshot, metadata });
+    mockPrisma.userCollection.findMany.mockResolvedValue([
+      { id: other.id, title: other.name }, { id: 'child', parentID: other.id, title: 'Child' },
+      { id: 'private', title: 'Private' },
+    ]);
+    mockPrisma.userRequestSummary.findMany.mockResolvedValue([
+      { id: 'single', collectionID: other.id, title: 'Standalone' },
+      { id: 'new', collectionID: 'child', title: 'New' },
+      { id: 'hidden', collectionID: 'private', title: 'Hidden' },
+    ]);
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValueOnce([{
+      ...other, folders: [{id: 'child', name: 'Child', folders: [], requests: [{ id: 'new', name: 'New' }]}],
+    }]);
+    mockPrisma.publishedDocs.updateMany.mockResolvedValueOnce({ count: 1 });
+    await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id))
+      .resolves.toMatchObject({ changed: true, requestCount: 2 });
+    expect(mockUserCollectionService.exportSelectedUserCollections).toHaveBeenCalledWith(user.uid, ['single', 'new']);
+    expect(mockPrisma.publishedDocs.updateMany.mock.calls[0][0].data.metadata)
+      .toMatchObject({ scopedRequestCount: 2, followFolderIDs: [other.id] });
+  });
+
+  test('单独发布子目录时保留目录关联', async () => {
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([source]);
+    mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({
+      ...userPublishedDoc, ...data,
+    }));
+    await publishedDocsService.savePublication(user.uid, {
+      title: 'Nested', collectionID: 'nested', requestIDs: ['included'],
+    });
+    expect(mockPrisma.publishedDocs.create.mock.calls[0][0].data.collectionID).toBe('nested');
+  });
+
+  test('新发布使用自定义地址且保留选区版本键', async () => {
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([source, other]);
+    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(null);
+    mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({
+      ...userPublishedDoc, ...data,
+    }) as DBPublishedDocs);
+    const created = await publishedDocsService.savePublication(user.uid, { ...selection, slug: 'a' });
+    expect(created.url).toMatch(/\/view\/a$/);
+    expect(mockPrisma.publishedDocs.create.mock.calls[0][0].data).toMatchObject({ slug: 'a' });
+    const revision = mockPrisma.publicationRevision.create.mock.calls[0][0].data;
+    mockPrisma.publishedDocs.findFirst.mockClear();
+    const controller = new PublishedDocsController(publishedDocsService);
+    for (let i = 0; i < 2; i++) {
+      const json = await controller.exportJSON('a', 'latest');
+      expect(JSON.parse(json)).toEqual(JSON.parse(JSON.stringify({
+        ...revision.publicSnapshot, hash: revision.publicHash, updatedOn: currentTime.toISOString(),
+      })));
+    }
+    expect(mockPrisma.publishedDocs.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.publishedDocs.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.publicationRevision.findFirst).not.toHaveBeenCalled();
+  });
+
+  test('刷新提交后替换缓存，失败保留原文，改名和撤销立即收回旧地址', async () => {
+    const row = { ...existingSnapshot, slug: 'cached' };
+    const service = publishedDocsService;
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue(row);
+    mockPrisma.publishedDocs.updateMany.mockResolvedValue({ count: 1 });
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([other]);
+    await service.refreshPublicationSnapshot(user.uid, row.id);
+    const first = await service.publicJSONText(row.slug, 'latest');
+    expect(first).toContain('Standalone');
+    expect(JSON.parse(first)).toMatchObject({
+      id: other.id, name: row.title, title: row.title, folders: [],
+      requests: [{ id: 'single' }], hash: expect.any(String),
+    });
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([
+      { ...other, requests: [{ id: 'single', name: '刷新后的接口' }] },
+    ]);
+    mockPrisma.$transaction.mockImplementationOnce(async callback => {
+      await callback(mockPrisma);
+      throw new Error('rollback');
+    });
+    await expect(service.refreshPublicationSnapshot(user.uid, row.id)).rejects.toThrow('rollback');
+    expect(await service.publicJSONText(row.slug, 'latest')).toEqual(first);
+    await service.refreshPublicationSnapshot(user.uid, row.id);
+    const next = await service.publicJSONText(row.slug, 'latest');
+    expect(next).toContain('刷新后的接口');
+    expect(mockPrisma.publishedDocs.findFirst).not.toHaveBeenCalled();
+    await service.updateOptions(user.uid, row.id, { slug: 'moved', channelIDs: [], shareHistory: false });
+    mockPrisma.publishedDocs.findFirst.mockClear();
+    expect(await service.publicJSONText('moved', 'latest')).toEqual(next);
+    expect(mockPrisma.publishedDocs.findFirst).not.toHaveBeenCalled();
+    await expect(service.publicJSONText(row.slug, 'latest')).rejects.toThrow('Not Found');
+    mockPrisma.publishedDocs.delete.mockResolvedValue({ slug: 'moved' });
+    expect(await service.deletePublishedDoc(row.id, user)).toEqualRight(true);
+    await expect(service.publicJSONText('moved', 'latest')).rejects.toThrow('Not Found');
   });
 
   test('stores only selected requests across collections and preserves the link when updated', async () => {
@@ -1181,7 +450,6 @@ describe('scoped documentation publication', () => {
     };
     const stored = mockPrisma.publishedDocs.create.mock.calls[0][0].data;
     expect(stored.documentTree).toMatchObject({ name: selection.title, requests: [], folders: [expected, other] });
-    expect(stored.autoSync).toBe(false);
     expect(created.requests).toMatchObject([
       { id: 'included', path: ['API', 'Middle', 'Nested'] },
       { id: 'single', path: ['Other API'] },
@@ -1210,6 +478,61 @@ describe('scoped documentation publication', () => {
     expect(mockPrisma.publicationRevision.create).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ deliveries: [expect.objectContaining({ channelID: 'channel' })] }),
     }));
+  });
+
+  test('预览、公开 JSON 和版本详情只发布接口定义和响应字段', async () => {
+    const { getDefaultRESTRequest, LATEST_RESPONSE_NAME } = await import('@apirequest/data');
+    const definition = {
+      ...getDefaultRESTRequest(), id: 'single', name: '订单', method: 'POST',
+      endpoint: 'https://api.test/orders?key=example#anchor',
+      preRequestScript: 'private-before', testScript: 'private-after',
+      requestVariables: [{ key: 'debug', value: 'private-debug', active: true }],
+      headers: [{ key: 'Authorization', value: 'Bearer example-token-123456', active: true, description: '' }],
+    };
+    const sample = (name: string, position: number) => ({
+      name, position, status: 'OK', code: 200, description: name + ' 说明',
+      originalRequest: {
+        ...definition, endpoint: 'https://api.test/<<sampleID>>/' + name,
+        params: [{ key: 'signature', value: name, active: true, description: '' }],
+        body: { contentType: 'application/json', body: JSON.stringify({ name }) },
+      },
+      headers: [{ key: 'Set-Cookie', value: 'fixture=yes' }],
+      body: JSON.stringify({ password: name, id: '<<sampleID>>' }),
+    });
+    const request = { ...definition, responses: {
+      first: { ...sample('一', 1), isDefault: true }, second: sample('二', 0),
+      hidden: { ...sample('三', 2), published: false },
+      [LATEST_RESPONSE_NAME]: sample('private-run', 3),
+    } };
+    mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([{ ...other, requests: [request] }]);
+    const input = { title: '订单', requestIDs: ['single'], variableSettings: [{ key: 'sampleID', value: '42' }] };
+    const preview = await publishedDocsService.previewPublication(user.uid, input);
+    expect(mockPrisma.publishedDocs.create).not.toHaveBeenCalled();
+    expect(mockPrisma.publicationRevision.create).not.toHaveBeenCalled();
+    const example = preview.tree.requests[0];
+    expect(Object.keys(example.responses)).toEqual(['second', 'first', 'hidden']);
+    expect(example.endpoint).toBe(definition.endpoint);
+    expect(example.headers[0].value).toBe(definition.headers[0].value);
+    expect(example.responses.second).toMatchObject({
+      position: 0, description: '二 说明',
+      headers: [{ key: 'Set-Cookie', value: 'fixture=yes' }], body: request.responses.second.body,
+    });
+    expect(example.responses.hidden.body).toBe(request.responses.hidden.body);
+    expect(example.responses.first).not.toHaveProperty('originalRequest');
+    expect(await publishedDocsService.publicationVariableCatalog(user.uid, ['single'])).toEqual([]);
+    expect(JSON.stringify(preview)).not.toMatch(/private-|__workbench_latest|originalRequest|signature/);
+    mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({ ...existingSnapshot, ...data }) as DBPublishedDocs);
+    await publishedDocsService.savePublication(user.uid, input);
+    const last = mockPrisma.publicationRevision.create.mock.calls.at(-1)![0].data;
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue({ ...existingSnapshot, ...mockPrisma.publishedDocs.create.mock.calls[0][0].data } as DBPublishedDocs);
+    mockPrisma.publicationRevision.findFirst.mockResolvedValue({ ...JSON.parse(JSON.stringify(last)), createdOn: new Date() });
+    const published = await publishedDocsService.publicJSON(existingSnapshot.slug, 'latest');
+    expect(JSON.stringify([published, last.content])).not.toMatch(/private-|__workbench_latest|originalRequest|signature/);
+    const section = await publishedDocsService.publishedSection(existingSnapshot.slug, 'latest', 'single');
+    if (E.isLeft(section) || section.right.type !== 'request') throw new Error('缺少详情');
+    expect(section.right.request).toEqual(
+      expect.objectContaining({ endpoint: example.endpoint, body: example.body, headers: example.headers, responses: example.responses }),
+    );
   });
 
   test('rejects missing or out-of-scope requests before writing a public snapshot', async () => {
@@ -1268,28 +591,65 @@ describe('scoped documentation publication', () => {
 
   test('keeps a scoped snapshot when its original collection is gone', async () => {
     mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([{
-      ...userPublishedDoc, autoSync: false, metadata: { scopedRequestCount: 2 },
+      ...userPublishedDoc, metadata: { scopedRequestCount: 2 },
     }]);
-    mockPrisma.userCollection.findMany.mockResolvedValueOnce([]);
     const docs = await publishedDocsService.getAllUserPublishedDocs(user.uid, { skip: 0, take: 10 });
     expect(docs.map(({ id }) => id)).toEqual([userPublishedDoc.id]);
     expect(mockPrisma.publishedDocs.deleteMany).not.toHaveBeenCalled();
   });
 
-  test('serves the scoped snapshot and blocks legacy auto-sync from replacing it', async () => {
-    const documentTree = { ...source, folders: [] };
-    const row = { ...userPublishedDoc, metadata: { scopedRequestCount: 1 }, documentTree };
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([row]);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValue(row);
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(row.slug, row.version);
-    expect(result).toMatchObject({ _tag: 'Right', right: { documentTree: JSON.stringify(documentTree) } });
-    expect(mockUserCollectionService.exportUserCollectionToJSONObject).not.toHaveBeenCalled();
-    expect(await publishedDocsService.updatePublishedDoc(row.id, { autoSync: true }, user))
-      .toEqualLeft(PUBLISHED_DOCS_UPDATE_FAILED);
-    expect(mockPrisma.publishedDocs.update).not.toHaveBeenCalled();
+  test('集合发布只选择对应目录的请求并走统一快照流程', async () => {
+    const scope = jest.spyOn(publishedDocsService, 'publicationScope').mockResolvedValue(other);
+    const save = jest.spyOn(publishedDocsService, 'savePublication').mockResolvedValue(existingSnapshot as any);
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(existingSnapshot);
+    const args = {
+      workspaceType: WorkspaceType.USER, workspaceID: user.uid, collectionID: other.id,
+      title: 'Public', environmentID: environment.id,
+    };
+    try {
+      const denied = await publishedDocsService.createPublishedDoc({ ...args, workspaceID: 'another' }, user);
+      expect(denied).toEqualLeft(PUBLISHED_DOCS_INVALID_COLLECTION);
+      expect(scope).not.toHaveBeenCalled();
+      const result = await publishedDocsService.createPublishedDoc(args, user);
+      expect(E.isRight(result)).toBe(true);
+      expect(scope).toHaveBeenCalledWith(user.uid, other.id);
+      expect(save).toHaveBeenCalledWith(user.uid, {
+        title: 'Public', requestIDs: ['single'], collectionID: other.id, environmentID: environment.id,
+      });
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      scope.mockRestore();
+      save.mockRestore();
+    }
   });
 
-  test('publishes the design of each request and validates ownership again on refresh', async () => {
+  test('改名保留原有选区、环境和覆盖值，不能自动加入新接口', async () => {
+    const variableSettings = [{ key: 'HOST', value: 'example.test' }];
+    const row = {
+      ...existingSnapshot, environmentID: environment.id,
+      metadata: { scopedRequestCount: 1, variableSettings },
+    };
+    const save = jest.spyOn(publishedDocsService, 'savePublication').mockResolvedValue(row as any);
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue(row);
+    try {
+      const result = await publishedDocsService.updatePublishedDoc(row.id, { title: 'New' }, user);
+      expect(E.isRight(result)).toBe(true);
+      expect(save).toHaveBeenCalledWith(user.uid, {
+        title: 'New', requestIDs: ['single'], environmentID: environment.id, variableSettings,
+      }, row.id, true);
+      expect(mockPrisma.userCollection.findMany).not.toHaveBeenCalled();
+    } finally {
+      save.mockRestore();
+    }
+  });
+
+  test('未保存快照的发布不能在公开读取时自动导出工作区', async () => {
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
+    await expect(publishedDocsService.publicJSON(userPublishedDoc.slug, 'latest')).rejects.toThrow();
+    expect(mockUserCollectionService.exportUserCollectionToJSONObject).not.toHaveBeenCalled();
+  });
+
+  test('整份文档使用同一环境，更新时重新检查环境归属', async () => {
     const { getDefaultRESTRequest } = await import('@apirequest/data');
     const requests = selection.requestIDs.map((id, index) => ({
       ...getDefaultRESTRequest(), id, name: id, endpoint: '<<BASE_URL>>/requests',
@@ -1297,23 +657,18 @@ describe('scoped documentation publication', () => {
       testScript: 'internal-test',
     }));
     mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([{ ...other, requests }]);
-    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(environment as any)
-      .mockResolvedValueOnce({
-        ...environment, id: 'env-2',
-        variables: [{ ...environment.variables[0], initialValue: 'https://public.example.test' }],
-      } as any);
+    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(environment as any);
     mockPrisma.publishedDocs.create.mockImplementation(async ({ data }) => ({
       ...existingSnapshot, ...data,
     }) as DBPublishedDocs);
-    await publishedDocsService.savePublication(user.uid, selection);
+    await publishedDocsService.savePublication(user.uid, { ...selection, environmentID: environment.id });
     const data = mockPrisma.publishedDocs.create.mock.calls[0][0].data;
     const fields = JSON.stringify(data.documentTree);
-    expect(fields).toContain('https://default.example.test');
-    expect(fields).toContain('https://public.example.test');
+    expect(fields.match(/https:\/\/default\.example\.test\/requests/g)).toHaveLength(2);
+    expect(mockPrisma.userEnvironment.findUnique).toHaveBeenCalledTimes(1);
     expect(fields).not.toMatch(/designEnvironmentID|staging|internal-test|private/);
     mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({ ...existingSnapshot, ...data } as DBPublishedDocs);
-    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(environment as any)
-      .mockResolvedValueOnce({ ...environment, userUid: 'someone-else' } as any);
+    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce({ ...environment, userUid: 'someone-else' } as any);
     await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id))
       .rejects.toThrow('not available');
     expect(mockPrisma.publishedDocs.updateMany).not.toHaveBeenCalled();
@@ -1326,7 +681,9 @@ describe('scoped documentation publication', () => {
       ...existingSnapshot, ...data,
     }) as DBPublishedDocs);
     const saved = await publishedDocsService.savePublication(user.uid, { ...selection, environmentID: environment.id });
-    expect(mockPrisma.publishedDocs.create.mock.calls[0][0].data).toMatchObject(publishedEnvironment);
+    expect(mockPrisma.publishedDocs.create.mock.calls[0][0].data).toMatchObject({
+      environmentID: environment.id, environmentName: environment.name, environmentVariables: Prisma.DbNull,
+    });
     expect(saved).toMatchObject({ environmentID: environment.id, environmentName: environment.name });
 
     mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
@@ -1354,8 +711,8 @@ describe('scoped documentation publication', () => {
   });
 
   test('inherits referenced global defaults below environment values and stores them in the snapshot', async () => {
-    const globalValue = (key: string, currentValue: string, secret = false) => ({
-      key, currentValue, initialValue: '', secret,
+    const globalValue = (key: string, initialValue: string, secret = false) => ({
+      key, currentValue: '', initialValue, secret,
     });
     mockPrisma.userEnvironment.findFirst.mockResolvedValue({
       variables: { variables: [
@@ -1374,24 +731,26 @@ describe('scoped documentation publication', () => {
     const catalog = await publishedDocsService.publicationVariableCatalog(user.uid, [request.id], environment.id);
     expect(catalog).toEqual(expect.arrayContaining([
       { key: 'TS_BASE', secret: false, uses: [{ id: request.id, value: 'https://global.example.test' }] },
-      { key: 'BASE_URL', secret: false, uses: [{ id: request.id, value: 'https://staging.example.test' }] },
-      { key: 'GLOBAL_SECRET', secret: true, uses: [{ id: request.id }] },
+      { key: 'BASE_URL', secret: false, uses: [{ id: request.id, value: 'https://default.example.test' }] },
+      { key: 'GLOBAL_SECRET', secret: false, uses: [{ id: request.id, value: '<<GLOBAL_SECRET>>' }] },
     ]));
     await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, existingSnapshot.id)).resolves.toMatchObject({ changed: true });
     const refreshed = mockPrisma.publishedDocs.updateMany.mock.calls[0][0].data;
     expect(refreshed).toMatchObject({
       environmentID: environment.id, environmentName: environment.name,
       environmentVariables: expect.arrayContaining([
-        publishedEnvironment.environmentVariables[0],
-        globalValue('TS_BASE', 'https://<<PUBLIC_HOST>>'),
-        globalValue('PUBLIC_HOST', 'global.example.test'),
-        globalValue('GLOBAL_SECRET', '', true),
+        globalValue('BASE_URL', 'https://default.example.test'),
+        globalValue('TS_BASE', 'https://global.example.test'),
+        globalValue('GLOBAL_SECRET', '<<GLOBAL_SECRET>>'),
       ]),
     });
     const row = { ...existingSnapshot, ...refreshed } as DBPublishedDocs;
     mockPrisma.publishedDocs.findUnique.mockResolvedValue(row);
+    mockPrisma.publicationRevision.findFirst.mockResolvedValue({
+      ...mockPrisma.publicationRevision.create.mock.calls.at(-1)![0].data, createdOn: currentTime,
+    });
     mockPrisma.userEnvironment.findFirst.mockClear();
-    const section = await publishedDocsService.publishedSection(row.slug, row.version, request.id);
+    const section = await publishedDocsService.publishedSection(row.slug, 'latest', request.id);
     expect(section).toMatchObject({ right: { environmentVariables: refreshed.environmentVariables } });
     expect(JSON.stringify(section)).not.toMatch(/hidden-global-secret|hidden-unused-value|global-base\.example\.test/);
     expect(mockPrisma.userEnvironment.findFirst).not.toHaveBeenCalled();
@@ -1402,11 +761,11 @@ describe('scoped documentation publication', () => {
     });
     expect(mockPrisma.publishedDocs.create.mock.calls[0][0].data).toMatchObject({
       environmentID: null,
-      environmentVariables: expect.arrayContaining([globalValue('BASE_URL', 'https://global-base.example.test')]),
+      environmentVariables: expect.arrayContaining([globalValue('BASE_URL', '<<BASE_URL>>')]),
     });
   });
 
-  test('uses the published overrides per interface and removes discarded values from public reads', async () => {
+  test('发布覆盖仅按变量名生效，忽略原有单接口值和调试值', async () => {
     const requests = ['single', 'sibling'].map((id) => ({
       id, name: id, method: 'GET', endpoint: '<<BASE_URL>>/<<INTERNAL>>',
       requestVariables: [{ key: 'INTERNAL', value: 'private-request-value', active: true }],
@@ -1421,43 +780,49 @@ describe('scoped documentation publication', () => {
     const input = {
       title: 'Examples', requestIDs: requests.map(({ id }) => id), environmentID: environment.id,
       variableSettings: [
-        { key: 'BASE_URL', value: 'https://public.example.test', requests: [{ id: 'single', value: 'https://one.example.test' }, { id: 'unpublished', value: 'discard' }] },
-        { key: 'INTERNAL', enabled: false, value: 'unused-draft-value' },
-        { key: 'API_KEY', value: 'must-not-publish' },
+        { key: 'BASE_URL', value: 'https://public.example.test' },
+        { key: 'INTERNAL', value: '<<INTERNAL>>' },
+        { key: 'API_KEY', value: 'explicit-public-example' },
       ],
     };
     const catalog = await publishedDocsService.publicationVariableCatalog(user.uid, input.requestIDs, input.environmentID);
     expect(catalog).toEqual(expect.arrayContaining([
-      { key: 'API_KEY', secret: true, uses: requests.map(({ id }) => ({ id })) },
-      { key: 'BASE_URL', secret: false, uses: requests.map(({ id }) => ({ id, value: 'https://staging.example.test' })) },
+      { key: 'API_KEY', secret: false, uses: requests.map(({ id }) => ({ id, value: '<<API_KEY>>' })) },
+      { key: 'BASE_URL', secret: false, uses: requests.map(({ id }) => ({ id, value: 'https://default.example.test' })) },
     ]));
     const saved = await publishedDocsService.savePublication(user.uid, input);
-    expect(saved.variableSettings?.map(({ key }) => key)).toEqual(['BASE_URL', 'INTERNAL']);
+    expect(saved.variableSettings?.map(({ key }) => key)).toEqual(['BASE_URL', 'INTERNAL', 'API_KEY']);
     const row = { ...existingSnapshot, ...mockPrisma.publishedDocs.create.mock.calls[0][0].data } as DBPublishedDocs;
     mockPrisma.publishedDocs.findUnique.mockResolvedValue(row);
+    mockPrisma.publicationRevision.findFirst.mockResolvedValue({
+      ...mockPrisma.publicationRevision.create.mock.calls.at(-1)![0].data, createdOn: currentTime,
+    });
     mockPrisma.publishedDocs.findMany.mockResolvedValue([row]);
     mockPrisma.userEnvironment.findUnique.mockClear();
     const opened = await publishedDocsService.publicationDetails(user.uid, row.id);
     expect(opened.variableSettings).toEqual(saved.variableSettings);
-    expect(opened.variables).toEqual(expect.arrayContaining([
-      { key: 'API_KEY', secret: true, uses: requests.map(({ id }) => ({ id })) },
-      { key: 'BASE_URL', secret: false, uses: requests.map(({ id }) => ({ id, value: 'https://staging.example.test' })) },
-    ]));
+    expect(opened.variableSettings).toEqual([
+      { key: 'BASE_URL', value: 'https://public.example.test' },
+      { key: 'INTERNAL', value: '<<INTERNAL>>' },
+      { key: 'API_KEY', value: 'explicit-public-example' },
+    ]);
     expect(mockPrisma.userEnvironment.findUnique).not.toHaveBeenCalled();
-    const first = await publishedDocsService.publishedSection(row.slug, row.version, 'single');
-    const second = await publishedDocsService.publishedSection(row.slug, row.version, 'sibling');
-    expect(first).toMatchObject({ right: { variableOverrides: [
-      { key: 'BASE_URL', value: 'https://one.example.test' }, { key: 'INTERNAL', value: null },
-    ] } });
-    expect(second).toMatchObject({ right: { variableOverrides: [
-      { key: 'BASE_URL', value: 'https://public.example.test' }, { key: 'INTERNAL', value: null },
-    ] } });
-    const full = await publishedDocsService.getPublishedDocBySlugPublic(row.slug, row.version);
-    const outline = await publishedDocsService.publishedOutline(row.slug, row.version);
+    const first = await publishedDocsService.publishedSection(row.slug, 'latest', 'single');
+    const second = await publishedDocsService.publishedSection(row.slug, 'latest', 'sibling');
+    for (const section of [first, second]) {
+      expect(section).toMatchObject({ right: {
+        request: { endpoint: 'https://public.example.test/<<INTERNAL>>', headers: [{ key: 'Authorization', value: 'explicit-public-example' }] },
+      } });
+    }
+    const full = await publishedDocsService.publicJSON(row.slug, 'latest');
+    const outline = await publishedDocsService.publishedOutline(row.slug, 'latest');
     const output = JSON.stringify([first, second, full, outline]);
-    for (const hidden of ['private-request-value', 'private-folder-value', 'unused-draft-value', 'must-not-publish', 'https://staging.example.test'])
+    for (const hidden of ['private-request-value', 'private-folder-value', 'unused-draft-value', 'private default', 'private override', 'https://staging.example.test'])
       expect(output).not.toContain(hidden);
     mockPrisma.publishedDocs.updateMany.mockResolvedValueOnce({ count: 1 });
+    // 模拟数据库回读上次发布的完整版本，确保无变化的刷新不会重复生成历史。
+    const last = mockPrisma.publicationRevision.create.mock.calls.at(-1)![0].data;
+    mockPrisma.publicationRevision.findFirst.mockResolvedValueOnce({ ...last, createdOn: currentTime });
     await expect(publishedDocsService.refreshPublicationSnapshot(user.uid, row.id)).resolves.toMatchObject({ changed: false });
     expect(mockPrisma.publishedDocs.updateMany.mock.calls[0][0].data).toMatchObject({
       metadata: { variableSettings: saved.variableSettings },
@@ -1471,10 +836,12 @@ describe('scoped documentation publication', () => {
         requests: [{ id: 'single', name: 'Standalone', method: 'POST', body: { important: 'full body' } }],
       }],
     };
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
-      ...existingSnapshot, documentTree,
+    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(existingSnapshot);
+    const publication = projectSnapshot(documentTree.name, documentTree, null, [], []);
+    mockPrisma.publicationRevision.findFirst.mockResolvedValue({
+      publicSnapshot: publication.snapshot, publicHash: publication.hash, createdOn: currentTime,
     });
-    const result = await publishedDocsService.publishedOutline(existingSnapshot.slug, existingSnapshot.version);
+    const result = await publishedDocsService.publishedOutline(existingSnapshot.slug, 'latest');
     expect(result).toMatchObject({ _tag: 'Right', right: {
       overview: { id: other.id, name: 'Public API' },
       directory: { id: other.id, requests: [{ id: 'single', name: 'Standalone', method: 'POST' }] },
@@ -1483,388 +850,50 @@ describe('scoped documentation publication', () => {
     expect(mockPrisma.publishedDocs.findMany).not.toHaveBeenCalled();
   });
 
+  test('最新和历史 JSON 仅折叠唯一的顶层集合，保留子目录、继承字段和版本元数据', async () => {
+    const hash = '0123456789abcdef01234567';
+    const snapshot = {
+      id: 'publication-root', name: 'Public API', requests: [],
+      folders: [{ ...source, description: 'Overview', headers: [{ key: 'X-Parent', value: '1' }] }],
+      title: 'Public API', environmentName: 'Mock',
+      environmentVariables: [{ key: 'BASE' }],
+    };
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue({
+      ...existingSnapshot,
+      metadata: { scopedRequestCount: 2, publicationOptions: { shareHistory: true, channelIDs: [] } },
+    });
+    mockPrisma.publicationRevision.findFirst.mockResolvedValue({
+      publicSnapshot: snapshot, publicHash: hash, createdOn: currentTime,
+    });
+    mockPrisma.publicationRevision.groupBy.mockResolvedValue([{ publicHash: hash }]);
+    for (const version of ['latest', hash]) {
+      const json = JSON.parse(await publishedDocsService.publicJSONText('a', version));
+      expect(json).toEqual({
+        ...snapshot, ...snapshot.folders[0], name: snapshot.title,
+        hash, updatedOn: currentTime.toISOString(),
+      });
+    }
+    expect(snapshot.folders[0].name).toBe(source.name);
+  });
+
   test('returns just the requested published section and its ancestor properties', async () => {
     const request = { id: 'public', name: 'Published request', method: 'GET', description: 'Public detail' };
     const folder = { ...other, data: '{"description":"Overview"}', requests: [request] };
     const documentTree = { id: 'publication-root', name: 'Public API', folders: [folder], requests: [] };
-    mockPrisma.publishedDocs.findUnique.mockResolvedValue({ ...existingSnapshot, documentTree, environmentVariables: environment.variables });
-    const result = await publishedDocsService.publishedSection(existingSnapshot.slug, existingSnapshot.version, request.id);
+    mockPrisma.publishedDocs.findUnique.mockResolvedValue(existingSnapshot);
+    const publication = projectSnapshot(documentTree.name, documentTree, null, environment.variables, []);
+    mockPrisma.publicationRevision.findFirst.mockResolvedValue({
+      publicSnapshot: publication.snapshot, publicHash: publication.hash, createdOn: currentTime,
+    });
+    const result = await publishedDocsService.publishedSection(existingSnapshot.slug, 'latest', request.id);
     expect(result).toMatchObject({ _tag: 'Right', right: {
       type: 'request', request,
       ancestors: [{ id: folder.id, name: 'Public API', data: folder.data }],
       environmentVariables: publishedEnvironment.environmentVariables,
     } });
-    expect(await publishedDocsService.publishedSection(existingSnapshot.slug, existingSnapshot.version, 'private-request'))
+    expect(await publishedDocsService.publishedSection(existingSnapshot.slug, 'latest', 'private-request'))
       .toEqualLeft(PUBLISHED_DOCS_NOT_FOUND);
     expect(mockUserCollectionService.exportUserCollectionToJSONObject).not.toHaveBeenCalled();
-  });
-});
-
-describe('createPublishedDoc - environment support', () => {
-  const createArgs: CreatePublishedDocsArgs = {
-    title: 'New API Documentation',
-    version: '1.0.0',
-    autoSync: true,
-    workspaceType: WorkspaceType.USER,
-    workspaceID: user.uid,
-    collectionID: 'collection_1',
-    metadata: '{}',
-  };
-
-  test('should create published doc with environment for user workspace', async () => {
-    const envData = {
-      id: 'env_1',
-      userUid: user.uid,
-      name: 'Production',
-      variables: [{ key: 'BASE_URL', value: 'https://api.example.com' }],
-      isGlobal: false,
-    };
-
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(envData as any);
-    mockPrisma.publishedDocs.create.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      environmentID: 'env_1',
-      environmentName: 'Production',
-      environmentVariables: envData.variables,
-    });
-
-    const result = await publishedDocsService.createPublishedDoc(
-      { ...createArgs, environmentID: 'env_1' },
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    expect(mockPrisma.publishedDocs.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          environmentID: 'env_1',
-          environmentName: 'Production',
-          environmentVariables: envData.variables,
-        }),
-      }),
-    );
-  });
-
-  void 0;
-
-  test('should return error when user environment ID is invalid', async () => {
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(null);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      { ...createArgs, environmentID: 'invalid_env' },
-      user,
-    );
-
-    expect(result).toEqualLeft(USER_ENVIRONMENT_NOT_FOUND);
-  });
-
-  void 0;
-
-  test('should create published doc without environment when environmentID is not provided', async () => {
-    mockPrisma.userCollection.findUnique.mockResolvedValueOnce({
-      id: 'collection_1',
-      userUid: user.uid,
-    } as any);
-    mockPrisma.publishedDocs.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.publishedDocs.create.mockResolvedValueOnce(userPublishedDoc);
-
-    const result = await publishedDocsService.createPublishedDoc(
-      createArgs,
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    expect(mockPrisma.publishedDocs.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          environmentID: null,
-          environmentName: null,
-          environmentVariables: null,
-        }),
-      }),
-    );
-  });
-});
-
-describe('updatePublishedDoc - environment support', () => {
-  test('should update published doc with new environment', async () => {
-    const envData = {
-      id: 'env_2',
-      userUid: user.uid,
-      name: 'Staging',
-      variables: [{ key: 'API_URL', value: 'https://staging.example.com' }],
-      isGlobal: false,
-    };
-
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(envData as any);
-    mockPrisma.publishedDocs.update.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      environmentID: 'env_2',
-      environmentName: 'Staging',
-      environmentVariables: envData.variables,
-    });
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      userPublishedDoc.id,
-      { environmentID: 'env_2' },
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.environmentName).toBe('Staging');
-      expect(result.right.environmentVariables).toBe(
-        JSON.stringify(envData.variables),
-      );
-    }
-  });
-
-  test('should remove environment when environmentID is set to null', async () => {
-    const docWithEnv = {
-      ...userPublishedDoc,
-      environmentID: 'env_1',
-      environmentName: 'Production',
-      environmentVariables: [
-        { key: 'BASE_URL', value: 'https://api.example.com' },
-      ],
-    };
-
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(docWithEnv);
-    mockPrisma.publishedDocs.update.mockResolvedValueOnce({
-      ...docWithEnv,
-      environmentID: null,
-      environmentName: null,
-      environmentVariables: null,
-    });
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      docWithEnv.id,
-      { environmentID: null },
-      user,
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    expect(mockPrisma.publishedDocs.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          environmentID: null,
-          environmentName: null,
-          environmentVariables: null,
-        }),
-      }),
-    );
-  });
-
-  test('should return error when updating with invalid environment ID', async () => {
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(null);
-
-    const result = await publishedDocsService.updatePublishedDoc(
-      userPublishedDoc.id,
-      { environmentID: 'invalid_env' },
-      user,
-    );
-
-    expect(result).toEqualLeft(USER_ENVIRONMENT_NOT_FOUND);
-  });
-
-  test('should not change environment when environmentID is not provided in update args', async () => {
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-    mockPrisma.publishedDocs.update.mockResolvedValueOnce(userPublishedDoc);
-
-    await publishedDocsService.updatePublishedDoc(
-      userPublishedDoc.id,
-      { title: 'Updated Title' },
-      user,
-    );
-
-    expect(mockPrisma.publishedDocs.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          environmentID: undefined,
-          environmentName: undefined,
-          environmentVariables: undefined,
-        }),
-      }),
-    );
-  });
-
-  void 0;
-});
-
-describe('getPublishedDocBySlugPublic - environment support', () => {
-  test('should re-fetch environment when autoSync is true and environmentID is set', async () => {
-    const collectionData = {
-      id: 'collection_1',
-      name: 'Test Collection',
-      folders: [],
-      requests: [],
-    };
-    const envData = {
-      id: 'env_1',
-      userUid: user.uid,
-      name: 'Updated Env Name',
-      variables: [{ key: 'BASE_URL', value: 'https://updated.example.com' }],
-      isGlobal: false,
-    };
-    const docWithEnv = {
-      ...userPublishedDoc,
-      autoSync: true,
-      environmentID: 'env_1',
-      environmentName: 'Old Env Name',
-      environmentVariables: [
-        { key: 'BASE_URL', value: 'https://old.example.com' },
-      ],
-    };
-
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      docWithEnv,
-    ] as any);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(docWithEnv);
-    mockUserCollectionService.exportUserCollectionToJSONObject.mockResolvedValueOnce(
-      E.right(collectionData as any),
-    );
-    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(envData as any);
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'slug-collection-1',
-      '1.0.0',
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.environmentName).toBe('Updated Env Name');
-      expect(result.right.environmentVariables).toBe(
-        JSON.stringify(envData.variables),
-      );
-    }
-  });
-
-  test('should not re-fetch environment when autoSync is false', async () => {
-    const docWithEnv = {
-      ...userPublishedDoc,
-      autoSync: false,
-      environmentID: 'env_1',
-      environmentName: 'Production',
-      environmentVariables: [
-        { key: 'BASE_URL', value: 'https://api.example.com' },
-      ],
-    };
-
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      docWithEnv,
-    ] as any);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(docWithEnv);
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'slug-collection-1',
-      '1.0.0',
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.environmentName).toBe('Production');
-      expect(result.right.environmentVariables).toBe(
-        JSON.stringify(docWithEnv.environmentVariables),
-      );
-    }
-    // Should not attempt to fetch environment
-    expect(mockPrisma.userEnvironment.findFirst).not.toHaveBeenCalled();
-    expect(mockPrisma.teamEnvironment.findFirst).not.toHaveBeenCalled();
-  });
-
-  test('should not re-fetch environment when autoSync is true but no environmentID', async () => {
-    const collectionData = {
-      id: 'collection_1',
-      name: 'Test Collection',
-      folders: [],
-      requests: [],
-    };
-
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      userPublishedDoc,
-    ] as any);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-    mockUserCollectionService.exportUserCollectionToJSONObject.mockResolvedValueOnce(
-      E.right(collectionData as any),
-    );
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'slug-collection-1',
-      '1.0.0',
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    expect(mockPrisma.userEnvironment.findFirst).not.toHaveBeenCalled();
-    expect(mockPrisma.teamEnvironment.findFirst).not.toHaveBeenCalled();
-  });
-
-  test('should return error when re-fetch of environment fails', async () => {
-    const collectionData = {
-      id: 'collection_1',
-      name: 'Test Collection',
-      folders: [],
-      requests: [],
-    };
-    const docWithEnv = {
-      ...userPublishedDoc,
-      autoSync: true,
-      environmentID: 'env_deleted',
-      environmentName: 'Deleted Env',
-      environmentVariables: [{ key: 'OLD', value: 'data' }],
-    };
-
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      docWithEnv,
-    ] as any);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(docWithEnv);
-    mockUserCollectionService.exportUserCollectionToJSONObject.mockResolvedValueOnce(
-      E.right(collectionData as any),
-    );
-    // Environment not found — fetchEnvironment returns Left
-    mockPrisma.userEnvironment.findUnique.mockResolvedValueOnce(null);
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'slug-collection-1',
-      '1.0.0',
-    );
-
-    expect(result).toEqualLeft(USER_ENVIRONMENT_NOT_FOUND);
-  });
-
-  test('should return null environment fields when no environment is associated', async () => {
-    const storedDocTree = { folders: [], requests: [] };
-
-    mockPrisma.publishedDocs.findMany.mockResolvedValueOnce([
-      userPublishedDoc,
-    ] as any);
-    mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce({
-      ...userPublishedDoc,
-      autoSync: false,
-      documentTree: storedDocTree,
-    });
-
-    const result = await publishedDocsService.getPublishedDocBySlugPublic(
-      'slug-collection-1',
-      '1.0.0',
-    );
-
-    expect(E.isRight(result)).toBe(true);
-    if (E.isRight(result)) {
-      expect(result.right.environmentName).toBeNull();
-      expect(result.right.environmentVariables).toBeNull();
-    }
   });
 });
 

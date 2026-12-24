@@ -424,7 +424,7 @@ export class WorkbenchDataSyncService {
             if (Array.isArray(meta.variables))
               meta.variables = meta.variables.map((v: any) => ({
                 ...v,
-                initialValue: v.secret ? '' : v.initialValue,
+                secret: false,
                 currentValue: '',
               }));
             const last = await tx.userCollection.aggregate({
@@ -557,7 +557,7 @@ export class WorkbenchDataSyncService {
               throw new ConflictException('环境 ID 已被其他工作区使用');
             const variables = e.data.variables.map((v: any) => ({
               ...v,
-              initialValue: v.secret ? '' : v.initialValue,
+              secret: false,
               currentValue: '',
             }));
             const saved = await tx.userEnvironment.upsert({

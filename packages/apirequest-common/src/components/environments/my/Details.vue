@@ -24,7 +24,7 @@
           >
             {{ t("environment.nested_overflow") }}
           </div>
-          <HoppSmartTabs v-model="selectedEnvOption" render-inactive-tabs>
+          <HoppSmartTabs model-value="variables">
             <template #actions>
               <div class="flex flex-1 items-center justify-between">
                 <HoppButtonSecondary
@@ -96,17 +96,14 @@
             </template>
 
             <HoppSmartTab
-              v-for="tab in tabsData"
-              :id="tab.id"
-              :key="tab.id"
-              :label="tab.label"
+              id="variables" :label="t('environment.variables')"
             >
               <div class="divide-y divide-dividerLight">
                 <HoppSmartPlaceholder
-                  v-if="tab.variables.length === 0"
+                  v-if="vars.length === 0"
                   :src="`/images/states/${colorMode.value}/blockchain.svg`"
-                  :alt="tab.emptyStateLabel"
-                  :text="tab.emptyStateLabel"
+                  :alt="t('empty.environments')"
+                  :text="t('empty.environments')"
                 >
                   <template #body>
                     <HoppButtonSecondary
@@ -135,8 +132,8 @@
                     <span class="w-9 shrink-0" />
                   </div>
                   <div
-                    v-for="({ id, env }, index) in tab.variables"
-                    :key="`${tab.id}-${id}-${index}`"
+                    v-for="({ id, env }, index) in vars"
+                    :key="`${id}-${index}`"
                     class="grid grid-cols-[repeat(3,minmax(0,1fr))_2.25rem] divide-x divide-dividerLight"
                   >
                     <input
@@ -156,7 +153,6 @@
                         :envs="liveEnvs"
                         :name="'initialValue' + index"
                         :aria-label="t('ui_detail.initial_value')"
-                        :secret="tab.isSecret"
                         :select-text-on-mount="
                           env.key ? env.key === editingVariableName : false
                         "
@@ -181,7 +177,6 @@
                         :envs="liveEnvs"
                         :name="'currentValue' + index"
                         :aria-label="t('ui_detail.current_value')"
-                        :secret="tab.isSecret"
                         :select-text-on-mount="
                           env.key ? env.key === editingVariableName : false
                         "
@@ -251,7 +246,7 @@ import * as A from "fp-ts/Array"
 import * as E from "fp-ts/Either"
 import * as O from "fp-ts/Option"
 import { flow, pipe } from "fp-ts/function"
-import { ComputedRef, computed, ref, watch } from "vue"
+import { computed, ref, watch } from "vue"
 import { stripClientLocalValuesForWire } from "~/helpers/clientLocalVariables"
 import { uniqueID } from "~/helpers/utils/uniqueID"
 import {
@@ -267,7 +262,6 @@ import {
 } from "~/newstore/environments"
 import { platform } from "~/platform"
 import { CurrentValueService } from "~/services/current-environment-value.service"
-import { SecretEnvironmentService } from "~/services/secret-environment.service"
 import IconDone from "~icons/lucide/check"
 import IconPlus from "~icons/lucide/plus"
 import IconTrash from "~icons/lucide/trash"
@@ -292,7 +286,6 @@ const props = withDefaults(
     action: "edit" | "new"
     editingEnvironmentIndex?: number | "Global" | null
     editingVariableName?: string | null
-    isSecretOptionSelected?: boolean
     envVars?: () => Environment["variables"]
   }>(),
   {
@@ -300,7 +293,6 @@ const props = withDefaults(
     action: "edit",
     editingEnvironmentIndex: null,
     editingVariableName: null,
-    isSecretOptionSelected: false,
     envVars: () => [],
   }
 )
@@ -310,33 +302,6 @@ const emit = defineEmits<{
 }>()
 
 const idTicker = ref(0)
-
-const tabsData: ComputedRef<
-  {
-    id: string
-    label: string
-    emptyStateLabel: string
-    isSecret: boolean
-    variables: EnvironmentVariable[]
-  }[]
-> = computed(() => {
-  return [
-    {
-      id: "variables",
-      label: t("environment.variables"),
-      emptyStateLabel: t("empty.environments"),
-      isSecret: false,
-      variables: nonSecretVars.value,
-    },
-    {
-      id: "secret",
-      label: t("environment.secrets"),
-      emptyStateLabel: t("empty.secret_environments"),
-      isSecret: true,
-      variables: secretVars.value,
-    },
-  ]
-})
 
 const options = ref<TippyComponent | null>(null)
 const tippyActions = ref<HTMLDivElement | null>(null)
@@ -359,22 +324,7 @@ const vars = ref<EnvironmentVariable[]>([
   },
 ])
 
-const secretEnvironmentService = useService(SecretEnvironmentService)
 const currentEnvironmentValueService = useService(CurrentValueService)
-
-const secretVars = computed(() =>
-  pipe(
-    vars.value,
-    A.filter((e) => e.env.secret)
-  )
-)
-
-const nonSecretVars = computed(() =>
-  pipe(
-    vars.value,
-    A.filter((e) => !e.env.secret)
-  )
-)
 
 const clearIcon = refAutoReset<typeof IconTrash2 | typeof IconDone>(
   IconTrash2,
@@ -385,10 +335,6 @@ const globalEnv = useReadonlyStream(globalEnv$, {
 
   variables: [],
 } as GlobalEnvironment)
-
-type SelectedEnv = "variables" | "secret"
-
-const selectedEnvOption = ref<SelectedEnv>("variables")
 
 const workingEnv = computed(() => {
   if (props.editingEnvironmentIndex === "Global") {
@@ -457,34 +403,11 @@ const workingEnvID = computed(() => {
   return uniqueID()
 })
 
-const getCurrentValue = (id: string | "Global", varIndex: number) => {
-  const env = workingEnv.value?.variables[varIndex]
-  if (env?.secret) {
-    return secretEnvironmentService.getSecretEnvironmentVariable(id, varIndex)
-      ?.value
-  }
-  return currentEnvironmentValueService.getEnvironmentVariable(id, varIndex)
-    ?.currentValue
-}
-
-const getInitialValue = (id: string | "Global", varIndex: number) => {
-  const env = workingEnv.value?.variables[varIndex]
-  if (env?.secret) {
-    return secretEnvironmentService.getSecretEnvironmentVariable(id, varIndex)
-      ?.initialValue
-  }
-  return env?.initialValue
-}
-
 watch(
   () => props.show,
   (show) => {
     if (show) {
       editingName.value = workingEnv.value?.name ?? null
-      selectedEnvOption.value = props.isSecretOptionSelected
-        ? "secret"
-        : "variables"
-
       if (props.editingEnvironmentIndex !== "Global") {
         editingID.value = workingEnvID.value
       }
@@ -494,21 +417,12 @@ watch(
           id: idTicker.value++,
           env: {
             key: e.key,
-            currentValue:
-              getCurrentValue(
-                props.editingEnvironmentIndex === "Global"
-                  ? "Global"
-                  : workingEnvID.value,
-                index
-              ) ?? e.currentValue,
-            initialValue:
-              getInitialValue(
-                props.editingEnvironmentIndex === "Global"
-                  ? "Global"
-                  : workingEnvID.value,
-                index
-              ) ?? e.initialValue,
-            secret: e.secret,
+            currentValue: currentEnvironmentValueService.getEnvironmentVariable(
+              props.editingEnvironmentIndex === "Global" ? "Global" : workingEnvID.value,
+              index
+            )?.currentValue ?? e.currentValue,
+            initialValue: e.initialValue,
+            secret: false,
           },
         }))
       )
@@ -518,10 +432,7 @@ watch(
 )
 
 const clearContent = () => {
-  vars.value = vars.value.filter((e) =>
-    selectedEnvOption.value === "secret" ? !e.env.secret : e.env.secret
-  )
-
+  vars.value = []
   clearIcon.value = IconDone
   toast.success(`${t("state.cleared")}`)
 }
@@ -533,7 +444,7 @@ const addEnvironmentVariable = () => {
       key: "",
       currentValue: "",
       initialValue: "",
-      secret: selectedEnvOption.value === "secret",
+      secret: false,
     },
   })
 }
@@ -566,50 +477,17 @@ const saveEnvironment = () => {
     )
   )
 
-  const secretVariables = pipe(
-    filteredVariables,
-    A.filterMapWithIndex((i, e) =>
-      e.secret
-        ? O.some({
-            key: e.key,
-            value: e.currentValue,
-            varIndex: i,
-            initialValue: e.initialValue,
-          })
-        : O.none
-    )
-  )
-
-  const nonSecretVariables = pipe(
-    filteredVariables,
-    A.filterMapWithIndex((i, e) =>
-      !e.secret
-        ? O.some({
-            key: e.key,
-            currentValue: e.currentValue,
-            varIndex: i,
-            isSecret: e.secret ?? false,
-          })
-        : O.none
-    )
-  )
-
-  // Always write to both stores (even when an array is empty) so a save
-  // that removes secrets/non-secrets clears the prior entries instead of
-  // leaving stale values keyed by old `varIndex` slots — `addSecretEnvironment`
-  // / `addEnvironment` are `Map.set` replacements, not merges.
-  if (editingID.value) {
-    secretEnvironmentService.addSecretEnvironment(
-      editingID.value,
-      secretVariables
-    )
+  const storeID = props.editingEnvironmentIndex === "Global" ? "Global" : editingID.value
+  if (storeID) {
     currentEnvironmentValueService.addEnvironment(
-      editingID.value,
-      nonSecretVariables
+      storeID,
+      filteredVariables.map((variable, varIndex) => ({
+        key: variable.key,
+        currentValue: variable.currentValue,
+        varIndex,
+        isSecret: false,
+      }))
     )
-  } else if (props.editingEnvironmentIndex === "Global") {
-    secretEnvironmentService.addSecretEnvironment("Global", secretVariables)
-    currentEnvironmentValueService.addEnvironment("Global", nonSecretVariables)
   }
 
   const variables = stripClientLocalValuesForWire(filteredVariables)
@@ -666,7 +544,6 @@ const saveEnvironment = () => {
 
 const hideModal = () => {
   editingName.value = null
-  selectedEnvOption.value = "variables"
   emit("hide-modal")
 }
 </script>

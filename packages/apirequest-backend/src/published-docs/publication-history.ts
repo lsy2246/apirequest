@@ -1,9 +1,7 @@
+import type { PublicVersion } from './public-snapshot';
 import {
   publicationDisplayRoot,
   publicationID,
-  publicationVariables,
-  publicationVariableOverrides,
-  readPublicationVariableSettings,
   readPublicationOptions,
   revisionSummary,
   type RevisionContent,
@@ -19,7 +17,6 @@ import {
   PublicationRevision,
 } from 'src/generated/prisma/client';
 import { CollectionFolder } from 'src/types/CollectionFolder';
-import { publishedRequestWithoutVariableValues } from './published-docs-content';
 
 export function historyOptions(metadata: unknown) {
   return readPublicationOptions(
@@ -43,36 +40,12 @@ function stable(value: unknown): string {
   );
 }
 
-type Snapshot = Pick<
-  PublishedDocs,
-  | 'title'
-  | 'environmentName'
-  | 'metadata'
-  | 'documentTree'
-  | 'environmentVariables'
->;
+type Snapshot = Pick<PublishedDocs, 'environmentName' | 'documentTree'>;
 
 export function displayContent(doc: Snapshot): RevisionContent {
   const root = publicationDisplayRoot(
     doc.documentTree as unknown as CollectionFolder,
   );
-  const settings = readPublicationVariableSettings(
-    (doc.metadata as any)?.variableSettings,
-  );
-  const variables = publicationVariables(
-    root,
-    doc.environmentVariables,
-    undefined,
-  );
-  const values = new Map<string, Map<string, string>>();
-  for (const variable of variables) {
-    if (variable.secret) continue;
-    for (const use of variable.uses) {
-      if (use.value == null) continue;
-      if (!values.has(use.id)) values.set(use.id, new Map());
-      values.get(use.id).set(variable.key, use.value);
-    }
-  }
   const result: RevisionContent = [];
   function visit(
     folder: CollectionFolder,
@@ -106,16 +79,7 @@ export function displayContent(doc: Snapshot): RevisionContent {
         : props.auth.authType;
     for (const raw of folder.requests) {
       const id = publicationID(raw);
-      const overrides = publicationVariableOverrides(settings, id);
-      const request = publishedRequestWithoutVariableValues(
-        raw,
-        new Set(overrides.map((item) => item.key)),
-      ) as Record<string, any>;
-      const substitutions = values.get(id) ?? new Map<string, string>();
-      for (const override of overrides) {
-        if (override.value === null) substitutions.delete(override.key);
-        else substitutions.set(override.key, override.value);
-      }
+      const request = raw;
       const display: Record<string, string> = {};
       const add = (name: string, value: unknown) => {
         if (
@@ -124,10 +88,7 @@ export function displayContent(doc: Snapshot): RevisionContent {
           (typeof value === 'object' && !Object.keys(value).length)
         )
           return;
-        display[name] = stable(value).replace(
-          /<<([^<>]+)>>/g,
-          (all, key) => substitutions.get(key) ?? all,
-        );
+        display[name] = stable(value);
       };
       if (path.length) display['目录'] = path.join(' / ');
       add(
@@ -138,14 +99,6 @@ export function displayContent(doc: Snapshot): RevisionContent {
       );
       if (request.description) display['说明'] = request.description;
       add('参数', request.params);
-      if (request.requestVariables?.length)
-        display['请求变量'] = stable(
-          request.requestVariables.map(({ key, value, active }) => ({
-            key,
-            value,
-            active,
-          })),
-        );
       add(
         '请求头',
         headers.concat(request.headers ?? []).map((header: any) => {
@@ -154,12 +107,7 @@ export function displayContent(doc: Snapshot): RevisionContent {
             key,
             description,
             active,
-            value:
-              /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key)$/i.test(
-                key,
-              )
-                ? '••••••'
-                : value,
+            value,
           };
         }),
       );
@@ -167,6 +115,7 @@ export function displayContent(doc: Snapshot): RevisionContent {
         request.auth?.authType === 'inherit' ? auth : request.auth?.authType;
       if (authType && authType !== 'none') display['认证方式'] = authType;
       if (request.body?.contentType) add('请求体', request.body);
+      add('字段说明', request.documentation);
       add('查询', request.query);
       add('变量', request.variables);
       add(
@@ -174,6 +123,8 @@ export function displayContent(doc: Snapshot): RevisionContent {
         Object.entries(request.responses ?? {}).map(
           ([name, response]: [string, any]) => ({
             name: response?.name ?? name,
+            description: response?.description,
+            position: response?.position,
             status: response?.status,
             code: response?.code,
             headers: response?.headers,
@@ -191,11 +142,12 @@ export function displayContent(doc: Snapshot): RevisionContent {
 }
 
 export function revisionInfo(
-  row: Omit<PublicationRevision, 'content'>,
+  row: Omit<PublicationRevision, 'content' | 'publicSnapshot'>,
   owner: boolean,
 ): RevisionInfo {
   return {
     revision: row.revision,
+    ...(row.publicHash ? { hash: row.publicHash } : {}),
     createdOn: row.createdOn.toISOString(),
     trigger: row.trigger as RevisionInfo['trigger'],
     summary: row.summary as RevisionInfo['summary'],
@@ -203,48 +155,23 @@ export function revisionInfo(
   };
 }
 
-export function baseline(doc: PublishedDocs) {
-  const content = displayContent(doc);
-  return {
-    revision: 1,
-    createdOn: doc.updatedOn,
-    trigger: 'baseline',
-    content,
-    summary: revisionSummary([], content)!,
-    deliveries: [],
-    pending: false,
-  };
-}
-
 export async function recordRevision(
   tx: Prisma.TransactionClient,
   id: string,
-  prior: PublishedDocs | undefined,
   content: RevisionContent,
   trigger: RevisionInfo['trigger'],
   options: PublicationOptions,
+  publication: PublicVersion,
 ) {
-  let last = prior
-    ? await tx.publicationRevision.findFirst({
-        where: { publicationID: id },
-        orderBy: { revision: 'desc' },
-      })
-    : undefined;
-  if (
-    !last &&
-    prior &&
-    (prior.metadata as any)?.scopedRequestCount &&
-    prior.documentTree
-  ) {
-    const initial = { ...baseline(prior), publicationID: id };
-    await tx.publicationRevision.create({ data: initial });
-    last = initial;
-  }
-  const summary = revisionSummary(
-    (last?.content ?? []) as RevisionContent,
-    content,
-  );
-  if (!summary) return { revision: last.revision, changed: false };
+  const last = trigger === 'publish' ? null : await tx.publicationRevision.findFirst({
+    where: { publicationID: id },
+    orderBy: { revision: 'desc' },
+    select: { revision: true, publicHash: true, content: true, createdOn: true },
+  });
+  if (last?.publicHash === publication.hash)
+    return { revision: last.revision, changed: false, publicHash: publication.hash, createdOn: last.createdOn };
+  const summary = revisionSummary((last?.content ?? []) as RevisionContent, content)
+    ?? { added: 0, modified: 0, moved: 0, removed: 0, documentChanged: true };
   const revision = (last?.revision ?? 0) + 1;
   const deliveries = options.channelIDs.map((channelID) => ({
     channelID,
@@ -252,10 +179,13 @@ export async function recordRevision(
     status: 'pending',
     attempts: 0,
   }));
-  await tx.publicationRevision.create({
+  const saved = await tx.publicationRevision.create({
+    select: { createdOn: true },
     data: {
       publicationID: id,
       revision,
+      publicHash: publication.hash,
+      publicSnapshot: publication.snapshot as unknown as Prisma.InputJsonValue,
       content,
       summary,
       trigger,
@@ -263,13 +193,12 @@ export async function recordRevision(
       pending: !!deliveries.length,
     },
   });
-  return { revision, changed: true };
+  return { revision, changed: true, publicHash: publication.hash, createdOn: saved.createdOn };
 }
 
 export function requireSnapshot(row: PublishedDocs | null, shared: boolean) {
   if (
     !row ||
-    row.autoSync ||
     !row.documentTree ||
     !(row.metadata as any)?.scopedRequestCount ||
     (shared && !historyOptions(row.metadata).shareHistory)

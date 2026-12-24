@@ -23,6 +23,7 @@ export type Publication = {
 }
 
 export type PublicationDetails = Publication & {
+  followFolderIDs?: string[]
   requests: (PublicationRequest & { path: string[] })[]
   environmentID?: string | null
   environmentName?: string | null
@@ -35,7 +36,6 @@ export type PublishedFolderInfo = { id?: string; name: string; data?: string }
 export type PublishedDocumentOutline = {
   id: string
   title: string
-  version: string
   updatedOn: string
   shareHistory?: boolean
   environmentName: string | null
@@ -53,10 +53,7 @@ export type PublishedSectionContent = {
 export type PublishedDocumentSection = PublishedSectionContent & {
   updatedOn: string
   environmentVariables: unknown
-  variableOverrides?: PublicationVariableOverride[]
 }
-
-export type PublicationVariableOverride = { key: string; value: string | null }
 
 type SourceRequest = {
   id?: string | null
@@ -83,6 +80,18 @@ export function publicationRoot<T extends SourceFolder>(
   name = ""
 ) {
   return { id: publicationRootID, name, folders, requests: [] }
+}
+
+// 子目录单独发布后，后续更新仍应从该目录找到原文档。选区跨目录时沿用首个根集合。
+export function publicationCollectionID(root: SourceFolder, sourceID?: string) {
+  const first = root.folders[0]
+  if (!first) throw new Error("Missing published collection")
+  let folder = root
+  while (sourceID && !folder.requests.length && folder.folders.length === 1) {
+    folder = folder.folders[0]
+    if (publicationID(folder) === sourceID) return sourceID
+  }
+  return publicationID(first)
 }
 
 export function publicationDisplayRoot<
@@ -145,28 +154,19 @@ export function selectPublicationRequests<T extends SourceFolder>(
     )
   return selected
 }
+// 只接受单个地址段，域名和 JSON 后缀由发布站管理，避免与历史路径混淆。
+export const publicationSlug = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/)
+
 export const publicationInput = z.object({
+  slug: publicationSlug.optional(),
   options: publicationOptions.optional(),
   title: z.string().trim().min(1),
   requestIDs: z.array(z.string().min(1).max(200)).min(1),
   environmentID: z.string().min(1).max(200).nullable().optional(),
-  variableSettings: z
-    .array(
-      z.object({
-        key: z.string().min(1).max(256),
-        enabled: z.boolean().optional(),
-        value: z.string().max(16384).optional(),
-        requests: z
-          .array(
-            z.object({
-              id: z.string().min(1).max(200),
-              value: z.string().max(16384),
-            })
-          )
-          .optional(),
-      })
-    )
-    .optional(),
+  variableSettings: z.array(z.object({
+    key: z.string().min(1),
+    value: z.string().min(1),
+  }).strict()).optional(),
 })
 
 export type PublicationInput = z.infer<typeof publicationInput>

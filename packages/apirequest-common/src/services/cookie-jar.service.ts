@@ -8,7 +8,7 @@ import { Store } from "~/kernel/store";
 import type { SetCookieValues } from "set-cookie-parser-es";
 
 // Cookie 随工作区持久化，原生端使用 SQLite 的独立命名空间。
-const STORE_NAMESPACE = "cookies.v1"
+const STORE_NAMESPACE = "cookies"
 
 const STORE_KEYS = {
   JAR: "jar",

@@ -129,7 +129,7 @@ const tabService = useService(WorkspaceTabsService)
 
 const currentRequest = computed(() =>
   tabService.currentActiveTab.value?.document.type === "request"
-    ? tabService.currentActiveTab.value?.document.request
+    ? tabService.currentActiveTab.value.document.debugRequest ?? tabService.currentActiveTab.value.document.request
     : null
 )
 

@@ -47,7 +47,7 @@
       @edit-request="withRequestDetails(editRequest)($event)"
       @edit-collection="editCollection"
       @edit-folder="editFolder"
-      @edit-response="withRequestDetails(editResponse)($event)"
+      @edit-response="withRequestDetails(selectResponse)($event)"
       @drop-request="dropRequest"
       @drop-collection="dropCollection"
       @display-modal-add="displayModalAdd(true)"
@@ -128,50 +128,6 @@
       @submit="updateEditingRequest"
       @hide-modal="displayModalEditRequest(false)"
     />
-    <CollectionsEditResponse
-      v-model="editingResponseName"
-      :show="showModalEditResponse"
-      :request-context="editingRequest"
-      :loading-state="modalLoadingState"
-      @submit="updateEditingResponse"
-      @hide-modal="displayModalEditResponse(false)"
-    />
-    <HoppSmartModal
-      v-if="showAddExampleModal"
-      dialog
-      :title="t('action.add_example')"
-      @close="displayModalAddExample(false)"
-    >
-      <template #body>
-        <div class="flex gap-1">
-          <HoppSmartInput
-            v-model="editingResponseName"
-            class="flex-grow"
-            placeholder=" "
-            :label="t('action.label')"
-            input-styles="floating-input !border-0"
-            styles="border border-divider rounded"
-            @submit="onAddExample"
-          />
-        </div>
-      </template>
-      <template #footer>
-        <span class="flex space-x-2">
-          <HoppButtonPrimary
-            :label="t('action.add')"
-            :loading="modalLoadingState"
-            outline
-            @click="onAddExample"
-          />
-          <HoppButtonSecondary
-            :label="t('action.cancel')"
-            outline
-            filled
-            @click="displayModalAddExample(false)"
-          />
-        </span>
-      </template>
-    </HoppSmartModal>
     <CollectionsExportFormatModal
       :show="showExportModal"
       :loading="exportLoading"
@@ -181,10 +137,10 @@
     />
     <HoppSmartConfirmModal
       :show="showConfirmModal"
-      :title="confirmModalTitle"
+      :title="confirmMessage || confirmModalTitle"
       :loading-state="modalLoadingState"
-      @hide-modal="showConfirmModal = false"
-      @resolve="resolveConfirmModal"
+      @hide-modal="displayConfirmModal(false)"
+      @resolve="resolveConfirmModal(confirmModalTitle)"
     />
 
     <CollectionsImportExport
@@ -251,10 +207,8 @@ import {
   rememberRemoteRequestFolder,
 } from "~/helpers/remote-collections"
 import { InitializationService } from "~/services/initialization.service"
-import { generateUniqueRefId, getDefaultRESTRequest, HoppCollection, HoppGQLRequest, HoppGQLRequestResponse, HoppRESTRequest, HoppRESTRequestResponse, isGQLRequest, makeCollection, makeHoppGQLResponseOriginalRequest, makeHoppRESTResponseOriginalRequest } from "@apirequest/data"
+import { generateUniqueRefId, getDefaultRESTRequest, HoppCollection, HoppGQLRequest, HoppRESTRequest, makeCollection } from "@apirequest/data"
 import { getDefaultGQLRequest } from "@apirequest/data"
-import { parse as parseGQLDocument } from "graphql"
-import type { OperationDefinitionNode } from "graphql"
 import { useService } from "dioc/vue"
 import { stripJsonSerializedModulePrefix } from "@apirequest/js-sandbox/scripting"
 import { pipe } from "fp-ts/function"
@@ -266,12 +220,12 @@ import { cloneDeep, isEqual } from "lodash-es"
 import { PropType, computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useReadonlyStream } from "~/composables/stream"
 import { defineActionHandler, invokeAction } from "~/helpers/actions"
+import { deletionImpact } from "~/helpers/request-cases/deletion"
 import { handleTokenValidation } from "~/helpers/handleTokenValidation"
 import { getFoldersByPath, resolveSaveContextOnCollectionReorder, updateInheritedPropertiesForAffectedRequests, updateSaveContextForAffectedRequests } from "~/helpers/collection/collection"
 import { getRequestsByPath, resolveSaveContextOnRequestReorder } from "~/helpers/collection/request"
 import { stripRefIdReplacer } from "~/helpers/import-export/export"
 import { hoppCollectionToOpenAPI } from "~/helpers/import-export/export/openapi"
-import { HoppTabDocument } from "~/helpers/tab/document"
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
 import { Picked } from "~/helpers/types/HoppPicked"
 import { addRESTCollection, addRESTFolder, cascadeParentCollectionForProperties, duplicateRESTCollection, editRESTCollection, editRESTFolder, editRESTRequest, moveRESTFolder, moveRESTRequest, navigateToFolderWithIndexPath, removeRESTCollection, removeRESTFolder, removeRESTRequest, restCollectionStore, restCollections$, saveRESTRequestAs, updateRESTCollectionOrder, updateRESTRequestOrder, sortRESTCollection, sortRESTFolder } from "~/newstore/collections"
@@ -289,7 +243,7 @@ import type { CollectionRunnerData } from "../http/test/RunnerModal.vue"
 import { SecretEnvironmentService } from "~/services/secret-environment.service"
 import { CurrentValueService } from "~/services/current-environment-value.service"
 import { CurrentSortValuesService } from "~/services/current-sort.service"
-import { flushLocalStoresForCollectionTree, stripCollectionTreeForStore, stripClientLocalValuesForWire } from "~/helpers/clientLocalVariables"
+import { flushLocalStoresForCollectionTree, populateLocalStoresFromVariables, stripCollectionTreeForStore, stripClientLocalValuesForWire } from "~/helpers/clientLocalVariables"
 
 const CollectionsDocumentation = defineAsyncComponent(
   () => import("./documentation/index.vue")
@@ -339,12 +293,8 @@ const editingFolderPath = ref<string | null>(null)
 const requestTypeToAdd = ref<"rest" | "gql">("rest")
 const editingRequest = ref<HoppRESTRequest | HoppGQLRequest | null>(null)
 const editingRequestName = ref("")
-const editingResponseName = ref("")
-const editingResponseOldName = ref("")
 const editingRequestIndex = ref<number | null>(null)
 const editingRequestID = ref<string | null>(null)
-const editingResponseID = ref<string | null>(null)
-const showAddExampleModal = ref(false)
 // The queued collection is held here so async export work can read it after
 // the modal closes.
 const showExportModal = ref(false)
@@ -382,21 +332,6 @@ const navigationCollections = computed(() =>
     : undefined
 )
 const initialization = useService(InitializationService)
-const setRequestTabResponses = (
-  tabRef: {
-    value: {
-      document: HoppTabDocument
-    }
-  },
-  responses: HoppRESTRequest["responses"] | HoppGQLRequest["responses"]
-) => {
-  const doc = tabRef.value.document
-  if (doc.type === "request") {
-    doc.request.responses = responses as HoppRESTRequest["responses"]
-  } else if (doc.type === "gql-request") {
-    doc.request.responses = responses as HoppGQLRequest["responses"]
-  }
-}
 // Dragging
 const draggingToRoot = ref(false)
 const collectionMoveLoading = ref<string[]>([])
@@ -544,7 +479,6 @@ const showModalAddFolder = ref(false)
 const showModalEditCollection = ref(false)
 const showModalEditFolder = ref(false)
 const showModalEditRequest = ref(false)
-const showModalEditResponse = ref(false)
 const showModalImportExport = ref(false)
 const showModalEditProperties = ref(false)
 const showModalDocumentation = ref(false)
@@ -575,10 +509,6 @@ const displayModalEditRequest = (show: boolean) => {
   showModalEditRequest.value = show
   if (!show) resetSelectedData()
 }
-const displayModalEditResponse = (show: boolean) => {
-  showModalEditResponse.value = show
-  if (!show) resetSelectedData()
-}
 const displayModalImportExport = async (
   show: boolean,
   collectionType?: string
@@ -596,14 +526,14 @@ const displayModalEditProperties = (show: boolean) => {
 }
 const displayConfirmModal = (show: boolean) => {
   showConfirmModal.value = show
-  if (!show) resetSelectedData()
+  if (!show) {
+    pendingRemoval = undefined
+    modalLoadingState.value = false
+    resetSelectedData()
+  }
 }
 const displayModalDocumentation = (show: boolean) => {
   showModalDocumentation.value = show
-  if (!show) resetSelectedData()
-}
-const displayModalAddExample = (show: boolean) => {
-  showAddExampleModal.value = show
   if (!show) resetSelectedData()
 }
 let exportGeneration = 0
@@ -896,92 +826,6 @@ const updateEditingRequest = async (newName: string) => {
     displayModalEditRequest(false)
   }
 }
-type ResponseConfigPayload = {
-  folderPath: string | undefined
-  requestIndex: string
-  request: HoppRESTRequest | HoppGQLRequest
-  responseName: string
-  responseID: string
-}
-const editResponse = (payload: ResponseConfigPayload) => {
-  const { folderPath, requestIndex, request, responseID, responseName } =
-    payload
-  editingRequest.value = request
-  editingRequestName.value = request.name ?? ""
-  editingResponseID.value = responseID
-  editingResponseName.value = request.responses[responseName]?.name ?? responseName
-  //need to store the old name for updating the response key
-  editingResponseOldName.value = responseName
-  if (collectionsType.value.type === "my-collections" && folderPath) {
-    editingFolderPath.value = folderPath
-    editingRequestIndex.value = parseInt(requestIndex)
-  } else {
-    editingRequestID.value = requestIndex
-  }
-  displayModalEditResponse(true)
-}
-const updateEditingResponse = async (newName: string) => {
-  const request = cloneDeep(editingRequest.value)
-  if (!request) return
-  const responseOldName = editingResponseOldName.value
-  if (!responseOldName) return
-  if (responseOldName !== newName) {
-    // Convert object to entries array (preserving order)
-    const entries = Object.entries(request.responses)
-    // Replace the old key with the new key in the array
-    const updatedEntries = entries.map(([key, value]) =>
-      key === responseOldName
-        ? [newName, { ...value, name: newName }]
-        : [key, value]
-    )
-    // Convert the array back into an object
-    request.responses = Object.fromEntries(updatedEntries)
-  }
-  {
-    const folderPath = editingFolderPath.value
-    const requestIndex = editingRequestIndex.value
-    if (folderPath === null || requestIndex === null) return
-    const possibleExampleActiveTab = await tabs.getLoadedTabRefWithSaveContext({
-      originLocation: "user-collection",
-      requestIndex,
-      folderPath,
-      exampleID: editingResponseID.value ?? undefined,
-    })
-    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
-      originLocation: "user-collection",
-      requestIndex,
-      folderPath,
-    })
-    editRESTRequest(folderPath, requestIndex, request)
-    if (
-      possibleExampleActiveTab &&
-      (possibleExampleActiveTab.value.document.type === "example-response" ||
-        possibleExampleActiveTab.value.document.type === "gql-example-response")
-    ) {
-      possibleExampleActiveTab.value.document.response.name = newName
-      nextTick(() => {
-        const docType = possibleExampleActiveTab.value.document.type
-        if (
-          docType !== "example-response" &&
-          docType !== "gql-example-response"
-        )
-          return
-        possibleExampleActiveTab.value.document.isDirty = false
-        possibleExampleActiveTab.value.document.saveContext = {
-          originLocation: "user-collection",
-          folderPath: folderPath,
-          requestIndex: requestIndex,
-          exampleID: editingResponseID.value!,
-        }
-      })
-    }
-    if (possibleRequestActiveTab) {
-      setRequestTabResponses(possibleRequestActiveTab, request.responses)
-    }
-    displayModalEditResponse(false)
-    toast.success(t("response.renamed"))
-  }
-}
 const duplicateRequest = async (payload: {
   folderPath: string
   request: HoppRESTRequest | HoppGQLRequest
@@ -1002,271 +846,47 @@ const duplicateRequest = async (payload: {
     toast.success(t("request.duplicated"))
   }
 }
-const duplicateResponse = async (payload: ResponseConfigPayload) => {
-  const { folderPath, requestIndex, request, responseName } = payload
-  const response = request.responses[responseName]
-  if (!response || !folderPath || !requestIndex) return
-  const newName = `${responseName} - ${t("action.duplicate")}`
-  // if the new name is already taken, show a toast and return
-  if (Object.keys(request.responses).includes(newName)) {
-    toast.error(t("response.duplicate_name_error"))
-    return
-  }
-  const newResponse = {
-    ...cloneDeep(response),
-    name: newName,
-  }
-  const updatedRequest = {
-    ...request,
-    responses: {
-      ...request.responses,
-      [newResponse.name]: newResponse,
-    },
-  }
-  {
-    const isValidToken = await handleTokenValidation()
-    if (!isValidToken) return
-    editRESTRequest(folderPath, parseInt(requestIndex), updatedRequest)
-    toast.success(t("response.duplicated"))
-    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
-      originLocation: "user-collection",
-      requestIndex: parseInt(requestIndex),
-      folderPath,
-    })
-    if (possibleRequestActiveTab) {
-      setRequestTabResponses(possibleRequestActiveTab, updatedRequest.responses)
-    }
-  }
-}
-const addExample = (payload: {
-  folderPath: string
-  request: HoppRESTRequest | HoppGQLRequest
-  requestIndex: string | number
-}) => {
-  const { folderPath, request, requestIndex } = payload
-  // Defensive check to ensure request is valid
-  if (!request || typeof request !== "object") {
-    console.error("Invalid request object:", request)
-    toast.error(t("error.invalid_request"))
-    return
-  }
-  // Additional validation for required request properties — accept either the
-  // REST endpoint or the GQL url as proof we have a real request.
-  const hasUrl = isGQLRequest(request)
-    ? !!request.url
-    : !!(request as HoppRESTRequest).endpoint
-  if (!request.name && !hasUrl) {
-    console.error("Request missing required properties:", request)
-    toast.error(t("error.invalid_request"))
-    return
-  }
-  editingRequest.value = request
-  editingRequestName.value = request.name ?? ""
-  editingResponseName.value = ""
-  editingResponseOldName.value = ""
-  if (collectionsType.value.type === "my-collections" && folderPath) {
-    editingFolderPath.value = folderPath
-    editingRequestIndex.value = parseInt(requestIndex.toString())
-  } else {
-    editingRequestID.value = requestIndex.toString()
-  }
-  displayModalAddExample(true)
-}
-const onAddExample = async () => {
-  const exampleName = editingResponseName.value.trim()
-  if (!exampleName) {
-    toast.error(t("response.invalid_name"))
-    return
-  }
-  const request = editingRequest.value
-  if (!request || !request.name) {
-    toast.error(t("error.invalid_request"))
-    return
-  }
-  // GQL examples have a parallel-but-distinct shape (GQL originalRequest,
-  // no method/params/body). Handle them via the gql-example-response tab type.
-  if (isGQLRequest(request)) {
-    await addGQLExample(request, exampleName)
-    return
-  }
-  // Check if example name already exists
-  if (request.responses && request.responses[exampleName]) {
-    toast.error(t("response.duplicate_name_error"))
-    return
-  }
-  // Create the original request from the parent request
-  const originalRequest = makeHoppRESTResponseOriginalRequest({
-    name: request.name,
-    method: request.method,
-    endpoint: request.endpoint,
-    headers: request.headers,
-    params: request.params,
-    body: request.body,
-    requestVariables: request.requestVariables,
-  })
-  // Create a new example response with default values and original request
-  const newExample: HoppRESTRequestResponse = {
-    name: exampleName,
-    code: 200,
-    status: "OK",
-    headers: [],
-    body: "",
-    originalRequest,
-  }
-  // Calculate the new example's index (will be used as exampleID)
-  const existingResponsesCount = request.responses
-    ? Object.keys(request.responses).length
-    : 0
-  const newExampleID = existingResponsesCount.toString()
-  const updatedRequest = {
-    ...request,
-    responses: {
-      ...request.responses,
-      [exampleName]: newExample,
-    },
-  }
-  {
-    const folderPath = editingFolderPath.value
-    const requestIndex = editingRequestIndex.value
-    if (folderPath === null || requestIndex === null) return
-    const isValidToken = await handleTokenValidation()
-    if (!isValidToken) return
-    editRESTRequest(folderPath, requestIndex, updatedRequest)
-    toast.success(t("response.saved"))
-    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
-      originLocation: "user-collection",
-      requestIndex,
-      folderPath,
-    })
-    // Update request tab responses if it's open
-    if (
-      possibleRequestActiveTab &&
-      possibleRequestActiveTab.value.document.type === "request"
-    ) {
-      possibleRequestActiveTab.value.document.request.responses =
-        updatedRequest.responses
-    }
-    // Close the modal first
-    displayModalAddExample(false)
-    // Open the new example in a new tab
-    tabs.createNewTab({
-      response: {
-        ...cloneDeep(newExample),
-        name: exampleName,
-      },
-      isDirty: false,
-      type: "example-response",
-      saveContext: {
-        originLocation: "user-collection",
-        folderPath: folderPath,
-        requestIndex: requestIndex,
-        exampleID: newExampleID,
-      },
-      inheritedProperties: cascadeParentCollectionForProperties(
-        folderPath,
-        "rest"
-      ),
-    })
-  }
-}
-/**
- * GQL counterpart of the REST add-example flow inside `onAddExample`. Builds a
- * `HoppGQLRequestResponse` with an empty body, persists it under the parent
- * request's `responses` map, and opens it as a new `gql-example-response` tab.
- * Persistence goes through the REST mutation in both personal and team paths
- * because unified-workspace GQL bodies live in REST collection rows.
- */
-const addGQLExample = async (request: HoppGQLRequest, exampleName: string) => {
-  if (request.responses && request.responses[exampleName]) {
-    toast.error(t("response.duplicate_name_error"))
-    return
-  }
-  const originalRequest = makeHoppGQLResponseOriginalRequest({
-    name: request.name,
-    url: request.url,
-    query: request.query,
-    variables: request.variables,
-    headers: request.headers,
-    auth: request.auth,
-  })
-  // Stamp the operation identity from the request's document (first
-  // operation — the one a run would execute) so the mock server can match
-  // this example; without stamps the matcher skips it entirely
-  let operationName: string | undefined
-  let operationType: string | undefined
+const confirmMessage = ref("")
+let previewSequence = 0
+let deletionID: string | undefined
+async function previewRemoval(kind: "collection" | "request", path: string, requestIndex?: number) {
+  const folder = navigateToFolderWithIndexPath(restCollectionStore.value.state, path.split("/").map(Number))
+  const item = requestIndex === undefined ? folder : folder?.requests[requestIndex]
+  if (!item) return
+  const id = item.id || item._ref_id
+  const sequence = ++previewSequence
+  deletionID = id
+  confirmMessage.value = ""
+  displayConfirmModal(true)
+  if (!id) return
+  modalLoadingState.value = true
   try {
-    const operation = parseGQLDocument(request.query).definitions.find(
-      (definition): definition is OperationDefinitionNode =>
-        definition.kind === "OperationDefinition"
-    )
-    if (operation) {
-      operationType = operation.operation
-      operationName = operation.name?.value
-    }
-  } catch (_e) {
-    // Unparseable document — leave the example unstamped
-  }
-  const newExample: HoppGQLRequestResponse = {
-    name: exampleName,
-    code: 200,
-    status: "OK",
-    headers: [],
-    body: "",
-    originalRequest,
-    ...(operationType ? { operationType } : {}),
-    ...(operationName ? { operationName } : {}),
-  }
-  const newExampleID = Object.keys(request.responses ?? {}).length.toString()
-  const updatedRequest: HoppGQLRequest = {
-    ...request,
-    responses: {
-      ...(request.responses ?? {}),
-      [exampleName]: newExample,
-    },
-  }
-  {
-    const folderPath = editingFolderPath.value
-    const requestIndex = editingRequestIndex.value
-    if (folderPath === null || requestIndex === null) return
-    const isValidToken = await handleTokenValidation()
-    if (!isValidToken) return
-    editRESTRequest(folderPath, requestIndex, updatedRequest)
-    toast.success(t("response.saved"))
-    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
-      originLocation: "user-collection",
-      requestIndex,
-      folderPath,
-    })
-    if (
-      possibleRequestActiveTab &&
-      possibleRequestActiveTab.value.document.type === "gql-request"
-    ) {
-      possibleRequestActiveTab.value.document.request.responses =
-        updatedRequest.responses
-    }
-    displayModalAddExample(false)
-    tabs.createNewTab({
-      response: { ...cloneDeep(newExample), name: exampleName },
-      isDirty: false,
-      type: "gql-example-response",
-      saveContext: {
-        originLocation: "user-collection",
-        folderPath,
-        requestIndex,
-        exampleID: newExampleID,
-      },
-      inheritedProperties: cascadeParentCollectionForProperties(
-        folderPath,
-        "rest"
-      ),
-    })
-    return
+    const impact = await deletionImpact({ kind, id })
+    if (sequence !== previewSequence) return
+    if (impact.cases || impact.plans)
+      confirmMessage.value = confirmModalTitle.value + " " + t("workbench_schedule.delete_impact", { ...impact })
+  } catch {
+    if (sequence !== previewSequence) return
+    displayConfirmModal(false)
+    toast.error(t("workbench_schedule.impact_failed"))
+  } finally {
+    if (sequence === previewSequence) modalLoadingState.value = false
   }
 }
+
+async function removeTarget(kind: "collection" | "request", item: {id?: string; _ref_id?: string} | null | undefined, remove: () => void) {
+  const id = item?.id || item?._ref_id
+  if (!item || id !== deletionID) throw new Error("Deletion target changed")
+  if (platform.localDesktop && id) {
+    const { useWorkbenchRequestCases } = await import("~/composables/workbenchRequestCases")
+    await useWorkbenchRequestCases().removeLocalTarget({ kind, id })
+  } else remove()
+}
+
 const removeCollection = (id: string) => {
   editingCollectionIndex.value = parseInt(id)
   confirmModalTitle.value = `${t("confirm.remove_collection")}`
-  displayConfirmModal(true)
+  void previewRemoval("collection", id)
 }
 const onRemoveCollection = async () => {
   {
@@ -1287,9 +907,8 @@ const onRemoveCollection = async () => {
     ) {
       emit("select", null)
     }
-    removeRESTCollection(
-      collectionIndex,
-      collectionToRemove ? collectionToRemove.id : undefined
+    await removeTarget("collection", collectionToRemove, () =>
+      removeRESTCollection(collectionIndex, collectionToRemove?.id)
     )
     resolveSaveContextOnCollectionReorder({
       lastIndex: collectionIndex,
@@ -1307,7 +926,7 @@ const onRemoveCollection = async () => {
 const removeFolder = (id: string) => {
   editingFolderPath.value = id
   confirmModalTitle.value = `${t("confirm.remove_folder")}`
-  displayConfirmModal(true)
+  void previewRemoval("collection", id)
 }
 const onRemoveFolder = async () => {
   {
@@ -1328,7 +947,9 @@ const onRemoveFolder = async () => {
           folderPath.split("/").map((i) => parseInt(i))
         )
       : undefined
-    removeRESTFolder(folderPath, folderToRemove ? folderToRemove.id : undefined)
+    await removeTarget("collection", folderToRemove, () =>
+      removeRESTFolder(folderPath, folderToRemove?.id)
+    )
     const parentFolder = folderPath.split("/").slice(0, -1).join("/") // remove last folder to get parent folder
     resolveSaveContextOnCollectionReorder({
       lastIndex: pathToLastIndex(folderPath),
@@ -1355,7 +976,7 @@ const removeRequest = (payload: {
     editingRequestID.value = requestIndex
   }
   confirmModalTitle.value = `${t("confirm.remove_request")}`
-  displayConfirmModal(true)
+  if (folderPath) void previewRemoval("request", folderPath, parseInt(requestIndex))
 }
 const onRemoveRequest = async () => {
   {
@@ -1377,6 +998,13 @@ const onRemoveRequest = async () => {
       folderPath,
       requestIndex,
     })
+    const requestToRemove = navigateToFolderWithIndexPath(
+      restCollectionStore.value.state,
+      folderPath.split("/").map((i) => parseInt(i))
+    )?.requests[requestIndex]
+    await removeTarget("request", requestToRemove, () =>
+      removeRESTRequest(folderPath, requestIndex, requestToRemove?.id)
+    )
     if (possibleTab) {
       const doc = possibleTab.value.document
       if (doc.type === "request") {
@@ -1391,11 +1019,6 @@ const onRemoveRequest = async () => {
         doc.inheritedProperties = undefined
       }
     }
-    const requestToRemove = navigateToFolderWithIndexPath(
-      restCollectionStore.value.state,
-      folderPath.split("/").map((i) => parseInt(i))
-    )?.requests[requestIndex]
-    removeRESTRequest(folderPath, requestIndex, requestToRemove?.id)
     // the same function is used to reorder requests since after removing, it's basically doing reorder
     resolveSaveContextOnRequestReorder({
       lastIndex: requestIndex,
@@ -1403,84 +1026,6 @@ const onRemoveRequest = async () => {
       folderPath,
       length: getRequestsByPath(myCollections.value, folderPath).length,
     })
-    toast.success(t("state.deleted"))
-    displayConfirmModal(false)
-  }
-}
-const removeResponse = (payload: ResponseConfigPayload) => {
-  const { folderPath, requestIndex, request, responseID, responseName } =
-    payload
-  if (collectionsType.value.type === "my-collections" && folderPath) {
-    editingFolderPath.value = folderPath
-    editingRequestIndex.value = parseInt(requestIndex)
-    editingResponseID.value = responseID
-    editingRequest.value = request
-    editingResponseName.value = responseName
-  } else {
-    editingRequestID.value = requestIndex
-    editingResponseID.value = payload.responseID
-    editingRequest.value = request
-    editingResponseName.value = responseName
-  }
-  confirmModalTitle.value = `${t("confirm.remove_response")}`
-  displayConfirmModal(true)
-}
-const onRemoveResponse = async () => {
-  const request = cloneDeep(editingRequest.value)
-  if (!request) return
-  const responseName = editingResponseName.value
-  const responseID = editingResponseID.value
-  delete request.responses[responseName]
-  const requestUpdated: HoppRESTRequest | HoppGQLRequest = {
-    ...request,
-  }
-  {
-    const isValidToken = await handleTokenValidation()
-    if (!isValidToken) return
-    const folderPath = editingFolderPath.value
-    const requestIndex = editingRequestIndex.value
-    if (folderPath === null || requestIndex === null) return
-    editRESTRequest(folderPath, requestIndex, requestUpdated)
-    const possibleActiveResponseTab = await tabs.getLoadedTabRefWithSaveContext({
-      originLocation: "user-collection",
-      folderPath,
-      requestIndex,
-      exampleID: responseID ?? undefined,
-    })
-    const possibleRequestActiveTab = await tabs.getLoadedTabRefWithSaveContext({
-      originLocation: "user-collection",
-      requestIndex,
-      folderPath,
-    })
-    // If there is a tab attached to this response (REST or GQL example), close
-    // it and set the active tab to the first one.
-    if (
-      possibleActiveResponseTab &&
-      (possibleActiveResponseTab.value.document.type === "example-response" ||
-        possibleActiveResponseTab.value.document.type ===
-          "gql-example-response")
-    ) {
-      const activeTabs = tabs.getActiveTabs()
-      // if the last tab is the one we are closing, we need to create a new tab
-      if (
-        activeTabs.value.length === 1 &&
-        activeTabs.value[0].id === possibleActiveResponseTab.value.id
-      ) {
-        tabs.createNewTab({
-          request: getDefaultRESTRequest(),
-          isDirty: false,
-          type: "request",
-          saveContext: undefined,
-        })
-        tabs.closeTab(possibleActiveResponseTab.value.id)
-      } else {
-        tabs.closeTab(possibleActiveResponseTab.value.id)
-        tabs.setActiveTab(activeTabs.value[0].id)
-      }
-    }
-    if (possibleRequestActiveTab) {
-      setRequestTabResponses(possibleRequestActiveTab, requestUpdated.responses)
-    }
     toast.success(t("state.deleted"))
     displayConfirmModal(false)
   }
@@ -1512,84 +1057,39 @@ const openCollectionRequest = async (selection: CollectionSelection) => {
       toast.error(error instanceof Error ? error.message : t("error.something_went_wrong"))
   }
 }
-const selectResponse = (payload: {
-  folderPath: string
-  requestIndex: string
-  responseName: string
-  request: HoppRESTRequest | HoppGQLRequest
-  responseID: string
-}) => {
-  const { folderPath, requestIndex, responseName, request, responseID } =
-    payload
-  // GQL examples have their own tab document type (`gql-example-response`)
-  // backed by a GQL-shaped response payload; route there instead of the REST
-  // `example-response` path which renders REST-only components.
-  if (isGQLRequest(request)) {
-    const gqlResponse = request.responses[responseName]
-    if (!gqlResponse) return
-    {
-      const possibleTab = tabs.getTabRefWithSaveContext({
-        originLocation: "user-collection",
-        requestIndex: parseInt(requestIndex),
-        folderPath: folderPath!,
-        exampleID: responseID,
-      })
-      if (possibleTab) {
-        tabs.setActiveTab(possibleTab.value.id)
-      } else {
-        tabs.createNewTab({
-          response: {
-            ...cloneDeep(gqlResponse),
-            name: responseName,
-          },
-          isDirty: false,
-          type: "gql-example-response",
-          saveContext: {
-            originLocation: "user-collection",
-            folderPath: folderPath!,
-            requestIndex: parseInt(requestIndex),
-            exampleID: responseID,
-          },
-          inheritedProperties: cascadeParentCollectionForProperties(
-            folderPath,
-            "rest"
-          ),
-        })
-      }
-    }
+// 目录和设计共用同一个请求标签，保留当前未保存的编辑。
+type ExampleSelection = CollectionSelection & { responseName: string }
+let pendingRemoval: ExampleSelection | undefined
+function removeResponse(payload: ExampleSelection) {
+  pendingRemoval = payload
+  confirmModalTitle.value = t("confirm.remove_response")
+  displayConfirmModal(true)
+}
+function duplicateResponse(payload: ExampleSelection) {
+  return selectResponse(payload, "copy")
+}
+function addExample(payload: CollectionSelection) {
+  return selectResponse({...payload, responseName:""}, "add")
+}
+async function selectResponse(payload: ExampleSelection, action?: "add"|"copy"|"remove") {
+  const { request, responseName } = payload
+  openCollectionTab(tabs, payload)
+  const active = tabs.currentActiveTab.value
+  if (!active) return
+  await tabs.ensureTabLoaded(active.id)
+  if (tabs.currentActiveTab.value?.id !== active.id) return
+  const doc = tabs.currentActiveTab.value.document
+  if (doc.type !== "request" && doc.type !== "gql-request") return
+  doc.requestModePreference = "design"
+  if (action === "add") {
+    doc.exampleIntent = {action}
     return
   }
-  const response = request.responses[responseName]
-  {
-    const possibleTab = tabs.getTabRefWithSaveContext({
-      originLocation: "user-collection",
-      requestIndex: parseInt(requestIndex),
-      folderPath: folderPath!,
-      exampleID: responseID,
-    })
-    if (possibleTab) {
-      tabs.setActiveTab(possibleTab.value.id)
-    } else {
-      tabs.createNewTab({
-        response: {
-          ...cloneDeep(response),
-          name: responseName,
-        },
-        isDirty: false,
-        type: "example-response",
-        saveContext: {
-          originLocation: "user-collection",
-          folderPath: folderPath!,
-          requestIndex: parseInt(requestIndex),
-          exampleID: responseID,
-        },
-        inheritedProperties: cascadeParentCollectionForProperties(
-          folderPath,
-          "rest"
-        ),
-      })
-    }
-  }
+  const sample = request.responses[responseName]
+  const key = sample?.exampleID
+    ? Object.keys(doc.request.responses).find(k => doc.request.responses[k].exampleID === sample.exampleID)
+    : responseName
+  if (key && Object.hasOwn(doc.request.responses, key)) doc.exampleIntent = action ? {action,key} : key
 }
 /**
  * Used to get the index of the request from the path
@@ -2140,6 +1640,7 @@ const editProperties = async (payload: {
             getCurrentValue(e.secret, index, storeID) ??
             e.currentValue,
           initialValue: stored?.initialValue ?? e.initialValue,
+          secret: false,
         }
       })
     )
@@ -2170,7 +1671,7 @@ const setCollectionProperties = (newCollection: {
   // We default to using collection.id but during the callback to our application, collection.id is not being preserved.
   // Since path is being preserved, we extract the collectionId from path instead
   const collectionId = collection.id ?? path.split("/").pop()
-  //setting current value and secret values to of collection variables
+  // 编辑器与同步使用同一个目录标识，避免保存后当前值丢失。
   if (collection.variables) {
     const filteredVariables = pipe(
       collection.variables,
@@ -2181,36 +1682,8 @@ const setCollectionProperties = (newCollection: {
         )
       )
     )
-    const secretVariables = pipe(
-      filteredVariables,
-      A.filterMapWithIndex((i, e) =>
-        e.secret
-          ? O.some({
-              key: e.key,
-              value: e.currentValue,
-              initialValue: e.initialValue,
-              varIndex: i,
-            })
-          : O.none
-      )
-    )
-    const nonSecretVariables = pipe(
-      filteredVariables,
-      A.filterMapWithIndex((i, e) =>
-        !e.secret
-          ? O.some({
-              key: e.key,
-              currentValue: e.currentValue,
-              varIndex: i,
-              isSecret: e.secret ?? false,
-            })
-          : O.none
-      )
-    )
-    // Mirror the read-side keying in `editProperties`.
     const storeKey = collection._ref_id ?? collectionId!
-    secretEnvironmentService.addSecretEnvironment(storeKey, secretVariables)
-    currentEnvironmentValueService.addEnvironment(storeKey, nonSecretVariables)
+    populateLocalStoresFromVariables(storeKey, filteredVariables)
     collection.variables = stripClientLocalValuesForWire(filteredVariables)
   }
   {
@@ -2298,17 +1771,23 @@ const openRequestDocumentation = ({
     collectionsType.value.type === "team-collections"
   displayModalDocumentation(true)
 }
-const resolveConfirmModal = (title: string | null) => {
-  if (title === `${t("confirm.remove_collection")}`) onRemoveCollection()
-  else if (title === `${t("confirm.remove_request")}`) onRemoveRequest()
-  else if (title === `${t("confirm.remove_folder")}`) onRemoveFolder()
-  else if (title === `${t("confirm.remove_response")}`) onRemoveResponse()
-  else {
-    console.error(
-      `Confirm modal title ${title} is not handled by the component`
-    )
+const resolveConfirmModal = async (title: string | null) => {
+  if (modalLoadingState.value) return
+  modalLoadingState.value = true
+  try {
+    if (title === t("confirm.remove_collection")) await onRemoveCollection()
+    else if (title === t("confirm.remove_request")) await onRemoveRequest()
+    else if (title === t("confirm.remove_folder")) await onRemoveFolder()
+    else if (title === t("confirm.remove_response") && pendingRemoval) {
+      const payload = pendingRemoval
+      displayConfirmModal(false)
+      await selectResponse(payload, "remove")
+    }
+  } catch {
     toast.error(t("error.something_went_wrong"))
     displayConfirmModal(false)
+  } finally {
+    modalLoadingState.value = false
   }
 }
 const resetSelectedData = () => {
@@ -2321,6 +1800,8 @@ const resetSelectedData = () => {
   editingRequestIndex.value = null
   editingRequestID.value = null
   confirmModalTitle.value = null
+  confirmMessage.value = ""
+  previewSequence++
 }
 defineActionHandler("collection.new", () => {
   displayModalAdd(true)

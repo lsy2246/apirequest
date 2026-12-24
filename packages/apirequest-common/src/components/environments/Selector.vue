@@ -1,13 +1,7 @@
 <template>
   <div
     class="flex divide-x divide-dividerLight"
-    :class="
-      isScopeSelector
-        ? ''
-        : requestMode
-          ? 'h-9 max-w-full rounded-md border border-divider'
-          : 'w-fit max-w-40 sm:max-w-60'
-    "
+    :class="isScopeSelector ? '' : 'w-fit max-w-40 sm:max-w-60'"
   >
     <tippy
       class="min-w-9 flex-1"
@@ -26,19 +20,11 @@
         class="flex h-full w-full min-w-0 items-center justify-center gap-2 px-2 text-secondary transition hover:bg-primaryLight hover:text-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
       >
         <IconGlobe
-          v-if="!requestMode"
           class="svg-icons hidden shrink-0 sm:block"
         />
         <span
           class="flex min-w-0 flex-col items-start leading-tight sm:flex-row sm:items-center sm:gap-1.5"
         >
-          <template v-if="requestMode">
-            <span
-              class="max-w-full shrink-0 truncate text-tiny text-secondaryLight sm:text-body"
-              >{{ selectorTitle }}</span
-            >
-            <span class="hidden sm:inline" aria-hidden="true">·</span>
-          </template>
           <span class="max-w-full truncate font-medium text-secondaryDark">{{
             selectionLabel
           }}</span>
@@ -78,27 +64,15 @@
             class="border border-dividerDark focus:border-primaryDark rounded"
           />
           <HoppSmartItem
-            v-if="requestMode === 'debug'"
-            :label="t('workbench.follow_global', { name: globalName })"
-            :info-icon="following ? IconCheck : undefined"
-            :active-info-icon="following"
-            @click="
-              () => {
-                followGlobal()
-                hide()
-              }
-            "
-          />
-          <HoppSmartItem
             v-if="!isScopeSelector"
             :label="t('environment.no_environment')"
             :info-icon="
-              !following && selectedEnvironmentIndex.type === 'NO_ENV_SELECTED'
+              selectedEnvironmentIndex.type === 'NO_ENV_SELECTED'
                 ? IconCheck
                 : undefined
             "
             :active-info-icon="
-              !following && selectedEnvironmentIndex.type === 'NO_ENV_SELECTED'
+              selectedEnvironmentIndex.type === 'NO_ENV_SELECTED'
             "
             @click="
               () => {
@@ -177,7 +151,7 @@
         </div>
       </template>
     </tippy>
-    <span v-if="!following" class="flex shrink-0">
+    <span class="flex shrink-0">
       <tippy
         interactive
         trigger="click"
@@ -189,7 +163,7 @@
           :title="`${t('environment.quick_peek')}`"
           :aria-label="t('environment.quick_peek')"
           :icon="IconEye"
-          :class="requestMode ? '!px-2' : 'md:!px-4'"
+          class="md:!px-4"
         />
         <template #content="{ hide }">
           <div
@@ -199,7 +173,6 @@
             tabindex="0"
             @keyup.escape="hide()"
           >
-            <template v-if="requestMode !== 'design'">
               <div
                 class="sticky top-0 flex items-center justify-between truncate rounded border border-divider bg-primary pl-4 font-semibold text-secondaryDark"
               >
@@ -257,7 +230,6 @@
                   {{ t("environment.empty_variables") }}
                 </div>
               </div>
-            </template>
             <div
               class="sticky top-0 mt-2 flex items-center justify-between truncate rounded border border-divider bg-primary pl-4 font-semibold text-secondaryDark"
               :class="{
@@ -332,12 +304,7 @@
 </template>
 
 <script lang="ts" setup>
-import type { HoppRequestDocument } from "~/helpers/tab/document"
 import type { SelectedEnvironmentIndex } from "~/newstore/environments"
-import {
-  debugEnvironmentID,
-  chooseDebugEnvironment,
-} from "~/helpers/request-environment"
 import { useColorMode } from "@composables/theming"
 import { Environment, GlobalEnvironment } from "@apirequest/data"
 import { breakpointsTailwind, useBreakpoints } from "@vueuse/core"
@@ -354,8 +321,6 @@ import {
   setSelectedEnvironmentIndex,
 } from "~/newstore/environments"
 import { CurrentValueService } from "~/services/current-environment-value.service"
-import { SecretEnvironmentService } from "~/services/secret-environment.service"
-import { maskSecretValue } from "~/helpers/utils/secretMask"
 import { WorkspaceService } from "~/services/workspace.service"
 import IconChevronDown from "~icons/lucide/chevron-down"
 import IconCheck from "~icons/lucide/check"
@@ -378,7 +343,6 @@ export type Scope =
       environment: Environment
     }
 const props = defineProps<{
-  requestDocument?: HoppRequestDocument
   isScopeSelector?: boolean
   modelValue?: Scope
 }>()
@@ -395,7 +359,6 @@ const myEnvironments = useReadonlyStream(environments$, [])
 const workspaceService = useService(WorkspaceService)
 const workspace = workspaceService.currentWorkspace
 const currentEnvironmentValueService = useService(CurrentValueService)
-const secretEnvironmentService = useService(SecretEnvironmentService)
 // Sort environments alphabetically by default and filter based on search
 const filteredAndAlphabetizedPersonalEnvs = computed(() => {
   const envs = sortPersonalEnvironmentsAlphabetically(
@@ -448,12 +411,12 @@ const isEnvActive = (id: string | number) => {
     }
   } else {
     if (selectedEnvironmentIndex.value.type === "MY_ENV") {
-      return !following.value && selectedEnv.value.index === id
+      return selectedEnv.value.index === id
     }
     return false
   }
 }
-const globalIndex = useStream<SelectedEnvironmentIndex>(
+const selectedEnvironmentIndex = useStream<SelectedEnvironmentIndex>(
   selectedEnvironmentIndex$,
   { type: "NO_ENV_SELECTED" },
   setSelectedEnvironmentIndex
@@ -461,65 +424,10 @@ const globalIndex = useStream<SelectedEnvironmentIndex>(
 function resetMenu() {
   filterText.value = ""
 }
-const requestMode = computed(() => {
-  if (!props.requestDocument) return undefined
-  const mode = props.requestDocument.requestModePreference ?? "debug"
-  return mode === "debug" || mode === "design" ? mode : undefined
-})
-const globalName = computed(() => {
-  const selection = globalIndex.value
-  return (
-    (selection.type === "MY_ENV" &&
-      myEnvironments.value[selection.index]?.name) ||
-    t("environment.no_environment")
-  )
-})
 const selectorTitle = computed(() =>
-  requestMode.value === "design"
-    ? t("workbench.design_environment")
-    : requestMode.value === "debug"
-      ? t("workbench.debug_environment")
-      : props.isScopeSelector
-        ? t("environment.select")
-        : t("workbench.global_environment")
+  props.isScopeSelector ? t("environment.select") : t("workbench.global_environment")
 )
-const following = computed(
-  () =>
-    requestMode.value === "debug" &&
-    debugEnvironmentID(props.requestDocument!.request) === undefined
-)
-function followGlobal() {
-  if (props.requestDocument)
-    chooseDebugEnvironment(props.requestDocument.request)
-}
-const selectedEnvironmentIndex = computed<SelectedEnvironmentIndex>({
-  get() {
-    const doc = props.requestDocument
-    if (!doc || !requestMode.value || following.value) return globalIndex.value
-    const id =
-      requestMode.value === "design"
-        ? doc.request.designEnvironmentID
-        : debugEnvironmentID(doc.request)
-    const index = myEnvironments.value.findIndex((env) => env.id === id)
-    return index >= 0 ? { type: "MY_ENV", index } : { type: "NO_ENV_SELECTED" }
-  },
-  set(value) {
-    const doc = props.requestDocument
-    if (!doc || !requestMode.value) {
-      globalIndex.value = value
-      return
-    }
-    const id =
-      value.type === "MY_ENV" ? myEnvironments.value[value.index].id : ""
-    if (requestMode.value === "design") doc.request.designEnvironmentID = id
-    else chooseDebugEnvironment(doc.request, id)
-  },
-})
-const selectionLabel = computed(() =>
-  following.value
-    ? t("workbench.follow_global", { name: globalName.value })
-    : selectedEnv.value.name || t("environment.no_environment")
-)
+const selectionLabel = computed(() => selectedEnv.value.name || t("environment.no_environment"))
 const selectionTitle = computed(
   () => selectorTitle.value + " · " + selectionLabel.value
 )
@@ -587,30 +495,18 @@ const envQuickPeekActions = ref<HTMLElement | null>(null)
 const globalVals = useReadonlyStream(globalEnv$, {
   variables: [],
 } as GlobalEnvironment)
-// Resolve each variable's display values. Secrets are masked by length (an
-// unset secret renders empty, not a fixed `********`) so the popover matches the
-// env tooltip and never claims a value exists when it doesn't.
 const resolveDisplayVariable = (
   variable: Environment["variables"][number],
   envID: string,
   index: number
 ) => {
-  if (variable.secret) {
-    const secretValue =
-      secretEnvironmentService.getSecretEnvironmentVariableValue(envID, index)
-    return {
-      ...variable,
-      initialValue: maskSecretValue(secretValue?.initialValue),
-      currentValue: maskSecretValue(secretValue?.value),
-    }
-  }
   return {
     ...variable,
     currentValue:
       currentEnvironmentValueService.getEnvironmentVariableValue(
         envID,
         index
-      ) ?? "",
+      ) ?? variable.currentValue ?? "",
   }
 }
 const globalEnvs = computed(() => {
@@ -621,12 +517,6 @@ const globalEnvs = computed(() => {
 const environmentVariables = computed(() => {
   if (selectedEnv.value.variables && selectedEnv.value.id) {
     const envID = selectedEnv.value.id
-    if (requestMode.value === "design")
-      return selectedEnv.value.variables.map((variable) => ({
-        ...variable,
-        initialValue: variable.secret ? "" : variable.initialValue,
-        currentValue: "—",
-      }))
     return selectedEnv.value.variables.map((variable, index) =>
       resolveDisplayVariable(variable, envID, index)
     )
