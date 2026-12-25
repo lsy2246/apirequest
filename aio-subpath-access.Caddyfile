@@ -33,6 +33,10 @@
 	handle @mcp {
 		reverse_proxy localhost:8080
 	}
+	@removedMarkdown path_regexp removedMarkdown ^/view/[a-zA-Z0-9_-]+[.]md(/[a-zA-Z0-9_-]+)?/?$
+	handle @removedMarkdown {
+		respond 404
+	}
 	@publication path_regexp publication ^/view/[a-zA-Z0-9_-]+[.]json(/[a-zA-Z0-9_-]+)?/?$
 	handle @publication {
 		reverse_proxy localhost:8080

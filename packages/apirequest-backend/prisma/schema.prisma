@@ -478,6 +478,7 @@ model PublicationRevision {
   pending       Boolean       @default(false)
   publicHash     String?
   publicSnapshot Json?
+  markdownSnapshot String?
 
   @@id([publicationID, revision])
   @@index([publicationID, publicHash])

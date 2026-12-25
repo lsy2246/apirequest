@@ -15,6 +15,7 @@ export class PublishedDocsController {
   @Get(':slug/:hash/export/json')
   @Header('Cache-Control', 'no-store')
   @Header('Content-Type', 'application/json; charset=utf-8')
+  @Header('X-Content-Type-Options', 'nosniff')
   exportJSON(@Param('slug') slug: string, @Param('hash') hash: string) {
     return this.publishedDocsService.publicJSONText(slug, hash);
   }

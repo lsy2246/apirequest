@@ -29,7 +29,8 @@ export async function setupSplitWorkspaceTabs(
     const entry = result.state.orderedDocs.find(({ tabID }) => tabID === id)
     if (!entry || entry.doc.type === "deferred") throw new Error("标签内容不可用")
     const descriptor = tabs.getTabs().find((tab) => tab.id === id)?.document
-    if (descriptor?.type === "deferred" && !descriptor.isDirty && descriptor.saveContext &&
+    // 远端标签激活后统一核对版本，不能先把目录中的旧副本写入调试草稿的比较基准。
+    if (!tabs.refreshSavedRequest && descriptor?.type === "deferred" && !descriptor.isDirty && descriptor.saveContext &&
         (entry.doc.type === "request" || entry.doc.type === "gql-request")) {
       const { restCollectionStore, navigateToFolderWithIndexPath } = await import("~/newstore/collections")
       const { indexSyncedRequests } = await import("~/helpers/local-workspace/collections")

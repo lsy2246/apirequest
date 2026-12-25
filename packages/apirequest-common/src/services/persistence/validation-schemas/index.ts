@@ -571,6 +571,7 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
             debugRequest: HoppRESTRequest.optional(),
             sentRequest: HoppRESTRequest.optional(),
             type: z.literal("request"),
+            savedRevision: z.string().optional(),
             isDirty: z.boolean(),
             saveContext: z.optional(HoppTabSaveContextSchema),
             response: z.optional(z.nullable(HoppRESTResponseSchema)),
@@ -591,6 +592,7 @@ export const WORKSPACE_TABS_STATE_SCHEMA = z
           }),
           z.object({
             type: z.literal("gql-request"),
+            savedRevision: z.string().optional(),
             request: HoppGQLRequest,
             debugRequest: HoppGQLRequest.optional(),
             sentRequest: HoppGQLRequest.optional(),

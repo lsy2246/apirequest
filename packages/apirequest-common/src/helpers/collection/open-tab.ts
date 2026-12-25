@@ -26,6 +26,8 @@ export function openCollectionTab(
   }
   const existing = tabs.getTabRefWithSaveContext(saveContext)
   if (existing) {
+    if (tabs.currentActiveTab.value?.id === existing.value.id)
+      tabs.refreshSavedRequest?.()
     tabs.setActiveTab(existing.value.id)
     return
   }

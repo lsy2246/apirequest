@@ -204,28 +204,31 @@ it('按共享开关和唯一 Hash 匹配公开快照，关闭、冲突及缺失�
     publicationRevision: { groupBy, findFirst },
   };
   const service = new PublishedDocsService(db as never, null, null);
-  const current = await service.publicJSON('demo', 'latest');
-  expect(current.hash).toMatch(/^[a-f0-9]{24}$/);
-  expect(current.requests[0].headers[0].value).toBe('private-token');
+  const current = await service.publicJSONText('demo', 'latest');
+  expect(publication.hash).toMatch(/^[a-f0-9]{24}$/);
+  expect(JSON.parse(current)).toMatchObject({
+    name: 'API', folders: [], documents: [{ id: 'orders', name: 'Orders', content: expect.stringContaining('private-token') }],
+  });
   expect(JSON.stringify(current)).not.toMatch(/private-url|private-script/);
   const prefix = '8f3a21bc';
-  expect(await service.publicJSON('demo', prefix)).toEqual(current);
+  expect(await service.publicJSONText('demo', prefix)).toEqual(current);
   expect(groupBy).not.toHaveBeenCalled();
   row.metadata.publicationOptions.shareHistory = true;
   const publicHash = prefix + '1234567890abcdef';
   groupBy.mockResolvedValue([{ publicHash }]);
-  const historical = { publicSnapshot: { ...publication.snapshot, title: 'Old' }, createdOn: new Date() };
+  const historical = { markdownSnapshot: '# Old', publicSnapshot: { ...publication.snapshot, title: 'Old', name: 'Old' }, createdOn: new Date() };
   findFirst.mockResolvedValueOnce(historical).mockResolvedValueOnce(historical);
-  const old = JSON.parse(await service.publicJSONText('demo', prefix));
-  expect(old).toMatchObject({ title: 'Old', hash: publicHash });
+  const old = await service.publicJSONText('demo', prefix);
+  expect(JSON.parse(old).name).toBe('Old');
+  expect(old).not.toContain('# Old');
   expect(await service.publishedOutline('demo', publicHash)).toMatchObject({ right: { title: 'Old' } });
   row.metadata.publicationOptions.shareHistory = false;
-  expect(JSON.parse(await service.publicJSONText('demo', prefix))).toEqual(current);
+  expect(await service.publicJSONText('demo', prefix)).toEqual(current);
   row.metadata.publicationOptions.shareHistory = true;
   findFirst.mockResolvedValueOnce(null);
-  expect(await service.publicJSON('demo', prefix)).toEqual(current);
+  expect(await service.publicJSONText('demo', prefix)).toEqual(current);
   groupBy.mockResolvedValue([{ publicHash }, { publicHash: prefix + 'a'.repeat(16) }]);
-  expect(await service.publicJSON('demo', prefix)).toEqual(current);
+  expect(await service.publicJSONText('demo', prefix)).toEqual(current);
 });
 
 it('修改地址只更新当前发布，冲突和非法地址不会覆盖其他文档', async () => {
@@ -271,7 +274,7 @@ it('相同快照复用缓存和修订，不产生重复通知', async () => {
   const service = new PublishedDocsService(db as never, null, null);
   const read = () => service.publicJSONText('demo', 'latest');
   const [a, b] = await Promise.all([read(), read()]);
-  expect(JSON.parse(a)).toMatchObject({ hash: previous.publicHash });
+  expect(JSON.parse(a).documents[0].id).toBe('orders');
   expect(b).toBe(a);
   expect(await read()).toBe(a);
   expect(db.publishedDocs.findUnique).toHaveBeenCalledTimes(1);

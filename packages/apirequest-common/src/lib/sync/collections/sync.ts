@@ -449,6 +449,13 @@ function syncRESTCollection(
 const ensureRESTPathSynced = (path: string | number | null) =>
   ensurePathSynced(path, restCollectionStore, syncRESTCollection)
 
+// 编辑器在目录分发后就解除脏标记。后台写入完成前，不能用旧的读取结果覆盖这次保存。
+const requestWrites = new Map<string, ReturnType<typeof editUserRequest>>()
+export async function waitForRequestWrite(id: string) {
+  const write = requestWrites.get(id)
+  if (write && E.isLeft(await write)) throw new Error("接口尚未保存到服务端")
+}
+
 export const storeSyncDefinition: StoreSyncDefinitionOf<
   typeof restCollectionStore
 > = {
@@ -699,7 +706,14 @@ export const storeSyncDefinition: StoreSyncDefinitionOf<
     const typed = requestNew as HoppRESTRequest | HoppGQLRequest
 
     if (request.id) {
-      editUserRequest(request.id, typed.name, JSON.stringify(typed))
+      const id = request.id
+      const write = editUserRequest(id, typed.name, JSON.stringify(typed))
+      requestWrites.set(id, write)
+      try {
+        await write
+      } finally {
+        if (requestWrites.get(id) === write) requestWrites.delete(id)
+      }
     } else {
       if (isSynced && folder.id) {
         const res = await createRESTUserRequest(

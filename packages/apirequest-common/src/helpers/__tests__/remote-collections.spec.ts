@@ -55,6 +55,27 @@ const install = () => {
 }
 
 describe("remote collection detail loading", () => {
+  it("恢复时读取真实响应头说明，不用旧目录版本或已取消的响应覆盖新详情", async () => {
+    const row = detail()
+    const headers = [{ key: "Content-Type", value: "application/json", description: "JSON 响应" }]
+    const request = { ...row.request, responses: {
+      ok: { name: "成功", code: 200, status: "OK", headers, body: "{}", originalRequest: row.request },
+    } }
+    const signal = new AbortController().signal
+    mocks.get.mockResolvedValueOnce({ data: { ...row, request, updatedOn: "v2" } })
+    const latest = await remote.readSavedRequest("one", signal)
+    expect(latest?.request.responses.ok.headers).toEqual(headers)
+    expect(latest?.revision).toBe("v2")
+    mocks.get.mockResolvedValueOnce({ data: row })
+    expect(await remote.readSavedRequest("one", signal)).toBeUndefined()
+    const cancelled = new AbortController()
+    cancelled.abort()
+    mocks.get.mockResolvedValueOnce({ data: { ...row, updatedOn: "v4" } })
+    expect(await remote.readSavedRequest("one", cancelled.signal)).toBeUndefined()
+    mocks.get.mockResolvedValueOnce({ data: { ...row, updatedOn: "v3" } })
+    expect((await remote.readSavedRequest("one", signal))?.revision).toBe("v3")
+  })
+
   it("loads titles for all folders in one index without loading request details", async () => {
     mocks.get.mockResolvedValueOnce({ status: 200, data: snapshot() })
 

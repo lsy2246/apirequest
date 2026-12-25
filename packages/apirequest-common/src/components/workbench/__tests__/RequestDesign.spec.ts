@@ -168,6 +168,46 @@ it("adds, edits, duplicates and removes expected responses in the draft", async 
   expect(request.responses["限流"].headers.length).toBe(1)
   expect(request.responses[LATEST_RESPONSE_NAME]).toBeDefined()
 })
+it("响应头说明可以保存和清空，不给其他行补字段", async () => {
+  const { el, request } = mount(true)
+  const sample = request.responses["正常结果"]
+  sample.headers = [
+    { key: "Content-Type", value: "text/event-stream" },
+    { key: "X-Trace", value: "trace" },
+  ]
+  await nextTick()
+  Array.from(el.querySelectorAll("button"))
+    .find((button) => button.textContent?.trim() === "response.headers")!
+    .click()
+  await nextTick()
+  const field = el.querySelector<HTMLInputElement>(
+    'input[aria-label="documentation.description"]'
+  )!
+  field.value = "SSE 流式响应"
+  field.dispatchEvent(new Event("input"))
+  await nextTick()
+  const saved = HoppRESTRequest.parse(request).responses["正常结果"]
+  expect(saved.headers[0].description).toBe("SSE 流式响应")
+  expect(saved.headers[1]).not.toHaveProperty("description")
+  field.value = ""
+  field.dispatchEvent(new Event("input"))
+  await nextTick()
+  expect(sample.headers[0]).not.toHaveProperty("description")
+})
+
+it("阅读时只在当前响应头有说明字段时展示说明列", async () => {
+  const { el, request } = mount(false)
+  const headers = request.responses["正常结果"].headers
+  headers.push({ key: "Content-Type", value: "text/event-stream" })
+  await nextTick()
+  expect(el.querySelectorAll("thead th")).toHaveLength(2)
+  headers.push({ key: "X-Trace", value: "trace", description: "跟踪编号" })
+  await nextTick()
+  expect(el.querySelectorAll("thead th")).toHaveLength(3)
+  expect(el.querySelectorAll("tbody td")).toHaveLength(6)
+  expect(el.querySelector("tbody")?.textContent).toContain("跟踪编号")
+})
+
 it("picks a status from the menu and keeps the numeric field editable", async () => {
   vi.stubGlobal(
     "ResizeObserver",

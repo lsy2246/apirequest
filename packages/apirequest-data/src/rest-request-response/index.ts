@@ -8,6 +8,8 @@ export const HoppRESTResponseHeaders = z.array(
   z.object({
     key: z.string(),
     value: z.string(),
+    // 仅保存作者填写的响应头说明，不为未填写的行生成发布列。
+    description: z.string().optional(),
   })
 )
 

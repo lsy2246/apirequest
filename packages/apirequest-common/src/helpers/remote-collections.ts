@@ -459,13 +459,33 @@ function parseDetail(row: Detail): Request {
   return parsed.data
 }
 
-async function readRequestDetail(id: string) {
+async function fetchRequestDetail(id: string, signal?: AbortSignal) {
   const { data } = await axios.get<Detail>(`${base()}/requests/${encodeURIComponent(id)}`, {
-    headers, adapter: "fetch", withCredentials: false,
+    signal, headers, adapter: "fetch", withCredentials: false,
   })
   if (data.id !== id) throw new Error("接口详情与请求不匹配")
-  const detail = { revision: data.updatedOn, request: parseDetail(data), collectionID: data.collectionID }
+  return { revision: data.updatedOn, request: parseDetail(data), collectionID: data.collectionID }
+}
+
+async function readRequestDetail(id: string) {
+  const detail = await fetchRequestDetail(id)
   loaded.set(id, detail)
+  return detail
+}
+
+// 标签恢复时目录可能只有标题，甚至还没展开父目录。按数据库 ID 读取，
+// 新的订阅会取消在途读取，不能让晚返回的旧数据覆盖新版本。
+export async function readSavedRequest(id: string, signal: AbortSignal) {
+  const detail = await fetchRequestDetail(id, signal)
+  if (signal.aborted) return
+  const cached = loaded.get(id)
+  if (cached && cached.revision > detail.revision) return
+  loaded.set(id, detail)
+  const row = requestIndex.get(id)
+  if (row && row.collectionID === detail.collectionID) {
+    row.updatedOn = detail.revision
+    row.title = detail.request.name
+  }
   return detail
 }
 

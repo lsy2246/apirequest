@@ -12,8 +12,8 @@ import type { CollectionFolder } from 'src/types/CollectionFolder';
 // 仅投影作者选定的设计字段。已选内容保持原文，脚本、工作区变量及自动调试记录留在工作台。
 type Field = {
   key: string;
-  value: string;
-  description: string;
+  value?: string;
+  description?: string;
   active: boolean;
 };
 
@@ -22,7 +22,11 @@ function fields(items: unknown): Field[] {
   return items
     .filter((x) => typeof x?.key === 'string' && x.key && x.active !== false)
     .map(({ key, value, description }) => ({
-      key, value: String(value ?? ''), description: String(description ?? ''), active: true,
+      key,
+      // 导出按字段是否存在选列。保留显式空字符串，不为缺失的值或说明补列。
+      ...(value !== undefined ? { value: String(value ?? '') } : {}),
+      ...(description !== undefined ? { description: String(description ?? '') } : {}),
+      active: true,
     }));
 }
 

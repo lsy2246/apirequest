@@ -197,6 +197,13 @@
             class="min-w-0 flex-1 rounded border border-divider bg-primary p-2"
             :placeholder="t('workbench.header_value')"
           />
+          <input
+            :value="header.description"
+            class="min-w-0 flex-1 rounded border border-divider bg-primary p-2"
+            :placeholder="t('documentation.description')"
+            :aria-label="t('documentation.description')"
+            @input="setHeaderDescription(header, $event)"
+          />
           <button
             type="button"
             class="p-2 text-red-500"
@@ -254,6 +261,14 @@ import IconCopy from "~icons/lucide/copy"
 import IconTrash from "~icons/lucide/trash-2"
 
 type Example = HoppRESTRequestResponse | HoppGQLRequestResponse
+
+// 发布按字段是否存在决定表头。用户清空说明后，将该行恢复为只有名称和值的状态。
+function setHeaderDescription(header: Example["headers"][number], event: Event) {
+  const value = (event.currentTarget as HTMLInputElement).value
+  if (value === "") delete header.description
+  else header.description = value
+}
+
 const props = defineProps<{ exampleIntent?: ExampleIntent; modelValue: HoppRESTRequest | HoppGQLRequest }>()
 const emit = defineEmits<{ consumed: [] }>()
 const t = useI18n()

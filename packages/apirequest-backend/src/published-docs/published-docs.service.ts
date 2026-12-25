@@ -1,4 +1,5 @@
-import { projectSnapshot, readSnapshot, snapshotTree, type PublicVersion } from './public-snapshot';
+import { exportDocumentTree } from './markdown-export';
+import { projectSnapshot, readSnapshot, snapshotTree } from './public-snapshot';
 import { LatestJSONCache } from './latest-json-cache';
 import { displayContent, historyOptions, recordRevision, requireSnapshot, revisionInfo } from './publication-history';
 import { readPublicationOptions, type PublicationOptions, type RevisionDelivery } from '@apirequest/data';
@@ -84,16 +85,6 @@ function followedFolders(metadata: JsonValue): string[] | undefined {
   return Array.isArray(ids) && ids.every(id => typeof id === 'string') ? ids as string[] : undefined;
 }
 
-function publicPayload(snapshot: PublicVersion['snapshot'], hash: string, updatedOn: Date) {
-  // 与目录页共用展示根节点。只调整导出层级，版本标识仍取自发布快照。
-  const { title, environmentName, environmentVariables, ...root } = snapshot;
-  return {
-    ...publicationDisplayRoot(root),
-    title, environmentName, environmentVariables,
-    hash, updatedOn: updatedOn.toISOString(),
-  };
-}
-
 @Injectable()
 export class PublishedDocsService {
   private readonly latestJSON = new LatestJSONCache();
@@ -103,16 +94,6 @@ export class PublishedDocsService {
     private readonly userCollectionService: UserCollectionService,
     private readonly site: SiteSettingsService,
   ) {}
-
-  private cacheRevision(
-    slug: string,
-    snapshot: PublicVersion['snapshot'],
-    result: Awaited<ReturnType<typeof recordRevision>>,
-  ) {
-    // 使用实际修订的时间和 Hash，内容未变的刷新也沿用原版本。
-    const payload = publicPayload(snapshot, result.publicHash, result.createdOn);
-    this.latestJSON.put(slug, JSON.stringify(payload));
-  }
 
   private cast(
     doc: DbPublishedDocs,
@@ -286,7 +267,7 @@ export class PublishedDocsService {
       return { row, result };
     }).catch(publicationConflict);
     if (previous && previous.slug !== row.slug) this.latestJSON.remove(previous.slug);
-    this.cacheRevision(row.slug, publication.snapshot, result);
+    if (result.changed) this.latestJSON.put(row.slug, exportDocumentTree(publication.snapshot));
     return {
       ...this.publicationSummary(row), revision: result.revision, changed: result.changed, requests, followFolderIDs,
       environmentID: row.environmentID,
@@ -335,7 +316,7 @@ export class PublishedDocsService {
       if (!updated.count) throw new ConflictException('Publication changed while refreshing');
       return recordRevision(tx, id, content, 'refresh', historyOptions(row.metadata), publication);
     });
-    this.cacheRevision(row.slug, publication.snapshot, result);
+    if (result.changed) this.latestJSON.put(row.slug, exportDocumentTree(publication.snapshot));
     return { revision: result.revision, changed: result.changed, requestCount: requestIDs.length };
   }
 
@@ -373,7 +354,7 @@ export class PublishedDocsService {
       throw new NotFoundException();
     }
     const entries = await this.prisma.publicationRevision.findMany({
-      where: { publicationID }, orderBy: { revision: 'desc' }, omit: { content: true, publicSnapshot: true },
+      where: { publicationID }, orderBy: { revision: 'desc' }, omit: { content: true, publicSnapshot: true, markdownSnapshot: true },
     });
     return {
       revisions: entries.map(entry => revisionInfo(entry, owner)),
@@ -547,14 +528,9 @@ export class PublishedDocsService {
     return { doc, snapshot, hash: latest.publicHash, updatedOn: latest.createdOn };
   }
 
-  async publicJSON(slug: string, hash: string) {
-    const v = await this.publicVersion(slug, hash);
-    return publicPayload(v.snapshot, v.hash, v.updatedOn);
-  }
-
   publicJSONText(slug: string, hash: string) {
-    const load = async () => JSON.stringify(await this.publicJSON(slug, hash));
-    // 历史版本始终实时检查分享权限和 Hash 前缀是否唯一。
+    // 历史请求始终按共享开关和哈希选取对应公开快照，不使用最新内容缓存或工作区。
+    const load = async () => exportDocumentTree((await this.publicVersion(slug, hash)).snapshot);
     return hash === 'latest' ? this.latestJSON.read(slug, load) : load();
   }
 

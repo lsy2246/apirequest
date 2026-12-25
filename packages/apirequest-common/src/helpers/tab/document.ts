@@ -198,6 +198,8 @@ export type HoppTestRunnerDocument = {
 export type ExampleIntent = string | {action:"add"} | {action:"copy"|"remove"; key:string}
 
 export type HoppRequestDocument = {
+  // 仅供标签恢复时判断服务端是否变更，不写入接口定义。
+  savedRevision?: string
   /** 打开编辑器后立即消费，只传递给当前标签。 */
   caseIntent?: string | import("@apirequest/data").RequestCase
   exampleIntent?: ExampleIntent
@@ -329,6 +331,8 @@ export type HoppSavedGQLExampleDocument = {
 }
 
 export type HoppGQLRequestDocument = {
+  // 仅供标签恢复时判断服务端是否变更，不写入接口定义。
+  savedRevision?: string
   exampleIntent?: ExampleIntent
   debugRequest?: HoppGQLRequest
   sentRequest?: HoppGQLRequest

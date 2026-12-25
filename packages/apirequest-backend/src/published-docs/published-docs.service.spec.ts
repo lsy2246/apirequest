@@ -390,10 +390,11 @@ describe('scoped documentation publication', () => {
     mockPrisma.publishedDocs.findFirst.mockClear();
     const controller = new PublishedDocsController(publishedDocsService);
     for (let i = 0; i < 2; i++) {
-      const json = await controller.exportJSON('a', 'latest');
-      expect(JSON.parse(json)).toEqual(JSON.parse(JSON.stringify({
-        ...revision.publicSnapshot, hash: revision.publicHash, updatedOn: currentTime.toISOString(),
-      })));
+      const tree = JSON.parse(await controller.exportJSON('a', 'latest'));
+      expect(tree.name).toBe(revision.publicSnapshot.name);
+      expect(tree.folders.map(f => f.id)).toEqual(revision.publicSnapshot.folders.map(f => f.id));
+      expect(tree).not.toHaveProperty('requests');
+      expect(tree).not.toHaveProperty('environmentVariables');
     }
     expect(mockPrisma.publishedDocs.findFirst).not.toHaveBeenCalled();
     expect(mockPrisma.publishedDocs.findUnique).not.toHaveBeenCalled();
@@ -409,10 +410,7 @@ describe('scoped documentation publication', () => {
     await service.refreshPublicationSnapshot(user.uid, row.id);
     const first = await service.publicJSONText(row.slug, 'latest');
     expect(first).toContain('Standalone');
-    expect(JSON.parse(first)).toMatchObject({
-      id: other.id, name: row.title, title: row.title, folders: [],
-      requests: [{ id: 'single' }], hash: expect.any(String),
-    });
+    expect(JSON.parse(first).documents[0]).toMatchObject({ id: 'single', name: 'Standalone' });
     mockUserCollectionService.exportSelectedUserCollections.mockResolvedValue([
       { ...other, requests: [{ id: 'single', name: '刷新后的接口' }] },
     ]);
@@ -526,7 +524,7 @@ describe('scoped documentation publication', () => {
     const last = mockPrisma.publicationRevision.create.mock.calls.at(-1)![0].data;
     mockPrisma.publishedDocs.findUnique.mockResolvedValue({ ...existingSnapshot, ...mockPrisma.publishedDocs.create.mock.calls[0][0].data } as DBPublishedDocs);
     mockPrisma.publicationRevision.findFirst.mockResolvedValue({ ...JSON.parse(JSON.stringify(last)), createdOn: new Date() });
-    const published = await publishedDocsService.publicJSON(existingSnapshot.slug, 'latest');
+    const published = await publishedDocsService.publicJSONText(existingSnapshot.slug, 'latest');
     expect(JSON.stringify([published, last.content])).not.toMatch(/private-|__workbench_latest|originalRequest|signature/);
     const section = await publishedDocsService.publishedSection(existingSnapshot.slug, 'latest', 'single');
     if (E.isLeft(section) || section.right.type !== 'request') throw new Error('缺少详情');
@@ -645,7 +643,7 @@ describe('scoped documentation publication', () => {
 
   test('未保存快照的发布不能在公开读取时自动导出工作区', async () => {
     mockPrisma.publishedDocs.findUnique.mockResolvedValueOnce(userPublishedDoc);
-    await expect(publishedDocsService.publicJSON(userPublishedDoc.slug, 'latest')).rejects.toThrow();
+    await expect(publishedDocsService.publicJSONText(userPublishedDoc.slug, 'latest')).rejects.toThrow();
     expect(mockUserCollectionService.exportUserCollectionToJSONObject).not.toHaveBeenCalled();
   });
 
@@ -814,7 +812,7 @@ describe('scoped documentation publication', () => {
         request: { endpoint: 'https://public.example.test/<<INTERNAL>>', headers: [{ key: 'Authorization', value: 'explicit-public-example' }] },
       } });
     }
-    const full = await publishedDocsService.publicJSON(row.slug, 'latest');
+    const full = await publishedDocsService.publicJSONText(row.slug, 'latest');
     const outline = await publishedDocsService.publishedOutline(row.slug, 'latest');
     const output = JSON.stringify([first, second, full, outline]);
     for (const hidden of ['private-request-value', 'private-folder-value', 'unused-draft-value', 'private default', 'private override', 'https://staging.example.test'])
@@ -850,7 +848,7 @@ describe('scoped documentation publication', () => {
     expect(mockPrisma.publishedDocs.findMany).not.toHaveBeenCalled();
   });
 
-  test('最新和历史 JSON 仅折叠唯一的顶层集合，保留子目录、继承字段和版本元数据', async () => {
+  test('最新和历史 JSON 保留子目录和继承请求头，Markdown 正文不含结构标记', async () => {
     const hash = '0123456789abcdef01234567';
     const snapshot = {
       id: 'publication-root', name: 'Public API', requests: [],
@@ -867,11 +865,12 @@ describe('scoped documentation publication', () => {
     });
     mockPrisma.publicationRevision.groupBy.mockResolvedValue([{ publicHash: hash }]);
     for (const version of ['latest', hash]) {
-      const json = JSON.parse(await publishedDocsService.publicJSONText('a', version));
-      expect(json).toEqual({
-        ...snapshot, ...snapshot.folders[0], name: snapshot.title,
-        hash, updatedOn: currentTime.toISOString(),
+      const tree = JSON.parse(await publishedDocsService.publicJSONText('a', version));
+      expect(tree).toMatchObject({ id: source.id, name: 'Public API', documents: [] });
+      expect(tree.folders[0].folders[0].documents[0]).toEqual({
+        id: 'included', name: 'Public', content: expect.stringContaining('X-Parent'),
       });
+      expect(JSON.stringify(tree)).not.toMatch(/<!-- (document|folder):|environmentVariables/);
     }
     expect(snapshot.folders[0].name).toBe(source.name);
   });

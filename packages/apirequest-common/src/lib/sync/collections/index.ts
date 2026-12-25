@@ -1,13 +1,14 @@
 import axios from "axios";
 import { indexSyncedRequests } from "~/helpers/local-workspace/collections";
-import { cloneDeep } from "lodash-es";
-import { nextTick } from "vue";
+import { isEqual } from "lodash-es"
+import { useToast } from "~/composables/toast"
+import { applySavedRequest, syncSavedTabs } from "~/helpers/tab/saved-request-sync"
 import { getService } from "~/modules/dioc";
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
 import { translateToPersonalCollectionFormat } from "./import";
 import { CollectionsPlatformDef } from "~/platform/collections";
 import { exportUserCollectionsToJSON, runUserChildCollectionSortedSubscription, runUserCollectionCreatedSubscription, runUserCollectionDuplicatedSubscription, runUserCollectionMovedSubscription, runUserCollectionOrderUpdatedSubscription, runUserCollectionRemovedSubscription, runUserCollectionUpdatedSubscription, runUserRequestCreatedSubscription, runUserRequestDeletedSubscription, runUserRequestMovedSubscription, runUserRequestUpdatedSubscription, runUserRootCollectionsSortedSubscription } from "./api";
-import { collectionsSyncer, getStoreByCollectionType } from "./sync";
+import { collectionsSyncer, getStoreByCollectionType, waitForRequestWrite } from "./sync"
 import { CollectionProperties, generateUniqueRefId, GQLHeader, HoppCollection, HoppGQLRequest, HoppRESTHeaders, HoppRESTParam, HoppRESTRequest, isGQLRequest, makeCollection } from "@apirequest/data";
 import * as E from "fp-ts/Either";
 import { runGQLSubscription } from "~/helpers/backend/GQLClient";
@@ -387,17 +388,7 @@ export function applyLocalWorkspaceSnapshot(
     )
     if (doc.type === "deferred" && !doc.isDirty && !exampleName) doc.name = next.name
     if (doc.isDirty || !tabRequest || isCollectionRequestSummary(next)) continue
-    const updated = cloneDeep(next)
-    if (!("type" in doc) || doc.type === "gql-request") {
-      if (!isGQLRequest(updated)) continue
-      doc.request = updated
-    } else if (doc.type === "request" && !isGQLRequest(updated)) {
-      doc.request = updated
-    }
-    // 刷新已保存的请求不会产生编辑；等请求编辑器的变更检测先处理。
-    void nextTick(() => {
-      if ("request" in doc && doc.request === updated) doc.isDirty = false
-    })
+    applySavedRequest(tab.value, next)
   }
 }
 function setupSubscriptions() {
@@ -415,7 +406,20 @@ function setupSubscriptions() {
   const userChildCollectionSortedSub =
     setupUserChildCollectionSortedSubscription()
   const userRequestCreatedSub = setupUserRequestCreatedSubscription()
-  const userRequestUpdatedSub = setupUserRequestUpdatedSubscription()
+  const savedTabs = !import.meta.env.VITE_WORKBENCH_NATIVE && !window.__APIREQUEST_NATIVE__ &&
+    platform.auth.localSessionState?.value === "ready"
+    ? syncSavedTabs(
+        getService(WorkspaceTabsService),
+        async (id, signal) => {
+          const remote = await import("~/helpers/remote-collections")
+          await waitForRequestWrite(id)
+          if (!signal.aborted) return remote.readSavedRequest(id, signal)
+        },
+        installSavedRequest,
+        (message) => useToast().info(message)
+      )
+    : undefined
+  const userRequestUpdatedSub = setupUserRequestUpdatedSubscription(savedTabs)
   const userRequestDeletedSub = setupUserRequestDeletedSubscription()
   const userRequestMovedSub = setupUserRequestMovedSubscription()
   subs = [
@@ -433,6 +437,7 @@ function setupSubscriptions() {
     userRequestMovedSub,
   ]
   return () => {
+    savedTabs?.stop()
     subs.forEach((sub) => sub.unsubscribe())
   }
 }
@@ -965,12 +970,34 @@ function setupUserRequestCreatedSubscription() {
   })
   return userRequestCreatedSub
 }
-function setupUserRequestUpdatedSubscription() {
+// 只替换同一数据库 ID 的目录项，不发送新的保存操作。
+function installSavedRequest(request: HoppRESTRequest | HoppGQLRequest) {
+  if (!request.id) return
+  const tree = restCollectionStore.value.state
+  const path = getRequestPathFromRequestID(request.id, tree)
+  if (!path) return
+  const { collectionPath, requestIndex } = path
+  const current = navigateToFolderWithIndexPath(tree, collectionPath.split("/").map(Number))?.requests[requestIndex]
+  if (!current || current.id !== request.id || isEqual(current, request)) return
+  runDispatchWithOutSyncing(() => editRESTRequest(collectionPath, requestIndex, request))
+}
+
+function setupUserRequestUpdatedSubscription(savedTabs?: ReturnType<typeof syncSavedTabs>) {
   const [userRequestUpdated$, userRequestUpdatedSub] =
     runUserRequestUpdatedSubscription()
   userRequestUpdated$.subscribe((res) => {
     if (E.isRight(res)) {
-      const requestType = res.right.userRequestUpdated.type
+      const update = res.right.userRequestUpdated
+      const requestType = update.type
+      if (savedTabs) {
+        // 订阅正文可能没有 id，标题也可能已重命名。以服务端信封为准。
+        // 通知不含 updatedOn，仅为打开的接口回读带版本的详情。
+        void savedTabs.changed(update.id)
+        installSavedRequest(normalizeCollectionRequest({
+          ...JSON.parse(update.request), id: update.id, name: update.title,
+        }, requestType))
+        return
+      }
       const { collectionStore } = getStoreByCollectionType(requestType)
       const requestPath = getRequestPathFromRequestID(
         res.right.userRequestUpdated.id,

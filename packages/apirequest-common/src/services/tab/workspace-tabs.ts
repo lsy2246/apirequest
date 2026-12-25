@@ -60,6 +60,8 @@ export class WorkspaceTabsService extends TabService<HoppTabDocument, true> {
   public setTabLoader(load: NonNullable<WorkspaceTabsService["loadStoredTab"]>) {
     this.loadStoredTab = load
   }
+  // 重选当前接口不会触发活动标签变化，交给工作区的同步监听重新核对。
+  public refreshSavedRequest?: () => void
   public override setActiveTab(tabID: string) {
     this.tabSelection++
     super.setActiveTab(tabID)

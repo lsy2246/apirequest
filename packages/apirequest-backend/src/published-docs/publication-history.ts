@@ -142,7 +142,7 @@ export function displayContent(doc: Snapshot): RevisionContent {
 }
 
 export function revisionInfo(
-  row: Omit<PublicationRevision, 'content' | 'publicSnapshot'>,
+  row: Omit<PublicationRevision, 'content' | 'publicSnapshot' | 'markdownSnapshot'>,
   owner: boolean,
 ): RevisionInfo {
   return {

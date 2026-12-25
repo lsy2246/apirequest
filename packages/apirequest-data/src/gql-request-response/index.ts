@@ -6,6 +6,8 @@ export const HoppGQLResponseHeaders = z.array(
   z.object({
     key: z.string(),
     value: z.string(),
+    // 与 REST 共用响应示例编辑器，读取时也要保留逐行说明。
+    description: z.string().optional(),
   })
 )
 

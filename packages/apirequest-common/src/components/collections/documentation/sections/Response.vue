@@ -66,6 +66,12 @@
                     >
                       {{ t("documentation.value") }}
                     </th>
+                    <th
+                      v-if="hasHeaderDescription"
+                      class="text-left py-2 px-3 font-semibold text-secondaryDark text-xs"
+                    >
+                      {{ t("documentation.description") }}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -79,6 +85,9 @@
                     </td>
                     <td class="py-2 px-3 text-secondaryLight text-xs">
                       {{ header.value }}
+                    </td>
+                    <td v-if="hasHeaderDescription" class="py-2 px-3 text-secondaryLight text-xs">
+                      {{ header.description }}
                     </td>
                   </tr>
                 </tbody>
@@ -129,6 +138,10 @@ const selected = computed(() =>
   examples.value[0]
 )
 const example = computed(() => selected.value?.[1])
+// 当前示例按行决定是否有说明列，与发布的 Markdown 表格保持一致。
+const hasHeaderDescription = computed(() =>
+  example.value?.headers?.some((header) => header.description !== undefined)
+)
 const selectedContentTab = ref("body")
 watch(
   example,

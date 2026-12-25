@@ -76,6 +76,8 @@ export async function bootstrap() {
   // JSON 地址在单站部署的 SPA 回退前交给公开文档控制器，沿用原有访问限制。
   app.use((req, _res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') {
+      // 旧导出地址不能回退到工作台首页，否则同步方会误收 HTML。
+      if (/^\/view\/[\w-]+\.md(?:\/[\w-]+)?\/?$/.test(req.path)) return _res.sendStatus(404);
       const match = /^\/view\/([\w-]+)\.json(?:\/([\w-]+))?\/?$/.exec(req.path);
       if (match) req.url = '/v1/published-docs/' + match[1] + '/' + (match[2] || 'latest') + '/export/json';
     }

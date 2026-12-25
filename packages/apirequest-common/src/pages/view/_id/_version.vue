@@ -5,7 +5,7 @@
       :title="publishedDoc.title"
       :environment-name="publishedDoc.environmentName"
     >
-      <a class="ml-auto mr-3 text-accent" :href="jsonURL" target="_blank" rel="noopener noreferrer">JSON</a>
+      <a class="ml-auto mr-3 text-accent" :href="jsonURL" download>下载 JSON</a>
       <button v-if="publishedDoc.shareHistory" class="text-accent" @click="showHistory = true">历史记录</button>
     </DocumentationHeader>
     <PublicationHistoryDialog

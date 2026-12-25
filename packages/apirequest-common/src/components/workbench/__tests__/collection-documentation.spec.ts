@@ -270,6 +270,9 @@ describe("documentation publication", () => {
     expect(copyButtons).toHaveLength(1)
     copyButtons[0].click()
     expect(mocks.copy).toHaveBeenLastCalledWith(entry.url)
+    button("复制 JSON 链接").click()
+    expect(mocks.copy).toHaveBeenLastCalledWith(entry.url + ".json")
+    expect(el.querySelector("li a[download]")).toBeNull()
     expect(el.querySelector("li a")?.getAttribute("href")).toBe(entry.url)
 
     const refresh = button("workbench_publications.refresh_snapshot")
