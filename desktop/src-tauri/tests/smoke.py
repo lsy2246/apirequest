@@ -129,7 +129,9 @@ def exercise_mcp(root, target, stopped):
     changes = [
         ("request", {"name": "MCP request", "collectionID": collection_id, "protocol": "rest", "method": "GET", "endpoint": target,
                      "headers": [{"key": "Authorization", "value": "Bearer test-secret"}]}),
-        ("environment", {"name": "MCP environment", "variables": [{"key": "apiKey", "initialValue": "environment-test-secret", "secret": True}]}),
+        ("environment", {"name": "MCP environment", "variables": [
+            {"key": "region", "initialValue": "shared-region", "currentValue": "device-region"}
+        ]}),
         ("documentation", {"title": "MCP documentation", "collectionID": collection_id}),
     ]
     proposals = []
@@ -171,8 +173,10 @@ def exercise_mcp(root, target, stopped):
         assert "MCP documentation" in response.read().decode()
     environment_id = resolved[1]["result"]["id"]
     environment = tool("workbench_get", {"entity": "environment", "id": environment_id})
-    assert environment["data"]["variables"][0]["secret"] is True
-    assert "environment-test-secret" in json.dumps(environment)
+    variable = environment["data"]["variables"][0]
+    assert variable["key"] == "region"
+    assert variable["initialValue"] == "shared-region"
+    assert variable["currentValue"] == "device-region"
     follow_up = [
         ("collection", "create", None, {"name": "MCP folder", "parentID": collection_id}),
         ("automation", "create", None, {"name": "MCP automation", "collectionID": collection_id, "config": {"iterations": 2}}),

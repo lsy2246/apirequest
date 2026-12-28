@@ -581,14 +581,16 @@
       const env = savedEnvs.find(
         (environment) => environment.name === "MCP environment updated"
       )
-      const secrets = await store("secretEnvironments")
+      const shared = env?.variables[0]
+      const local = (await store("currentEnvironmentValue"))?.[env?.id]?.[0]
       if (
-        env.variables[0].initialValue ||
-        secrets?.[env.id]?.[0]?.initialValue !== "environment-test-secret"
+        shared?.key !== "region" ||
+        shared.initialValue !== "shared-region" ||
+        shared.currentValue !== "" ||
+        local?.key !== shared.key ||
+        local.currentValue !== "device-region"
       ) {
-        throw new Error(
-          "Secret variable was not persisted in the private store"
-        )
+        throw new Error("Shared and device-local environment values were not persisted separately")
       }
       const refId = savedCollection.requests[0]._ref_id
 
