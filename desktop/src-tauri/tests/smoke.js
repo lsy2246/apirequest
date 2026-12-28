@@ -313,7 +313,7 @@
         const tab = vnode.component?.props.modelValue
         if (
           tab?.document?.type === "request" &&
-          tab.document.request.endpoint === target
+          tab.document.debugRequest?.endpoint === target
         )
           return tab
         const subtree = vnode.component?.subTree ?? vnode.suspense?.activeBranch
@@ -327,12 +327,14 @@
         }
       }
       const scriptTab = findRequestTab(document.querySelector("#app")._vnode)
-      if (!scriptTab) throw new Error("Could not find the active request tab")
-      scriptTab.document.request.preRequestScript = `
+      if (!scriptTab) throw new Error("Could not find the active debug draft")
+      // Send snapshots the debug draft before Vue propagates changes from the design.
+      const draft = scriptTab.document.debugRequest
+      draft.preRequestScript = `
         hopp.request.setHeader("X-Sandbox-Smoke", "wasm-ready");
         console.log("native-pre-request-ready");
       `
-      scriptTab.document.request.testScript = `
+      draft.testScript = `
         const echoed = hopp.response.headers.find(
           (header) => header.key.toLowerCase() === "x-sandbox-smoke"
         );
@@ -355,10 +357,10 @@
             )
         )
       )
-        throw new Error("Native request scripts did not complete successfully")
+        throw new Error(scriptResults.scriptErrorDetails || "Missing native request script console entries")
       stage = "native request without scripts"
-      scriptTab.document.request.preRequestScript = ""
-      scriptTab.document.request.testScript = ""
+      draft.preRequestScript = ""
+      draft.testScript = ""
       scriptTab.document.testResults = null
       send.click()
       const emptyResults = await until(() => scriptTab.document.testResults)
