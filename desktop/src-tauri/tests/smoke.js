@@ -152,6 +152,18 @@
       })
     if ((await capture("")).state !== "stopped")
       throw new Error("Capture engine started without user action")
+    const stopEngine = async () => {
+      // Poll the native process directly. A capture_api read can start a new controller.
+      await until(async () => {
+        const { state } = await invoke("workbench_capture", { action: "" })
+        if (state === "stopped") return true
+        // A pending page refresh may have restarted the controller. Never reset
+        // the shutdown deadline of a process already stopping.
+        if (state !== "stopping")
+          await invoke("workbench_capture", { action: "stop", body: {} })
+        return false
+      })
+    }
     let capturedArchive, capturedID
     try {
       await pause()
@@ -208,15 +220,15 @@
       if (document.querySelector("main input[type=file]"))
         throw new Error("Removed HAR import input remains")
     } finally {
-      // 离开抓包页以暂停实时刷新，再验收进程重启。
+      const previousStage = stage
+      stage = "leaving the capture workbench"
       await nav("/")
-      await until(() => document.querySelector(".collection-tree"))
-      await invoke("workbench_capture", { action: "stop", body: {} })
-      await until(
-        async () =>
-          (await invoke("workbench_capture", { action: "" })).state ===
-          "stopped"
+      await until(() =>
+        !document.querySelector(".capture-workbench") && document.querySelector(".collection-tree")
       )
+      stage = "stopping the capture engine before disk replay"
+      await stopEngine()
+      stage = previousStage
     }
     stage = "disk replay after engine restart"
     try {
@@ -246,12 +258,10 @@
       if ((await capture("session_status", {})).replayError)
         throw new Error("Disk replay failed")
     } finally {
-      await invoke("workbench_capture", { action: "stop", body: {} })
-      await until(
-        async () =>
-          (await invoke("workbench_capture", { action: "" })).state ===
-          "stopped"
-      )
+      const previousStage = stage
+      stage = "stopping the capture engine after disk replay"
+      await stopEngine()
+      stage = previousStage
     }
     if (window.__workbenchSmoke.captureOnly) {
       await invoke("workbench_smoke_finish", { passed: true })
