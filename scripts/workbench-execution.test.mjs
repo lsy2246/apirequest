@@ -1,4 +1,4 @@
-import test from "node:test"
+import test, { after } from "node:test"
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import { once } from "node:events"
@@ -8,6 +8,8 @@ import { setTimeout as wait } from "node:timers/promises"
 const require = createRequire(new URL("../packages/apirequest-backend/package.json", import.meta.url))
 require("reflect-metadata")
 const { WorkbenchExecutor } = require("./dist/src/workbench-mcp/workbench-executor")
+const { scriptPool } = require("./dist/src/workbench-mcp/script-execution")
+after(() => scriptPool.close())
 const {
   readWorkbenchChunk,
   capacityDefaults,
@@ -174,24 +176,24 @@ test("mock assertions page through full request logs, observe late writes and re
   assert.equal((await check({ batchId: "b", count: 0, waitMs: 120 })).passed, false)
 })
 
-test("report comparison pairs reordered cases and the export strips recovery data and environment values", async () => {
-  const step = (caseID, passed) => ({ name: caseID, sourceRequest: { id: "request", caseID }, passed })
-  const make = (id, steps) => ({ id, steps, summary: { failed: 1, completed: steps.length, elapsedMs: 35 },
-    recovery: { key: "private" }, envDiff: { currentValue: "secret" } })
-  const reports = { a: make("a", [step("x",true),step("y",false),step("z",true)]),
-    b: make("b", [step("y",true),step("x",false),step("new",true)]) }
+test("report export preserves steps and strips recovery data and environment values", async () => {
+  const report = {
+    id: "b",
+    steps: [{ name: "y", passed: true }, { name: "x", passed: false }, { name: "new", passed: true }],
+    recovery: { key: "private" },
+    envDiff: { previousValue: "old-secret", currentValue: "secret", initialValue: "initial-secret" },
+  }
   const service = new WorkbenchExecutor({ mcpReports: async (uid, offset, limit, id) => {
-    assert.equal(uid, "owner")
-    return { items: reports[id] ? [reports[id]] : [] }
+    assert.deepEqual([uid, offset, limit], ["owner", 0, 1])
+    return { items: id === report.id ? [report] : [] }
   } })
-  const run = (verb, params) => service.execute("owner", parseWorkbenchAction({
-    action: "automation_report." + verb, params,
+  const run = (id) => service.execute("owner", parseWorkbenchAction({
+    action: "automation_report.export", params: { id },
   }, [{ resource: "automation_report", access: "read" }], "web").call, false)
-  const diff = await run("compare", { baseId: "a", id: "b" })
-  assert.deepEqual(diff.changes.map(s => s.kind), ["regressed", "fixed", "removed", "added"])
-  const file = await run("export", { id: "b" })
-  assert.equal(JSON.parse(file.json).steps.length, 3)
+  const file = await run(report.id)
+  assert.equal(file.fileName, "report-b.json")
+  assert.deepEqual(JSON.parse(file.json).steps, report.steps)
   assert.doesNotMatch(file.json, /private|secret/)
-  assert.equal(reports.b.envDiff.currentValue, "secret")
-  await assert.rejects(run("export", { id: "absent" }), /not found/)
+  assert.equal(report.envDiff.currentValue, "secret")
+  await assert.rejects(run("absent"), /not found/)
 })

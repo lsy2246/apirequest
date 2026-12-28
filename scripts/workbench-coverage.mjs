@@ -122,8 +122,13 @@ const inventory = {
     "documentation.options": "POST:publications/:id/options",
     "documentation.retry": "POST:publications/:id/retry",
     "documentation.refresh": "POST:publications/:id/refresh",
-    [owner]:
+    [owner]: [
       "POST:proposals/:id/task GET:state GET:proposals POST:tokens POST:tokens/:id/permissions POST:tokens/:id/copy POST:tokens/:id/delete POST:proposals/:id/decision POST:approval-policy POST:custom-prompt",
+      // Owner UI only. MCP has no draft preview, deletion preflight or bulk plan membership action.
+      "POST:publications/preview",
+      "POST:request-cases/deletion-impact",
+      "POST:automation/plan-cases",
+    ].join(" "),
     [transport]: "GET:events GET:sessions/:id POST:sessions/:id/reply GET:proposals/:id",
     "request_cases.list": "GET:request-cases/all POST:request-cases/catalog POST:request-cases/batch",
     "request_cases.get": "GET:request-cases/requests/:id",
