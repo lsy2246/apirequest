@@ -50,6 +50,8 @@
   const named = (root, labels) =>
     Array.from(root.querySelectorAll("button, [role='menuitem']")).find(
       (node) =>
+        // Closed dialogs can still contain a matching button, e.g. the data picker.
+        node.getClientRects().length > 0 &&
         [
           node.getAttribute("aria-label"),
           node.title,
@@ -441,6 +443,7 @@
       )
       if (!docsDialog.textContent.includes(collection))
         throw new Error("Collection documentation opened the wrong dialog")
+      stage = "closing collection documentation"
       const closeDocs = await until(() => named(docsDialog, ["Close", "关闭"]))
       closeDocs.click()
       await until(() => !document.querySelector("[role='dialog']"))

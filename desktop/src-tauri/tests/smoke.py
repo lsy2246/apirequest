@@ -14,6 +14,9 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
+NATIVE_RUN_TIMEOUT = 70
+
+
 class ResponseHandler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -72,8 +75,8 @@ class ResponseHandler(http.server.BaseHTTPRequestHandler):
 
 
 def exercise_mcp(root, target, stopped):
-    def wait(check):
-        end = time.monotonic() + 35
+    def wait(check, timeout=35):
+        end = time.monotonic() + timeout
         while not stopped.is_set() and time.monotonic() < end:
             result = check()
             if result:
@@ -89,7 +92,8 @@ def exercise_mcp(root, target, stopped):
         except (FileNotFoundError, ValueError):
             return None
 
-    access = wait(read_config)
+    # The UI writes this file only after startup, capture, docs and history checks.
+    access = wait(read_config, timeout=NATIVE_RUN_TIMEOUT)
     url = access["url"]
     headers = {
         **access["headers"],
@@ -256,13 +260,17 @@ def main():
                         text=True,
                         encoding="utf-8",
                         errors="replace",
-                        timeout=70,
+                        timeout=NATIVE_RUN_TIMEOUT,
                     )
                     print(result.stdout, end="")
                     if result.returncode != 0 or "Native smoke: passed" not in result.stdout:
+                        failure = RuntimeError(f"Native smoke did not finish successfully (exit {result.returncode})")
                         if client and client.done():
-                            client.result()
-                        raise RuntimeError(f"Native smoke did not finish successfully (exit {result.returncode})")
+                            try:
+                                client.result()
+                            except Exception as cause:
+                                raise failure from cause
+                        raise failure
                     if not restart and client:
                         client.result(timeout=10)
             finally:
