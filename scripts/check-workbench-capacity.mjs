@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 
 const require = createRequire(new URL("../packages/apirequest-backend/package.json", import.meta.url))
-const { capacityDefaults, allowsZeroCapacity } = require("@apirequest/data")
+const { capacityDefaults, dataLimits, allowsZeroCapacity } = require("@apirequest/data")
 const source = path => readFileSync(new URL("../packages/" + path, import.meta.url), "utf8")
 for (const controller of ["workbench-mcp/mcp", "capacity/capacity"]) {
   const code = source("apirequest-backend/src/" + controller + ".controller.ts")
@@ -13,7 +13,7 @@ for (const controller of ["workbench-mcp/mcp", "capacity/capacity"]) {
 }
 const settings = source("apirequest-common/src/components/workbench/ServiceCapacity.vue")
 const keys = [...settings.matchAll(/\[\s*"(\w+)",\s*"[^"]+",\s*"[^"]+"\s*,?\s*\]/g)].map(match => match[1])
-assert.deepEqual(keys.sort(), Object.keys(capacityDefaults).sort(), "Every setting needs exactly one field")
+assert.deepEqual(keys.sort(), Object.keys({...capacityDefaults,...dataLimits}).sort(), "Every setting needs exactly one field")
 
 const native = source("apirequest-common/src/helpers/native-workbench-mcp.ts")
 const desktop = native.match(/const desktopDefaults = \{([^}]+)\}/)?.[1]

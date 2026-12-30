@@ -115,12 +115,12 @@ export class RetentionService {
     criteria?: ReturnType<typeof retentionCriteria.parse>,
     trial = false,
   ): Promise<HistoryScope | undefined> {
-    if (kind !== 'history' && kind !== 'responses') return;
+    if (kind !== 'history') return;
     const { rule } = historyRule(rules, await this.history.policy(ownerUid));
     // 只有试算可读取未保存的排除项。手动执行不能用客户端传入的空列表覆盖保护规则。
     return {
       content: criteria
-        ? (criteria.rule.content ?? historyDefaults(kind === 'history'))
+        ? (criteria.rule.content ?? historyDefaults())
         : rule.content!,
       requestIds: criteria?.requestIds,
       exclusions:
@@ -139,7 +139,18 @@ export class RetentionService {
       });
       return rows.map((row) => row.id);
     }
-    if (op.action === 'stats') return this.stats(op.kind);
+    // 旧客户端的响应清理只在入口映射到统一历史规则，不能扩大到请求本身。
+    if (op.action === 'preview' && op.criteria.kind==='responses'){
+      op.criteria.kind='history'
+      op.criteria.rule.content=historyDefaults(false)
+    }
+    if (op.action === 'stats') {
+      if(op.kind==='responses'){
+        const scope=await this.historyScope('history',(await this.settings()).rules)
+        return retentionStats(await this.items('history',this.db,undefined,{...scope!,content:historyDefaults(false)}))
+      }
+      return this.stats(op.kind)
+    }
     if (op.action === 'cancel') {
       this.previews.delete(op.token);
       return {};
@@ -256,7 +267,7 @@ export class RetentionService {
         WHERE "ownerUid"=${ownerUid} AND kind='mcp-proposal'`);
       return result;
     }
-    if (kind === 'capture' || kind === 'responses')
+    if (kind === 'capture')
       return retentionStats(await this.items(kind));
     const sql =
       kind === 'history'
@@ -301,7 +312,7 @@ export class RetentionService {
     ${ids ? Prisma.sql`AND l.id IN (${Prisma.join(ids)}) FOR UPDATE OF l` : Prisma.empty}`);
       return rows;
     }
-    if (kind === 'history' || kind === 'responses') {
+    if (kind === 'history') {
       const resolved =
         scope ??
         (await this.historyScope(kind, (await this.settings(db)).rules))!;
@@ -617,15 +628,13 @@ export class RetentionService {
       pending.splice(-batch.length);
       if (files.length) await this.history.removePartialFiles(files);
       if (removed.length) {
-        if (kind === 'history' || kind === 'responses')
+        if (kind === 'history')
           void this.history.reapDeletedHistory();
         workbenchEvents.publish(
           ownerUid,
           kind === 'load'
             ? 'automation'
-            : kind === 'responses'
-              ? 'history'
-              : kind,
+            : kind,
         );
       }
       job.expires = Date.now() + 600000;

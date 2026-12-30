@@ -413,7 +413,6 @@
             class="capture-detail flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-divider"
             :class="bottom ? 'border-t' : 'border-l'"
           >
-            <DataPicker v-if="body?.text" mode="save" :payload="body.text"/>
             <DetailToolbar
               :detail="detail"
               :comparison="comparison"
@@ -769,7 +768,6 @@
   </div>
 </template>
 <script setup lang="ts">
-import DataPicker from "~/components/workbench/DataPicker.vue"
 import { trapDialogTab } from "~/helpers/ui-states"
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
 import { useWorkbenchLiveQuery } from "~/composables/workbenchLive"

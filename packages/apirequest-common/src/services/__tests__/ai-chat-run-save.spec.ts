@@ -97,7 +97,6 @@ const toolSteps = (chat: AIChatService) =>
 describe("AIChatService run/save mechanics", () => {
   let chat: AIChatService
   let tabs: WorkspaceTabsService
-  let workspace: WorkspaceService
   let runner: TestRunnerService
   let gqlBuilder: GQLQueryBuilderService
   let app: App | null
@@ -166,7 +165,8 @@ describe("AIChatService run/save mechanics", () => {
         tabs.setActiveTab(tabs.createNewTab(restTab("")).id)
       })
       defineActionHandler("tab.duplicate-tab", () => {
-        const doc = tabs.currentActiveTab.value.document
+        const doc = tabs.currentActiveTab.value?.document
+        if (!doc) throw new Error("Missing active tab")
         if (doc.type !== "request") return
         const copy = { type: "request", request: { ...doc.request } }
         tabs.setActiveTab(
@@ -178,6 +178,7 @@ describe("AIChatService run/save mechanics", () => {
       })
       return () => {
         const tab = tabs.currentActiveTab.value
+        if (!tab) return h("div")
         if (tab.document.type === "request")
           return h(RestPane, { key: tab.id, tab })
         if (tab.document.type === "gql-request")
@@ -227,7 +228,7 @@ describe("AIChatService run/save mechanics", () => {
     const c = new TestContainer()
     chat = c.bind(AIChatService)
     tabs = c.bind(WorkspaceTabsService)
-    workspace = c.bind(WorkspaceService)
+    c.bind(WorkspaceService)
     runner = c.bind(TestRunnerService)
     gqlBuilder = c.bind(GQLQueryBuilderService)
     app = null
@@ -271,7 +272,7 @@ describe("AIChatService run/save mechanics", () => {
       await turn
 
       expect(sent).toEqual([a.id])
-      expect(tabs.currentActiveTab.value.id).toBe(a.id)
+      expect(tabs.currentActiveTab.value?.id).toBe(a.id)
     })
 
     it("saves the pinned tab, not the one the user is looking at", async () => {
@@ -482,7 +483,7 @@ describe("AIChatService run/save mechanics", () => {
 
       tabs.closeTab(a.id)
       await nextTick()
-      expect(tabs.currentActiveTab.value.id).toBe(b.id)
+      expect(tabs.currentActiveTab.value?.id).toBe(b.id)
 
       round.resolve(
         reply([
@@ -535,7 +536,8 @@ describe("AIChatService run/save mechanics", () => {
         { id: "2", name: "set_method", input: { method: "DELETE" } },
       ])
 
-      const opened = tabs.currentActiveTab.value.id
+      const opened = tabs.currentActiveTab.value?.id
+      if (!opened) throw new Error("Missing opened tab")
       expect(opened).not.toBe(a.id)
       expect(method(opened)).toBe("DELETE")
       expect(method(a.id)).toBe("GET")
@@ -2207,6 +2209,7 @@ describe("AIChatService run/save mechanics", () => {
       )
 
       const opened = tabs.currentActiveTab.value
+      if (!opened) throw new Error("Missing opened tab")
       expect(opened.id).not.toBe(a.id)
       expect(sent).toEqual([opened.id])
       const doc = tabs.getTabRef(a.id).value.document

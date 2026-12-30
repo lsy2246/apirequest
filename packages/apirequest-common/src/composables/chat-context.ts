@@ -1,19 +1,30 @@
-import { computed, ref, watchEffect } from "vue";
-import { useService } from "dioc/vue";
-import type { Environment, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data";
-import { parse as parseGQL } from "graphql";
-import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
-import { GQLTabConnectionService, type GQLResponseEvent } from "~/services/gql-tab-connection.service";
-import { WorkspaceService, type Workspace } from "~/services/workspace.service";
-import { useReadonlyStream } from "~/composables/stream";
-import { currentEnvironment$, environments$, getCurrentEnvironment } from "~/newstore/environments";
-import { restCollections$ } from "~/newstore/collections";
-import { truncateText } from "~/helpers/aichat/context-serializers";
-import { isActionBound } from "~/helpers/actions";
-import type { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse";
-import type { HoppTabDocument } from "~/helpers/tab/document";
-import type { HoppTab } from "~/services/tab";
-import { AIChatService, type ChatContextItem } from "~/services/ai-chat.service";
+import { computed, ref, watchEffect } from "vue"
+import { useService } from "dioc/vue"
+import type {
+  Environment,
+  HoppGQLRequest,
+  HoppRESTRequest,
+} from "@apirequest/data"
+import { parse as parseGQL } from "graphql"
+import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
+import {
+  GQLTabConnectionService,
+  type GQLResponseEvent,
+} from "~/services/gql-tab-connection.service"
+import { WorkspaceService, type Workspace } from "~/services/workspace.service"
+import { useReadonlyStream } from "~/composables/stream"
+import {
+  currentEnvironment$,
+  environments$,
+  getCurrentEnvironment,
+} from "~/newstore/environments"
+import { restCollections$ } from "~/newstore/collections"
+import { truncateText } from "~/helpers/aichat/context-serializers"
+import { isActionBound } from "~/helpers/actions"
+import type { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse"
+import type { HoppTabDocument } from "~/helpers/tab/document"
+import type { HoppTab } from "~/services/tab"
+import { AIChatService, type ChatContextItem } from "~/services/ai-chat.service"
 export type { ChatContextItem }
 // Every character here is re-sent on each model round-trip, so the caps are
 // deliberately tight — the model asks for more when it needs it.
@@ -70,7 +81,7 @@ const serializeRequest = (req: HoppRESTRequest, mask: Mask): string => {
   return lines.join("\n")
 }
 const serializeResponse = (res: HoppRESTResponse, mask: Mask): string => {
-  if (res.type !== "success" && res.type !== "failure") return ""
+  if (res.type !== "success" && res.type !== "fail") return ""
   const lines: string[] = [
     "### Latest response",
     `Status: ${res.statusCode} ${res.statusText}`,
@@ -199,8 +210,7 @@ const serializeWorkspace = (_ws: Workspace, _teams: unknown[]): string =>
  * currently looking at — the active REST request, its latest response, and the
  * selected environment.
  *
- * @param active Whether the assistant is in use; team environments are only
- * fetched and subscribed to while it is.
+ * @param active Whether the assistant is in use.
  */
 export function useChatContext(active: () => boolean = () => true) {
   const restTabs = useService(WorkspaceTabsService)
@@ -220,6 +230,7 @@ export function useChatContext(active: () => boolean = () => true) {
     tab: HoppTab<HoppTabDocument> | null | undefined
   ): ChatContextItem[] => {
     const out: ChatContextItem[] = []
+    if (!active()) return out
     const offPage = !onWorkspacePage.value
     const workspace = workspaceService.currentWorkspace.value
     out.push({
@@ -241,7 +252,7 @@ export function useChatContext(active: () => boolean = () => true) {
         serialize: () => serializeRequest(req, mask),
       })
       const res = doc.response
-      if (res && (res.type === "success" || res.type === "failure")) {
+      if (res && (res.type === "success" || res.type === "fail")) {
         out.push({
           id: "response",
           label: "Response",

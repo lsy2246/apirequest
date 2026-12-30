@@ -23,15 +23,19 @@
             :close-visibility="'always'"
           >
             <template #tabhead>
-              <span v-if="tab.document.type === 'deferred'" class="flex items-center gap-2 truncate px-2">
-                <span v-if="tab.document.method" class="text-tiny text-accent">{{ tab.document.method }}</span>
+              <span
+                v-if="tab.document.type === 'deferred'"
+                class="flex items-center gap-2 truncate px-2"
+              >
+                <span
+                  v-if="tab.document.method"
+                  class="text-tiny text-accent"
+                  >{{ tab.document.method }}</span
+                >
                 <span class="truncate">{{ getTabName(tab) }}</span>
               </span>
               <HttpTabHead
-                v-else-if="
-                  tab.document.type === 'request' ||
-                  tab.document.type === 'example-response'
-                "
+                v-else-if="tabHasType(tab, 'request', 'example-response')"
                 :tab="tab"
                 :is-removable="true"
                 @open-rename-modal="openReqRenameModal(tab.id)"
@@ -43,8 +47,7 @@
               />
               <GqlTabHead
                 v-else-if="
-                  tab.document.type === 'gql-request' ||
-                  tab.document.type === 'gql-example-response'
+                  tabHasType(tab, 'gql-request', 'gql-example-response')
                 "
                 :tab="tab"
                 :is-removable="true"
@@ -104,22 +107,29 @@
               <WorkbenchState
                 v-if="tab.document.type === 'deferred'"
                 :kind="tabs.tabLoadErrors.has(tab.id) ? 'error' : 'loading'"
-                :title="tabs.tabLoadErrors.has(tab.id) ? t('workbench.load_failed') : t('state.loading')"
+                :title="
+                  tabs.tabLoadErrors.has(tab.id)
+                    ? t('workbench.load_failed')
+                    : t('state.loading')
+                "
                 :detail="tabs.tabLoadErrors.get(tab.id)"
               >
-                <HoppButtonSecondary v-if="tabs.tabLoadErrors.has(tab.id)" :label="t('action.retry')" @click="tabs.ensureTabLoaded(tab.id)" />
+                <HoppButtonSecondary
+                  v-if="tabs.tabLoadErrors.has(tab.id)"
+                  :label="t('action.retry')"
+                  @click="tabs.ensureTabLoaded(tab.id)"
+                />
               </WorkbenchState>
               <HttpExampleResponseTab
                 v-if="
-                  tab.document.type === 'example-response' &&
-                  tab.document.response
+                  tabHasType(tab, 'example-response') && tab.document.response
                 "
                 :model-value="tab"
                 @update:model-value="onTabUpdate"
               />
               <GqlExampleResponseTab
                 v-if="
-                  tab.document.type === 'gql-example-response' &&
+                  tabHasType(tab, 'gql-example-response') &&
                   tab.document.response
                 "
                 :model-value="tab"
@@ -128,13 +138,13 @@
               <!-- Render TabContents -->
               <!-- When document.type === 'request' the tab type is HoppTab<HoppRequestDocument>-->
               <HttpRequestTab
-                v-if="tab.document.type === 'request'"
+                v-if="tabHasType(tab, 'request')"
                 :model-value="tab"
                 @update:model-value="onTabUpdate"
               />
               <!-- When document.type === 'gql-request' render GQL tab -->
               <GqlRequestTab
-                v-if="tab.document.type === 'gql-request'"
+                v-if="tabHasType(tab, 'gql-request')"
                 :model-value="tab"
                 @update:model-value="onTabUpdate"
               />
@@ -186,8 +196,14 @@
     />
     <HoppSmartConfirmModal
       :show="pendingClose !== null"
-      :confirm="pendingClose?.keepTabID ? t('tab.close_others') : t('tab.close_all')"
-      :title="t('confirm.close_unsaved_tabs', { count: pendingClose?.dirtyCount ?? 0 })"
+      :confirm="
+        pendingClose?.keepTabID ? t('tab.close_others') : t('tab.close_all')
+      "
+      :title="
+        t('confirm.close_unsaved_tabs', {
+          count: pendingClose?.dirtyCount ?? 0,
+        })
+      "
       :yes="t('action.close')"
       :no="t('action.cancel')"
       @hide-modal="pendingClose = null"
@@ -245,7 +261,18 @@ import CollectionsNewMenu from "~/components/collections/NewMenu.vue"
 import AppCollectionSidebarToggle from "~/components/app/CollectionSidebarToggle.vue"
 import AppRequestLayoutToggle from "~/components/app/RequestLayoutToggle.vue"
 import WorkbenchState from "~/components/workbench/State.vue"
-import { ref, shallowRef, onMounted, onBeforeUnmount, onActivated, onDeactivated, computed, defineAsyncComponent, nextTick, watch } from "vue"
+import {
+  ref,
+  shallowRef,
+  onMounted,
+  onBeforeUnmount,
+  onActivated,
+  onDeactivated,
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  watch,
+} from "vue"
 import { generateUniqueRefId, parseRESTRequest } from "@apirequest/data"
 import { translateExtURLParams } from "~/helpers/RESTExtURLParams"
 import { useRoute, useRouter } from "vue-router"
@@ -322,20 +349,40 @@ onActivated(() => {
   if (currentTabID.value) tabs.setActiveTab(currentTabID.value)
   pageActive.value = true
 })
-onDeactivated(() => { pageActive.value = false })
-watch(() => {
-  const tab = tabs.currentActiveTab.value
-  const document = tab?.document
-  return [tab?.id, document?.type === "deferred" ? document.originalType : document?.type] as const
-}, ([id, type]) => {
-  if (pageActive.value && type === "test-runner" && id)
-    void router.push({ path: "/automation", query: { run: id } })
+onDeactivated(() => {
+  pageActive.value = false
 })
+watch(
+  () => {
+    const tab = tabs.currentActiveTab.value
+    const document = tab?.document
+    return [
+      tab?.id,
+      document?.type === "deferred" ? document.originalType : document?.type,
+    ] as const
+  },
+  ([id, type]) => {
+    if (pageActive.value && type === "test-runner" && id)
+      void router.push({ path: "/automation", query: { run: id } })
+  }
+)
 
 const allTabs = tabs.getActiveTabs()
+function tabHasType<K extends HoppTabDocument["type"]>(
+  tab: HoppTab<HoppTabDocument>,
+  ...types: K[]
+): tab is HoppTab<Extract<HoppTabDocument, { type: K }>> {
+  return types.some((type) => tab.document.type === type)
+}
 const activeTabs = computed(() =>
-  allTabs.value.filter((tab) => tab.document.type !== "test-runner" &&
-    !(tab.document.type === "deferred" && tab.document.originalType === "test-runner"))
+  allTabs.value.filter(
+    (tab) =>
+      tab.document.type !== "test-runner" &&
+      !(
+        tab.document.type === "deferred" &&
+        tab.document.originalType === "test-runner"
+      )
+  )
 )
 const currentTabID = computed({
   get: () =>
@@ -350,7 +397,9 @@ watch(
   async ([workspace, id, active], _, onCleanup) => {
     if (!workspace || !id || !active) return
     let cancelled = false
-    onCleanup(() => { cancelled = true })
+    onCleanup(() => {
+      cancelled = true
+    })
     // New windows register their tab heads on mount. Settle scrolling before paint.
     await nextTick()
     if (cancelled) return
@@ -455,7 +504,9 @@ const sortTabs = (e: { oldIndex: number; newIndex: number }) => {
 
 const getTabName = (tab: HoppTab<HoppTabDocument>) => {
   if (tab.document.type === "deferred")
-    return tab.document.name === "Untitled" ? t("ui_detail.untitled") : tab.document.name
+    return tab.document.name === "Untitled"
+      ? t("ui_detail.untitled")
+      : tab.document.name
   if (tab.document.type === "request") {
     return !tab.document.saveContext &&
       tab.document.request?.name === "Untitled"
@@ -500,13 +551,24 @@ const removeTab = (tabID: string) => {
 }
 
 const closeRequestTabs = (keepTabID: string | null) => {
-  if (keepTabID !== null && !activeTabs.value.some((tab) => tab.id === keepTabID)) return
+  if (
+    keepTabID !== null &&
+    !activeTabs.value.some((tab) => tab.id === keepTabID)
+  )
+    return
   const targets = activeTabs.value.filter((tab) => tab.id !== keepTabID)
-  const dirtyCount = targets.filter(({ document, protocolDrafts }) =>
-    document.isDirty || protocolDrafts?.rest?.isDirty || protocolDrafts?.gql?.isDirty
+  const dirtyCount = targets.filter(
+    ({ document, protocolDrafts }) =>
+      document.isDirty ||
+      protocolDrafts?.rest?.isDirty ||
+      protocolDrafts?.gql?.isDirty
   ).length
   if (dirtyCount) {
-    pendingClose.value = { ids: new Set(targets.map((tab) => tab.id)), keepTabID, dirtyCount }
+    pendingClose.value = {
+      ids: new Set(targets.map((tab) => tab.id)),
+      keepTabID,
+      dirtyCount,
+    }
     return
   }
   targets.forEach(closeAndCleanup)

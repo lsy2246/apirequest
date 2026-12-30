@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { MiB, readLimits, storageError } from './table-limits';
+import { MiB, readLimits, storageError } from './limits';
 
 export async function uploadAttachment(
   db: PrismaService,

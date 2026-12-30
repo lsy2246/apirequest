@@ -1,5 +1,5 @@
-import * as E from "fp-ts/Either";
-import { expect } from "vitest";
+import * as E from "fp-ts/Either"
+import { expect } from "vitest"
 
 globalThis.Worker = class {
   constructor() {}
@@ -58,7 +58,7 @@ expect.extend({
 
     const isRight = E.isRight(received)
     const rightSubsetEquals = E.isRight(received)
-      ? !!this.utils.subsetEquality(received.right, expected)
+      ? !!this.utils.subsetEquality.call(this, received.right, expected, [])
       : false
 
     return {

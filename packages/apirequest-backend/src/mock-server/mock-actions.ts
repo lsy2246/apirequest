@@ -12,7 +12,7 @@ parentPort.on('message', async ({ input, port }) => {
   let runtime, context, result;
   try {
     runtime = (await engine).newRuntime();
-    runtime.setMemoryLimit(32*1024*1024);runtime.setMaxStackSize(512*1024);
+    runtime.setMemoryLimit(input.memoryMiB*1024*1024);runtime.setMaxStackSize(512*1024);
     const deadline=Date.now()+input.timeout;
     runtime.setInterruptHandler(()=>Date.now()>=deadline);
     context=runtime.newContext();
@@ -68,6 +68,7 @@ export async function runMockScript(
   timeoutMs = Math.min(capacityLimit('mockDefaultScriptMs'), capacityLimit('mockScriptTimeoutMs')),
   call?: TableCall,
   scope = "",
+  memoryMiB = 32,
 ): Promise<unknown> {
   if (activeScripts >= capacityLimit('mockScriptConcurrency')) {
     if (scriptQueue.length >= capacityLimit('mockScriptQueue'))
@@ -81,7 +82,7 @@ export async function runMockScript(
   );
   try {
     return await mockScriptPool.run(
-      { code, request: { ...request, params }, timeout: timeoutMs, data:!!call, facade:tableFacade, scope },
+      { code, request: { ...request, params }, timeout: timeoutMs, data:!!call, facade:tableFacade, scope, memoryMiB },
       controller.signal, call ? tablePort(call) : undefined,
     );
   } finally {
@@ -157,6 +158,7 @@ export async function resolveMockAction(
   params: Record<string, string>,
   call?: TableCall,
   scope = "",
+  memoryMiB = 32,
 ): Promise<Step> {
   if (step.action !== 'script' && step.action !== 'callback') return step;
   const result =
@@ -165,7 +167,7 @@ export async function resolveMockAction(
           step.script!.code,
           request,
           params,
-          step.script!.timeoutMs,call,scope,
+          step.script!.timeoutMs,call,scope,memoryMiB,
         )
       : await callbackMock(step, request, params);
   if (!result || typeof result !== 'object' || Array.isArray(result))

@@ -1,9 +1,9 @@
-import * as TE from "fp-ts/TaskEither";
-import { client, resolveBackendDocument } from "../GQLClient";
-import { GQLError } from "../GQLClient";
-import { getI18n } from "~/modules/i18n";
-import { backendOperation } from "../operation";
-import type { MockServer } from "../types/MockServer";
+import * as TE from "fp-ts/TaskEither"
+import { client, resolveBackendDocument } from "../GQLClient"
+import { GQLError } from "../GQLClient"
+import { getI18n } from "~/modules/i18n"
+import { backendOperation } from "../operation"
+import type { MockServer } from "../types/MockServer"
 type UpdateMockServerError =
   "mock_server/not_found" | "mock_server/access_denied"
 type DeleteMockServerError =
@@ -64,16 +64,7 @@ export const deleteMockServer = (id: string) =>
     (error) => (error as Error).message as DeleteMockServerError
   )
 // Centralized mapper for backend GraphQL error tokens to user-facing messages.
-export const getErrorMessage = (err: GQLError<string> | string | Error) => {
+export const getErrorMessage = (_err: GQLError<string> | string | Error) => {
   const t = getI18n()
-  // Normalize to GQLError-like shape
-  let gErr: GQLError<string> | null = null
-  if (typeof err === "string") {
-    gErr = { type: "gql_error", error: err }
-  } else if (err instanceof Error) {
-    gErr = { type: "network_error", error: err }
-  } else if ((err as any)?.type) {
-    gErr = err as GQLError<string>
-  }
   return t("error.something_went_wrong")
 }

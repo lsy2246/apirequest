@@ -1,4 +1,5 @@
-import { TableSession } from '../workbench-mcp/data-tables';
+import { readLimits } from '../data-tables/limits';
+import { TableSession } from '../data-tables/service';
 import { unpackLog } from './mock-log-trace';
 import { performance } from 'node:perf_hooks';
 import {
@@ -59,13 +60,6 @@ function integer(input: unknown, field: string, min: number, max: number) {
   return input;
 }
 
-// 新版本不再解释旧标记。误在离线转换前启动时，阻止改写规则或清空尚未迁出的运行行。
-function requireMigrated(rules: RuleSet['rules']) {
-  if (rules.some(rule => rule.steps.some(step =>
-    step.action === 'script' && /^\/\/[ \t]*@mock-state\b/.test(step.script?.code ?? '')
-  ))) throw new ConflictException('请先执行 Mock 数据表迁移');
-}
-
 @Injectable()
 export class MockRuleService {
   constructor(private readonly prisma: PrismaService) {
@@ -96,7 +90,6 @@ export class MockRuleService {
       Number.MAX_SAFE_INTEGER,
     );
     const rules = parseMockRules(body.rules);
-    requireMigrated(rules);
     const result = await this.prisma.$transaction(async (tx) => {
       const [row] = await tx.$queryRaw<{ ruleSet: RuleSet | null }[]>`
         SELECT "ruleSet" FROM "MockServer"
@@ -104,7 +97,6 @@ export class MockRuleService {
         FOR UPDATE
       `;
       if (!row?.ruleSet) throw new NotFoundException('Mock service not found');
-      requireMigrated(row.ruleSet.rules);
       const current = withProgress(
         row.ruleSet,
         await tx.mockRuntime.findMany({
@@ -214,8 +206,6 @@ export class MockRuleService {
         throw new BadRequestException(
           'Choose a Mock collection as the destination',
         );
-      requireMigrated(source.ruleSet.rules);
-      if (target?.ruleSet) requireMigrated(target.ruleSet.rules);
       const rule = source.ruleSet.rules.find((rule) => rule.id === ruleID);
       if (!rule) throw new NotFoundException('Mock rule not found');
       if (target?.ruleSet?.rules.some((entry) => entry.id === ruleID))
@@ -295,7 +285,6 @@ export class MockRuleService {
       `;
       if (!row?.ruleSet) throw new NotFoundException('Mock service not found');
       // 重置只清理匹配进度，独立表的生命周期不再与命中次数关联。
-      requireMigrated(row.ruleSet.rules);
       if (ruleID) {
         const members = row.ruleSet.rules.filter((r) => r.id === ruleID);
         if (!members.length) throw new NotFoundException('Mock rule not found');
@@ -463,29 +452,28 @@ export class MockRuleService {
     request:IncomingMock,
   ){
     const {step,params,hitKey,version,rule}=selected;
-    if (/^\/\/[ \t]*@mock-state\b/.test(step.script?.code ?? ''))
-      throw new ConflictException('请先执行 Mock 数据表迁移');
     const session=new TableSession(this.prisma,owner,'mock:'+id+':'+rule.id);
     const split=hitKey.indexOf('|');
-    const result=await resolveMockAction(step,request,params,c=>session.run(c),split<0?'':hitKey.slice(split+1));
+    const {values}=await readLimits(this.prisma,owner);
+    const result=await resolveMockAction(step,request,params,c=>session.run(c),split<0?'':hitKey.slice(split+1),values.mockMemoryMiB);
     // 生成的状态码、响应头、延迟均通过统一校验后，才允许持久化。
     await session.commit({id,version});
     return result;
   }
 
-  preview(input: unknown) {
+  preview(input: unknown, uid?:string) {
     const raw = object(input, 'preview');
     return this.inspectState(
       { revision: 0, rules: parseMockRules(raw.rules), hits: {}, states: {} },
-      raw,
+      raw,uid,
     );
   }
 
   async inspect(id: string, uid: string, input: unknown) {
-    return this.inspectState(await this.state(id, uid), input);
+    return this.inspectState(await this.state(id, uid), input,uid);
   }
 
-  private async inspectState(current: RuleSet, input: unknown) {
+  private async inspectState(current: RuleSet, input: unknown,uid?:string) {
     const raw = object(input, 'preview');
     const state =
       raw.rules === undefined
@@ -498,7 +486,7 @@ export class MockRuleService {
       : undefined;
     if (step?.action === 'script') {
       try {
-        step = await resolveMockAction(step, request, result.selection!.params);
+        step = await resolveMockAction(step, request, result.selection!.params,undefined,'',uid?(await readLimits(this.prisma,uid)).values.mockMemoryMiB:undefined);
       } catch (error) {
         throw new BadRequestException(
           error instanceof Error ? error.message : String(error),

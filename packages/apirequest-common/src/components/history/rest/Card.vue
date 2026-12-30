@@ -1,11 +1,11 @@
 <template>
   <div
     class="group flex items-stretch"
-    @contextmenu.prevent="options!.tippy.show()"
+    @contextmenu.prevent="options?.tippy?.show()"
   >
     <button
-      type="button"
       v-tippy="{ theme: 'tooltip', delay: [500, 20] }"
+      type="button"
       class="flex w-16 cursor-pointer items-center justify-center truncate px-2"
       :class="entryStatus.className"
       data-testid="history_entry"
@@ -17,12 +17,12 @@
       </span>
     </button>
     <button
-      type="button"
       v-tippy="{
         theme: 'tooltip',
         delay: [500, 20],
         content: entry.updatedOn ? shortDateTime(entry.updatedOn) : null,
       }"
+      type="button"
       class="flex min-w-0 flex-1 cursor-pointer py-2 pr-2 text-left transition group-hover:text-secondaryDark"
       data-testid="history_entry"
       @click="emit('use-entry')"
@@ -112,9 +112,9 @@ const emit = defineEmits<{
   (e: "add-to-collection"): void
 }>()
 
-const tippyActions = ref<TippyComponent | null>(null)
+const tippyActions = ref<HTMLDivElement | null>(null)
 const options = ref<TippyComponent | null>(null)
-const addToCollectionAction = ref<HTMLButtonElement | null>(null)
+const addToCollectionAction = ref<{ $el: HTMLElement } | null>(null)
 
 const t = useI18n()
 
@@ -131,7 +131,8 @@ const duration = computed(() => {
 })
 
 const entryStatus = computed(() => {
-  const foundStatusGroup = findStatusGroup(props.entry.responseMeta.statusCode)
+  const code = props.entry.responseMeta.statusCode
+  const foundStatusGroup = code !== null && findStatusGroup(code)
   return (
     foundStatusGroup || {
       className: "",

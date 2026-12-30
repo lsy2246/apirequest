@@ -1,3 +1,5 @@
+import { exportTables } from '../data-tables/portable'
+import { tableOptions,tableDependencies,tableScope,tableCopy } from '@apirequest/data'
 import { capacityLimit } from 'src/capacity/capacity.service';
 import { requestPayload } from 'src/request-payload';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
@@ -16,11 +18,13 @@ const modules: Record<string, model.Entry['kind'][]> = {
   environments: ['environment'],
   automation: ['automation'],
   mock: ['mock'],
+  tables: ['table'],
 };
 type State = {
   auto: boolean;
   connection: Connection;
   selected: string[];
+  tableOptions?:Record<string,boolean>;
   baseline: Record<string, string>;
   lastSync?: string;
   error?: string;
@@ -63,14 +67,14 @@ export class WorkbenchCloudSync {
     object(input);
     if (this.running) throw new ConflictException('自动同步正在运行，请稍后保存设置');
     const { auto, connection, selected, baseline, lastSync } = input;
-    if (typeof auto !== 'boolean' || !Array.isArray(selected) || selected.length > 6 ||
+    if (typeof auto !== 'boolean' || !Array.isArray(selected) || new Set(selected).size !== selected.length ||
       selected.some((value) => typeof value !== 'string'))
       throw new BadRequestException('无效的自动同步设置');
     object(connection);
     if (connection.provider !== 'webdav' && connection.provider !== 'google')
       throw new BadRequestException('无效的同步源');
     if (auto && (!selected.length || selected.some((value) => !Object.hasOwn(modules, value))))
-      throw new BadRequestException('网页自动同步支持接口、环境、自动化测试和 Mock。设备偏好和抓包请使用手动同步。');
+      throw new BadRequestException('网页自动同步支持接口、环境、自动化测试、Mock 和数据表。设备偏好和抓包请使用手动同步。');
 
     const row = await this.read(uid);
     const previous = row ? decode(row.value) : undefined;
@@ -78,7 +82,7 @@ export class WorkbenchCloudSync {
       previous.connection.url === connection.url && previous.connection.fileName === connection.fileName &&
       previous.connection.username === connection.username && previous.connection.account === connection.account &&
       previous.connection.clientId === connection.clientId;
-    const state: State = { auto, connection: connection as Connection, selected, baseline: sameTarget ? previous.baseline : {} };
+    const state: State = { auto, connection: connection as Connection, selected, tableOptions:tableOptions(input.tableOptions), baseline: sameTarget ? previous.baseline : {} };
     if (sameTarget && previous.lastSync) state.lastSync = previous.lastSync;
     if (typeof lastSync === 'string' && Number.isFinite(Date.parse(lastSync)) &&
       (!state.lastSync || Date.parse(lastSync) > Date.parse(state.lastSync)) &&
@@ -129,11 +133,11 @@ export class WorkbenchCloudSync {
     const cloud = createWorkbenchCloud((input) => this.data.http(input));
     const [remote, raw] = await Promise.all([
       cloud.readCloud(state.connection),
-      this.snapshot(uid, kinds),
+      this.snapshot(uid, kinds,state.tableOptions),
     ]);
     const local = raw.map((entry) => model.sanitizeEntry(entry, false, true));
     const pack = remote.text === null ? model.makePackage([]) : await model.decodePackage(remote.text);
-    const normalized = pack.entries.map((entry) => model.sanitizeEntry(entry, false, true));
+    const normalized = pack.entries.map((entry) => model.sanitizeEntry(tableScope(entry,state.tableOptions,undefined), false, true));
     const ids = model.mergeCatalog(local, normalized).filter((entry) => kinds.has(entry.kind)).map((entry) => entry.id);
     const rows = await model.compare(local, normalized, ids, state.baseline);
     return { rows, local: raw, remote, pack };
@@ -172,7 +176,7 @@ export class WorkbenchCloudSync {
       if (!document || document.revision !== preview.revision)
         throw new ConflictException('工作区同步设置已变化，请重新预览');
       const kinds = new Set(preview.state.selected.flatMap((module) => modules[module] ?? []));
-      const current = new Map((await this.snapshot(uid, kinds)).map((entry) => [entry.id, model.sanitizeEntry(entry, false, true)]));
+      const current = new Map((await this.snapshot(uid, kinds,preview.state.tableOptions)).map((entry) => [entry.id, model.sanitizeEntry(entry, false, true)]));
       const choices = new Map<string, model.SyncRow['choice']>();
       for (const value of input.choices) {
         if (!value || typeof value.id !== 'string' || !['local', 'remote', 'skip', 'both'].includes(value.choice))
@@ -218,14 +222,15 @@ export class WorkbenchCloudSync {
     for (const row of rows) {
       if (row.status === 'same') baseline[row.id] = await model.fingerprint(row.local);
       else if (row.choice === 'local' && row.local) {
-        updated.set(row.id, row.local);
+        updated.set(row.id, tableScope(row.local,state.tableOptions,updated.get(row.id)));
         baseline[row.id] = await model.fingerprint(row.local);
       } else if (row.choice === 'both' && row.local && row.remote) {
-        const duplicate = structuredClone(row.remote);
+        let duplicate = structuredClone(row.remote);
         const id = randomUUID();
         duplicate.id = duplicate.kind + ':' + id;
         duplicate.name += '（导入副本）';
-        if (duplicate.kind === 'request') {
+        if(duplicate.kind==='table')duplicate=tableCopy(row.remote,id);
+        else if (duplicate.kind === 'request') {
           const request = duplicate.data.request as Record<string, unknown>;
           request.name = duplicate.name;
           request._ref_id = id;
@@ -235,7 +240,7 @@ export class WorkbenchCloudSync {
           if ('id' in duplicate.data) duplicate.data.id = id;
         }
         downloads.push(model.restoreOmitted(duplicate, localRaw.get(row.id)));
-        updated.set(row.id, row.local);
+        updated.set(row.id, tableScope(row.local,state.tableOptions,updated.get(row.id)));
         updated.set(duplicate.id, duplicate);
         baseline[row.id] = await model.fingerprint(row.local);
         baseline[duplicate.id] = await model.fingerprint(duplicate);
@@ -258,7 +263,7 @@ export class WorkbenchCloudSync {
     state.baseline = baseline;
   }
 
-  private async snapshot(uid: string, kinds: Set<model.Entry['kind']>): Promise<model.Entry[]> {
+  private async snapshot(uid: string, kinds: Set<model.Entry['kind']>,options?:unknown): Promise<model.Entry[]> {
     const extras = [...kinds].filter((kind) => ['automation', 'load_test', 'websocket', 'mock'].includes(kind));
     const [collections, requests, cases, environments, configurations] = await Promise.all([
       this.prisma.userCollection.findMany({ where: { userUid: uid } }),
@@ -326,6 +331,7 @@ export class WorkbenchCloudSync {
       }
       entries.push(entry);
     }
-    return entries;
+    if(kinds.has('table'))entries.push(...(await exportTables(this.prisma,uid,options)).map(x=>model.EntrySchema.parse(x)))
+    return tableDependencies(entries);
   }
 }

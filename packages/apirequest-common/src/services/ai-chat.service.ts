@@ -1,5 +1,8 @@
 import { updateInheritedPropertiesForAffectedRequests } from "~/helpers/collection/collection"
-import { ensureRemoteRequest, ensureRemoteCollection } from "~/helpers/remote-collections"
+import {
+  ensureRemoteRequest,
+  ensureRemoteCollection,
+} from "~/helpers/remote-collections"
 import { WorkspaceType } from "~/helpers/backend/enums"
 import { getWebBackend } from "~/platform/web-backend"
 import { Service } from "dioc"
@@ -105,10 +108,7 @@ import {
   lookupRequest,
   pickByName,
 } from "~/helpers/aichat/collections"
-import {
-  getFoldersByPath,
-  resolveSaveContextOnCollectionReorder,
-} from "~/helpers/collection/collection"
+import { resolveSaveContextOnCollectionReorder } from "~/helpers/collection/collection"
 import {
   runChatCommand,
   applyToolCall,
@@ -218,7 +218,14 @@ interface EnvVar {
   secret: boolean
 }
 interface CollectionRunSnapshot {
-  status: "idle" | "running" | "pausing" | "paused" | "completed" | "stopped" | "error"
+  status:
+    | "idle"
+    | "running"
+    | "pausing"
+    | "paused"
+    | "completed"
+    | "stopped"
+    | "error"
   meta: TestRunnerMeta
   resultCollection?: HoppCollection
 }
@@ -2709,7 +2716,7 @@ export class AIChatService extends Service {
       case "select_environment":
         return this.selectEnv(String(args.name ?? "").trim())
       case "add_or_update_environment_variables":
-        return this.addEnvVars(args.variables, batch.generation)
+        return this.addEnvVars(args.variables)
       case "create_collection":
         return this.createCollection(String(args.name ?? "").trim())
       case "save_request_to_collection":
@@ -2733,8 +2740,7 @@ export class AIChatService extends Service {
       case "set_collection_properties":
         return this.setCollectionProperties(
           String(args.collection ?? "").trim(),
-          args,
-          batch.generation
+          args
         )
       case "set_request_description":
         return this.setRequestDescription(
@@ -2957,10 +2963,7 @@ export class AIChatService extends Service {
     return `Several environments match "${name}": ${matches.join(", ")} — which one?${shared ? " Some share a name; rename one first." : ""}`
   }
   /** Adds / updates variables in the currently selected environment. */
-  private async addEnvVars(
-    variables: unknown,
-    generation = this.turnGeneration
-  ): Promise<string> {
+  private async addEnvVars(variables: unknown): Promise<string> {
     const parsedVars = this.toEnvVars(variables)
     if (parsedVars.error) return `⚠️ ${parsedVars.error}`
     const incoming = parsedVars.variables
@@ -3070,7 +3073,6 @@ export class AIChatService extends Service {
       return this.collectionMiss(
         name,
         lookup,
-        false,
         `I couldn't find a collection named "${name}". Available: ${names || "none"}.`
       )
     }
@@ -3569,8 +3571,7 @@ export class AIChatService extends Service {
       unloaded?: true
       moved?: true
     } | null,
-    team = false,
-    notFound = `I couldn't find a ${""}collection named "${ref}".`
+    notFound = `I couldn't find a collection named "${ref}".`
   ): string {
     if (lookup?.moved) return WORKSPACE_MOVED_REPLY
     if (lookup?.unloaded) {
@@ -3681,8 +3682,7 @@ export class AIChatService extends Service {
    */
   private async setCollectionProperties(
     collName: string,
-    args: Record<string, unknown>,
-    generation = this.turnGeneration
+    args: Record<string, unknown>
   ): Promise<string> {
     if (!collName) return "Which collection should I update?"
     // ---- parse the requested changes first (no partial writes) ----
@@ -3947,7 +3947,7 @@ export class AIChatService extends Service {
         const stored = folder?.requests[ctx.requestIndex]
         if (stored) {
           editRESTRequest(ctx.folderPath, ctx.requestIndex, {
-            ...await ensureRemoteRequest(stored),
+            ...(await ensureRemoteRequest(stored)),
             description,
           })
           await this.syncOpenTabDescription(ctx, description)
@@ -4098,45 +4098,20 @@ export class AIChatService extends Service {
     const lastIndex = indices[indices.length - 1]
     const parentPath = indices.slice(0, -1).join("/")
     if (platform.localDesktop) {
-      const { useWorkbenchRequestCases } = await import("~/composables/workbenchRequestCases")
-      await useWorkbenchRequestCases().removeLocalTarget({ kind: "collection", id: node.id || node._ref_id! })
+      const { useWorkbenchRequestCases } =
+        await import("~/composables/workbenchRequestCases")
+      await useWorkbenchRequestCases().removeLocalTarget({
+        kind: "collection",
+        id: node.id || node._ref_id!,
+      })
     } else if (parentPath) removeRESTFolder(path, node.id)
     else removeRESTCollection(lastIndex, node.id)
-    const tree = restCollectionStore.value.state
     resolveSaveContextOnCollectionReorder({
       lastIndex,
       newIndex: -1,
       folderPath: parentPath,
-      length: (parentPath ? getFoldersByPath(tree, parentPath) : tree).length,
     })
-    this.shiftNestedSaveContexts(parentPath, lastIndex)
     flushLocalStoresForCollectionTree(node)
-  }
-  /**
-   * The sidebar's re-index covers the removed node's siblings only; tabs bound
-   * deeper inside a later sibling shift too, or a save writes elsewhere.
-   */
-  private shiftNestedSaveContexts(parentPath: string, removedIndex: number) {
-    const depth = parentPath ? parentPath.split("/").length : 0
-    const tabs = this.tabService.getTabsRefTo(
-      (tab) =>
-        tab.document.type !== "test-runner" &&
-        tab.document.saveContext?.originLocation === "user-collection"
-    )
-    for (const tab of tabs) {
-      const doc = tab.value.document
-      if (doc.type === "test-runner") continue
-      const ctx = doc.saveContext
-      if (ctx?.originLocation !== "user-collection") continue
-      const parts = ctx.folderPath.split("/")
-      if (parts.length <= depth + 1) continue
-      if (parts.slice(0, depth).join("/") !== parentPath) continue
-      const index = parseInt(parts[depth])
-      if (index > removedIndex) {
-        parts[depth] = String(index - 1)
-        ctx.folderPath = parts.join("/")
-      }
-    }
   }
   private async setCollectionDescription(
     collName: string,
@@ -4263,14 +4238,21 @@ export class AIChatService extends Service {
       environment = resolved
     }
     const docs = await this.loadPublishedDocs(target.id)
-    if (docs.length > 1) return "Choose the publication in Documentation Management."
+    if (docs.length > 1)
+      return "Choose the publication in Documentation Management."
     const existing = docs[0]
     if (existing && !title && !environment) return existing.url
     // 更新同样会重新生成公开内容，提交前确认目标集合及所选环境。
     if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY
-    const confirmed = await this.confirm("publish-docs", target.name, generation, {
-      environment: environment?.name ?? existing?.environmentName ?? undefined,
-    })
+    const confirmed = await this.confirm(
+      "publish-docs",
+      target.name,
+      generation,
+      {
+        environment:
+          environment?.name ?? existing?.environmentName ?? undefined,
+      }
+    )
     if (!confirmed) return `Didn't publish **${target.name}**.`
     if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY
     let info: PublishedDocInfo
@@ -4345,7 +4327,8 @@ export class AIChatService extends Service {
     if (!docs.length) {
       return `**${target.name}** has no published documentation.`
     }
-    if (docs.length > 1) return "Choose the publication in Documentation Management."
+    if (docs.length > 1)
+      return "Choose the publication in Documentation Management."
     const doc = docs[0]
     // Irreversible: the public link breaks and a snapshot is gone for good.
     if (this.workspaceMoved()) return WORKSPACE_MOVED_REPLY

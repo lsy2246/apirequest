@@ -1,4 +1,4 @@
-import { Environment } from "@apirequest/data";
+import { Environment } from "@apirequest/data"
 
 type SortOrder = "asc" | "desc"
 
@@ -49,22 +49,5 @@ export const sortPersonalEnvironmentsAlphabetically = (
     environments,
     order,
     (env) => env.name
-  )
-}
-
-/**
- * Returns an object with sorted team environments and index.
- * @param environments Array of team environments.
- * @param order Sorting order.
- * @returns {EnvironmentWithIndex<Environment>[]} Object with sorted environments and their index.
- */
-export const sortTeamEnvironmentsAlphabetically = (
-  environments: Environment[],
-  order: SortOrder
-): EnvironmentWithIndex<Environment>[] => {
-  return sortEnvironmentsAlphabetically<Environment>(
-    environments,
-    order,
-    (env) => env.environment.name
   )
 }

@@ -1,3 +1,4 @@
+import {tableReadOps,tableWriteOps} from "./tables/engine.js"
 import { mockAssertionFields } from "./workbench-verification"
 import { z } from "zod"
 import {
@@ -45,6 +46,7 @@ const web = ["web"] as const
 const syncRead = [
   ...savedDomains.filter((r) => r !== "documentation"),
   "preferences",
+  "tables",
   "request_cases",
   "mock",
   "capture_rules",
@@ -167,8 +169,8 @@ for (const verb of ["start", "stop"])
     ["mock", "write"],
   ])
 // 数据表还需要表级授权。令牌只能使用记录命令，不能创建表或扩大自身权限。
-register("tables.query","tables","read",{table:id,op:z.enum(["get","find","findOne","count"]),data:data.optional()},"Query workspace data table rows","service",web)
-register("tables.mutate","tables","write",{table:id,op:z.enum(["insert","insertMany","update","delete","upsert","increment"]),data},"Change workspace data table rows","service",web)
+register("tables.query","tables","read",{table:id,op:z.enum(tableReadOps),data:data.optional()},"Query workspace data table rows","service",both)
+register("tables.mutate","tables","write",{table:id,op:z.enum(tableWriteOps),data},"Change workspace data table rows","service",both)
 register("mock.preview", "mock", "read", { data }, "Evaluate a proposed rule set against a sample request")
 register(
   "mock.configure",
@@ -209,7 +211,7 @@ register(
   "data_sync.export",
   "data_sync",
   "read",
-  { includeCapture: z.boolean().optional() },
+  { includeCapture: z.boolean().optional(),tableOptions:z.object({rows:z.boolean().optional(),files:z.boolean().optional(),history:z.boolean().optional(),settings:z.boolean().optional()}).strict().optional() },
   "Export complete local workspace entries with credentials and attachments",
   "session",
   both,

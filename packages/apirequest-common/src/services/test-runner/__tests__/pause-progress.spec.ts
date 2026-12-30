@@ -26,6 +26,7 @@ const config = {
 function fixture() {
   const request = getDefaultRESTRequest()
   const collection = makeCollection({
+    description: null,
     name: "Suite",
     folders: [],
     headers: [],

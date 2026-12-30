@@ -10,23 +10,30 @@
 </template>
 
 <script setup lang="ts">
-import "./monaco-setup"
-import { VueMonacoEditor } from "@guolao/vue-monaco-editor";
-import { watchDebounced } from "@vueuse/core";
-import * as monaco from "monaco-editor";
-import { v4 as uuidv4 } from "uuid";
-import { computed, onActivated, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import { monaco, typescript } from "./monaco-setup"
+import { VueMonacoEditor } from "@guolao/vue-monaco-editor"
+import { watchDebounced } from "@vueuse/core"
+import { v4 as uuidv4 } from "uuid"
+import {
+  computed,
+  onActivated,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  watch,
+} from "vue"
 
-import { useColorMode } from "~/composables/theming";
-import { MODULE_PREFIX } from "@apirequest/js-sandbox/scripting";
+import { useColorMode } from "~/composables/theming"
+import { MODULE_PREFIX } from "@apirequest/js-sandbox/scripting"
 
 // Import type definitions as raw strings
-import postRequestTypes from "~/types/post-request.d.ts?raw";
-import preRequestTypes from "~/types/pre-request.d.ts?raw";
+import postRequestTypes from "~/types/post-request.d.ts?raw"
+import preRequestTypes from "~/types/pre-request.d.ts?raw"
 
 const props = withDefaults(
   defineProps<{
-    modelValue: string
+    modelValue?: string
     type: "pre-request" | "post-request"
     readOnly?: boolean
     isActive?: boolean
@@ -50,9 +57,13 @@ function editorMounted(instance: monaco.editor.IStandaloneCodeEditor) {
   editor.value = instance
   emit("ready")
 }
-watch(() => props.isActive, (active) => {
-  if (active) editor.value?.layout()
-}, { flush: "post" })
+watch(
+  () => props.isActive,
+  (active) => {
+    if (active) editor.value?.layout()
+  },
+  { flush: "post" }
+)
 onActivated(() => editor.value?.layout())
 
 const editorModel = ref<monaco.editor.ITextModel | null>(null)
@@ -91,24 +102,24 @@ const ensureCompilerOptions = (() => {
       return
     }
 
-    monaco.languages.typescript.typescriptDefaults.setCompilerOptions({
+    typescript.typescriptDefaults.setCompilerOptions({
       allowJs: true,
       checkJs: true,
       allowSyntheticDefaultImports: true,
       esModuleInterop: true,
-      moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs,
-      module: monaco.languages.typescript.ModuleKind.ESNext,
+      moduleResolution: typescript.ModuleResolutionKind.NodeJs,
+      module: typescript.ModuleKind.ESNext,
       noEmit: true,
-      // Target set to ES2022 to support modern JavaScript features used in scripts
+      // Target set to ESNext to support modern JavaScript features used in scripts
       // (e.g., top-level await, class fields, improved error handling)
-      target: monaco.languages.typescript.ScriptTarget.ES2022,
+      target: typescript.ScriptTarget.ESNext,
       allowNonTsExtensions: true,
       // Enable top-level await support with proper lib configuration
       // dom.iterable is required for DOM collection iterators (Headers.entries(), etc.)
       lib: ["es2022", "es2022.promise", "dom", "dom.iterable"],
     })
 
-    monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({
+    typescript.typescriptDefaults.setDiagnosticsOptions({
       noSemanticValidation: false,
       noSyntaxValidation: false,
       // Disable specific error codes that interfere with top-level await in module context
@@ -155,11 +166,10 @@ onMounted(() => {
     props.type === "pre-request" ? preRequestTypes : postRequestTypes
   const typeDefUri = `inmemory://types/${props.type}-${uuid}.d.ts`
 
-  contextTypeDefRef.value =
-    monaco.languages.typescript.typescriptDefaults.addExtraLib(
-      typeDefContent,
-      typeDefUri
-    )
+  contextTypeDefRef.value = typescript.typescriptDefaults.addExtraLib(
+    typeDefContent,
+    typeDefUri
+  )
 })
 
 onUnmounted(() => {
@@ -218,10 +228,7 @@ const resolveAndAddDTS = async (url: string) => {
   typeDefCache.set(url, dtsURL)
 
   const libUri = `inmemory://lib/${encodeURIComponent(url)}.d.ts`
-  const disposable = monaco.languages.typescript.typescriptDefaults.addExtraLib(
-    dtsText,
-    libUri
-  )
+  const disposable = typescript.typescriptDefaults.addExtraLib(dtsText, libUri)
 
   // Clean up old one if already tracked
   extraLibRefs.get(url)?.dispose()

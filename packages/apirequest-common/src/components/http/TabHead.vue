@@ -261,13 +261,13 @@ const emit = defineEmits<{
   (event: "share-tab-request"): void
 }>()
 
-const tippyActions = ref<TippyComponent | null>(null)
+const tippyActions = ref<HTMLDivElement | null>(null)
 const options = ref<TippyComponent | null>(null)
 
-const renameAction = ref<HTMLButtonElement | null>(null)
-const closeAction = ref<HTMLButtonElement | null>(null)
-const closeAllAction = ref<HTMLButtonElement | null>(null)
-const closeOthersAction = ref<HTMLButtonElement | null>(null)
-const duplicateAction = ref<HTMLButtonElement | null>(null)
-const shareRequestAction = ref<HTMLButtonElement | null>(null)
+const renameAction = ref<{ $el: HTMLElement } | null>(null)
+const closeAction = ref<{ $el: HTMLElement } | null>(null)
+const closeAllAction = ref<{ $el: HTMLElement } | null>(null)
+const closeOthersAction = ref<{ $el: HTMLElement } | null>(null)
+const duplicateAction = ref<{ $el: HTMLElement } | null>(null)
+const shareRequestAction = ref<{ $el: HTMLElement } | null>(null)
 </script>

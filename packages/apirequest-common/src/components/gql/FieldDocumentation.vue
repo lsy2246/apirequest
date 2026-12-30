@@ -28,26 +28,20 @@
       </AppMarkdown>
     </div>
 
-    <GqlArguments :field="field" :readonly="readonly" />
+    <GqlArguments v-if="'args' in field" :field="field" :readonly="readonly" />
     <GqlFields :type="resolvedType" :show-add-field="!readonly" />
     <GqlDirectives :field="field" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { GraphQLOutputType, getNamedType } from "graphql";
-import { computed } from "vue";
-import { useI18n } from "~/composables/i18n";
-
-interface Field {
-  name: string
-  description: string | null
-  deprecationReason: string
-  type: GraphQLOutputType
-}
+import { getNamedType } from "graphql"
+import type { ExplorerFieldDef } from "~/helpers/graphql/explorer"
+import { computed } from "vue"
+import { useI18n } from "~/composables/i18n"
 
 const props = defineProps<{
-  field: Field
+  field: ExplorerFieldDef
   readonly?: boolean
 }>()
 

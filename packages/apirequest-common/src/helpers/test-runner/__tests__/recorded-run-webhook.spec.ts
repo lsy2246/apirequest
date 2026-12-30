@@ -22,6 +22,13 @@ vi.mock("../report", () => ({
 }))
 vi.mock("../saved-report", () => ({ savedReportTab: vi.fn() }))
 const collection = makeCollection({
+  description: null,
+  headers: [],
+  variables: [],
+  auth: { authType: "inherit", authActive: true },
+  preRequestScript: "",
+  testScript: "",
+
   name: "Manual plan",
   folders: [],
   requests: [],

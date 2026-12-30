@@ -1,3 +1,5 @@
+import { tablesAPI } from "../data-tables"
+import { tableDependencies } from "@apirequest/data"
 import {
   mockRuleAPI,
   type RuleServer,
@@ -40,7 +42,6 @@ import {
   validatePortablePlan,
 } from "~/helpers/native-workbench-config"
 import { platform } from "~/platform"
-import { invoke } from "@tauri-apps/api/core"
 import { SETTINGS_SCHEMA } from "~/services/persistence/validation-schemas"
 import { CaseSchema } from "~/helpers/request-cases/model"
 import { type Entry, restoreOmitted, sanitizeEntry } from "./model"
@@ -65,6 +66,7 @@ export const kindLabels: Record<Entry["kind"], string> = {
   websocket: "WebSocket 配置",
   preference: "应用偏好",
   capture: "抓包",
+  table: "数据表",
 }
 
 function hydrate(id: string, vars: any[]) {
@@ -72,7 +74,10 @@ function hydrate(id: string, vars: any[]) {
   return vars.map((variable, index) => ({
     ...variable,
     secret: false,
-    currentValue: current.getEnvironmentVariableValue(id, index) ?? variable.currentValue ?? "",
+    currentValue:
+      current.getEnvironmentVariableValue(id, index) ??
+      variable.currentValue ??
+      "",
   }))
 }
 export type CatalogCounts = Partial<Record<ModuleID, number>>
@@ -101,7 +106,8 @@ export async function snapshot(
   sensitive = false,
   attachments = true,
   includeCapture = false,
-  modules?: readonly ModuleID[]
+  modules?: readonly ModuleID[],
+  tableOptions?: Record<string, boolean>
 ): Promise<Entry[]> {
   const includes = (module: ModuleID) => !modules || modules.includes(module)
   const interfaces = includes("interfaces")
@@ -255,7 +261,13 @@ export async function snapshot(
   }
   if (includeCapture && includes("capture"))
     entries.push(...(await snapshotCapture()))
-  return entries.map((e) => sanitizeEntry(e, sensitive, attachments))
+  if (includes("tables"))
+    entries.push(
+      ...(await tablesAPI({ op: "exportTables", options: tableOptions }))
+    )
+  return tableDependencies(entries).map((e: Entry) =>
+    sanitizeEntry(e, sensitive, attachments)
+  )
 }
 
 async function nativeExtras(
@@ -379,7 +391,6 @@ export async function importEntries(
   const envItems = items.filter((e) => e.kind === "environment")
   for (const entry of envItems) {
     const parsed = Environment.safeParse({
-
       id:
         entry.id === eid("global")
           ? (getGlobalVariableID() ?? "global")
@@ -462,6 +473,9 @@ export async function importEntries(
       for (const request of folder.requests)
         if (mapped[rid(ref(request)!)]) request.id = mapped[rid(ref(request)!)]
   }
+  const tables = items.filter((e) => e.kind === "table")
+  if (native() && tables.length)
+    await tablesAPI({ op: "importTables", entries: tables, dryRun })
   if (dryRun) return
   await importCapture(captures, false)
   if (items.some((e) => e.kind === "collection" || e.kind === "request")) {
@@ -479,17 +493,18 @@ export async function importEntries(
           ? (getGlobalVariableID() ?? "global")
           : entry.id.slice(12)),
       variables = entry.data.variables as Environment["variables"]
-    populateLocalStoresFromVariables(entry.id === eid("global") ? "Global" : id, variables)
+    populateLocalStoresFromVariables(
+      entry.id === eid("global") ? "Global" : id,
+      variables
+    )
     if (entry.id === eid("global")) {
       setGlobalEnvID(id)
       setGlobalEnvVariables({
-
         variables: stripClientLocalValuesForWire(variables),
       })
     } else {
       const index = environments.findIndex((e) => e.id === id),
         value = {
-
           id,
           name: String(entry.data.name),
           variables: stripClientLocalValuesForWire(variables),

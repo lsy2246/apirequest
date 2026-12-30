@@ -72,7 +72,7 @@ const ENTITIES: &[&str] = &[
     "history_settings",
     "workspace_settings",
     "notification_channel",
-    "workspace", "script", "cookie", "data_sync", "preferences",
+    "workspace", "script", "cookie", "data_sync", "preferences", "tables",
     "data_catalog",
 ];
 
@@ -432,7 +432,7 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Response<Full<Bytes>> {
 }
 
 fn tools(permissions: &[Permission]) -> Vec<Value> {
-    let records = permissions.iter().filter(|p| !matches!(p.resource.as_str(), "workspace" | "script" | "cookie" | "data_sync" | "preferences"));
+    let records = permissions.iter().filter(|p| !matches!(p.resource.as_str(), "workspace" | "script" | "cookie" | "data_sync" | "preferences" | "tables"));
     let readable: Vec<_> = records.clone().map(|p| &p.resource).collect();
     let writable: Vec<_> = records.filter(|p| matches!(p.access, PermissionAccess::Write | PermissionAccess::Full)).map(|p| &p.resource).collect();
     let catalog: Vec<Value> = serde_json::from_str(include_str!("../../../packages/apirequest-backend/src/workbench-mcp/workbench-tools.json"))

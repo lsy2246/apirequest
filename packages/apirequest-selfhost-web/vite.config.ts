@@ -1,3 +1,4 @@
+import { workbenchWasmAssets, workbenchChunks } from "./build-chunks"
 import { randomUUID } from "node:crypto"
 import { defineConfig, loadEnv, normalizePath, type Plugin } from "vite"
 import { APP_INFO, META_TAGS } from "./meta"
@@ -109,6 +110,7 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       maxParallelFileOps: 2,
+      output: { manualChunks: workbenchChunks() },
     },
   },
   worker: {
@@ -166,6 +168,7 @@ export default defineConfig({
     dedupe: ["vue"],
   },
   plugins: [
+    workbenchWasmAssets(),
     captureEnabled &&
       workbenchCapture(
         ENV.VITE_BASE_URL,
@@ -351,15 +354,19 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         navigateFallback: undefined,
-        globIgnores: ["**/*.html", "**/assets/**"],
+        // Only precache the manifest and icons supplied by the PWA plugin.
+        // Navigation and hashed assets use the runtime strategies below.
+        globPatterns: [],
         runtimeCaching: [{
           urlPattern: ({ url, sameOrigin, request }) => sameOrigin &&
             url.pathname.startsWith("/assets/") &&
-            ["script", "style", "font", "worker"].includes(request.destination),
+            (["script", "style", "font", "worker"].includes(request.destination) ||
+              /^\/assets\/jq-[\w-]+\.wasm$/.test(url.pathname)),
           handler: "CacheFirst",
           options: {
             cacheName: "apirequest-immutable-assets",
-            expiration: { maxEntries: 96, maxAgeSeconds: 7 * 24 * 3600 },
+            // Opening the request editor and its scripts loads over 150 assets.
+            expiration: { maxEntries: 256, maxAgeSeconds: 7 * 24 * 3600 },
           },
         }, {
           urlPattern: ({ request, url }) => request.mode === "navigate" &&

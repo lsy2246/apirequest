@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest"
 import { Inspector, InspectionService, InspectorResult } from "../"
 import { TestContainer } from "dioc/testing"
+import { getDefaultRESTRequest } from "@apirequest/data"
 import { computed, ref } from "vue"
 import { refWithControl } from "@vueuse/core"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
@@ -35,7 +36,7 @@ const mockRESTTab = {
   id: "test",
   document: {
     type: "request" as const,
-    request: {},
+    request: getDefaultRESTRequest(),
     response: null,
     isDirty: false,
     optionTabPreference: "params" as const,

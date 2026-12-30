@@ -473,7 +473,7 @@ export async function executeSessionAction(call: ActionCall): Promise<unknown> {
   }
   if (action === "data_sync.export" || action === "data_sync.apply") {
     const { snapshot, importEntries } = await import("./data-sync/workspace")
-    const local = await snapshot(true, true, p.includeCapture ?? true)
+    const local = await snapshot(true, true, p.includeCapture ?? true,undefined,p.tableOptions)
     if (action === "data_sync.export") return local
     const { EntrySchema } = await import("./data-sync/model")
     const entries = EntrySchema.array().parse(p.entries)

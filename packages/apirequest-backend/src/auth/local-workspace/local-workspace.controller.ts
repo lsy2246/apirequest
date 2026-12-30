@@ -1,5 +1,5 @@
 import { PrismaService } from 'src/prisma/prisma.service';
-import { scriptTables } from 'src/workbench-mcp/data-tables';
+import { scriptTables } from 'src/data-tables/service';
 import { Body } from '@nestjs/common';
 import { CapacityRate, CapacityService } from 'src/capacity/capacity.service';
 import { AdoptLocalCollectionsDto } from './adopt-collections.dto';

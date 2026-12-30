@@ -316,6 +316,10 @@ function ch() {
   }
 }
 
+function isCommentStart(next: number) {
+  return code === 47 && string.charCodeAt(end + 1) === next
+}
+
 function lex() {
   lastEnd = end
 
@@ -326,7 +330,7 @@ function lex() {
     }
 
     // Handle single-line comments
-    if (code === 47 && string.charCodeAt(end + 1) === 47) {
+    if (isCommentStart(47)) {
       const commentStart = end
       ch() // Skip first '/'
       ch() // Skip second '/'
@@ -347,7 +351,7 @@ function lex() {
     }
 
     // Handle multi-line comments
-    if (code === 47 && string.charCodeAt(end + 1) === 42) {
+    if (isCommentStart(42)) {
       const commentStart = end
       ch() // Skip '/'
       ch() // Skip '*'

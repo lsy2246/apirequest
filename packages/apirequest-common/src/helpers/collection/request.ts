@@ -1,7 +1,11 @@
-import { HoppCollection, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data";
-import { getAffectedIndexes } from "./affectedIndex";
-import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
-import { getService } from "~/modules/dioc";
+import {
+  HoppCollection,
+  HoppGQLRequest,
+  HoppRESTRequest,
+} from "@apirequest/data"
+import { getAffectedIndexes } from "./affectedIndex"
+import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
+import { getService } from "~/modules/dioc"
 
 /**
  * Resolve save context on reorder
@@ -38,17 +42,20 @@ export function resolveSaveContextOnRequestReorder(payload: {
     return (
       tab.document.saveContext?.originLocation === "user-collection" &&
       tab.document.saveContext.folderPath === folderPath &&
+      tab.document.saveContext.requestIndex !== undefined &&
       affectedIndexes.has(tab.document.saveContext.requestIndex)
     )
   })
 
   for (const tab of tabs) {
-    if (tab.value.document.saveContext?.originLocation === "user-collection") {
-      const newIndex = affectedIndexes.get(
-        tab.value.document.saveContext?.requestIndex
-      )!
-      tab.value.document.saveContext.requestIndex = newIndex
-    }
+    const ctx = tab.value.document.saveContext
+    if (
+      ctx?.originLocation !== "user-collection" ||
+      ctx.requestIndex === undefined
+    )
+      continue
+    const next = affectedIndexes.get(ctx.requestIndex)
+    if (next !== undefined) ctx.requestIndex = next
   }
 }
 

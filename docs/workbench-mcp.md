@@ -203,3 +203,17 @@ MCP_TEST_BACKEND=http://127.0.0.1:3171 node scripts/workbench-browser.integratio
 ```
 
 桌面端在 `desktop/src-tauri` 下运行 `cargo test --locked`。构建带桌面前端的调试应用后，用 `python3 tests/smoke.py target/debug/apirequest-native` 验证原生窗口、审批、文档和重启。
+
+## 数据表
+
+Web 和桌面都通过 `workbench_execute` 调用 `tables.query` 与 `tables.mutate`，需要 `tables` 的相应读写权限。写入遵循工作区审批设置。操作以表代码寻址，返回结果受工作区脚本数据读取限制。管理表结构、清理和直接传输附件由工作台界面处理。拥有全部同步权限的客户端调用 `data_sync.export` 时可显式传入 `tableOptions`，默认不包含记录、附件、历史或容量设置。
+
+```json
+{"items":[{"action":"tables.query","params":{"table":"orders","op":"find","data":{"where":{"amount":{"gte":"10.00"}},"limit":20}}}]}
+```
+
+更新时将查询返回的记录 ID 和版本填入 `id` 和 `ifVersion`。遇到版本冲突先重新查询。
+
+```json
+{"items":[{"action":"tables.mutate","params":{"table":"orders","op":"update","data":{"id":"row-id","ifVersion":1,"data":{"amount":"12.30"}}}}]}
+```

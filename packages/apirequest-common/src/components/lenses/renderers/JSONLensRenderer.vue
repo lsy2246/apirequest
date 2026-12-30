@@ -60,7 +60,9 @@
           @click="copyResponse"
         />
         <tippy
-          v-if="showResponse && response.body && !isEditable"
+          v-if="
+            showResponse && 'body' in response && response.body && !isEditable
+          "
           interactive
           trigger="click"
           theme="popover"
@@ -253,31 +255,38 @@
 </template>
 
 <script setup lang="ts">
-import IconWrapText from "~icons/lucide/wrap-text";
-import IconFilter from "~icons/lucide/filter";
-import IconMore from "~icons/lucide/more-horizontal";
-import IconNetwork from "~icons/lucide/network";
-import IconSave from "~icons/lucide/save";
-import IconEraser from "~icons/lucide/eraser";
-import * as LJSON from "lossless-json";
-import * as O from "fp-ts/Option";
-import * as E from "fp-ts/Either";
-import { pipe } from "fp-ts/function";
-import { computed, ref, reactive } from "vue";
-import { computedAsync, refDebounced } from "@vueuse/core";
-import { useCodemirror } from "@composables/codemirror";
-import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse";
-import jsonParse, { JSONObjectMember, JSONValue } from "~/helpers/jsonParse";
-import { getJSONOutlineAtPos } from "~/helpers/newOutline";
-import { convertIndexToLineCh, convertLineChToIndex } from "~/helpers/editor/utils";
-import { useI18n } from "@composables/i18n";
-import { useCopyResponse, useResponseBody, useDownloadResponse } from "@composables/lens-actions";
-import { defineActionHandler, invokeAction } from "~/helpers/actions";
-import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
-import { useNestedSetting } from "~/composables/settings";
-import { toggleNestedSetting } from "~/newstore/settings";
-import { HoppRESTRequestResponse } from "@apirequest/data";
-import { useScrollerRef } from "~/composables/useScrollerRef";
+import IconWrapText from "~icons/lucide/wrap-text"
+import IconFilter from "~icons/lucide/filter"
+import IconMore from "~icons/lucide/more-horizontal"
+import IconNetwork from "~icons/lucide/network"
+import IconSave from "~icons/lucide/save"
+import IconEraser from "~icons/lucide/eraser"
+import * as LJSON from "lossless-json"
+import * as O from "fp-ts/Option"
+import * as E from "fp-ts/Either"
+import { pipe } from "fp-ts/function"
+import { computed, ref, reactive } from "vue"
+import { computedAsync, refDebounced } from "@vueuse/core"
+import { useCodemirror } from "@composables/codemirror"
+import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse"
+import jsonParse, { JSONObjectMember, JSONValue } from "~/helpers/jsonParse"
+import { getJSONOutlineAtPos } from "~/helpers/newOutline"
+import {
+  convertIndexToLineCh,
+  convertLineChToIndex,
+} from "~/helpers/editor/utils"
+import { useI18n } from "@composables/i18n"
+import {
+  useCopyResponse,
+  useResponseBody,
+  useDownloadResponse,
+} from "@composables/lens-actions"
+import { defineActionHandler, invokeAction } from "~/helpers/actions"
+import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils"
+import { useNestedSetting } from "~/composables/settings"
+import { toggleNestedSetting } from "~/newstore/settings"
+import { HoppRESTRequestResponse } from "@apirequest/data"
+import { useScrollerRef } from "~/composables/useScrollerRef"
 
 const t = useI18n()
 
@@ -316,7 +325,10 @@ const { containerRef } = useScrollerRef(
 
 const emit = defineEmits<{
   (e: "save-as-example"): void
-  (e: "update:response", val: HoppRESTRequestResponse | HoppRESTResponse): void
+  (
+    e: "update:response",
+    val: HoppRESTRequestResponse | HoppRESTResponse | null
+  ): void
 }>()
 
 const showResponse = computed(() => {
@@ -343,9 +355,7 @@ type BodyParseError =
 
 const responseJsonObject = computed(() => {
   if (isHttpResponse.value) {
-    const { responseBodyText } = useResponseBody(
-      props.response as HoppRESTResponse
-    )
+    const { responseBodyText } = useResponseBody(props.response)
 
     return pipe(
       responseBodyText.value,
@@ -409,13 +419,11 @@ const jsonResponseBodyText = computedAsync(
 )
 
 const jsonBodyText = computed(() => {
-  const { responseBodyText } = useResponseBody(
-    props.response as HoppRESTResponse
-  )
+  const { responseBodyText } = useResponseBody(props.response)
 
   const rawValue = pipe(
     jsonResponseBodyText.value,
-    E.getOrElse(() => responseBodyText.value)
+    E.getOrElseW(() => responseBodyText.value)
   )
 
   // If the rawValue is already an object (from JSON filtering), stringify it directly
@@ -440,7 +448,7 @@ const jsonBodyText = computed(() => {
   return pipe(
     stringValue,
     O.tryCatchK(LJSON.parse),
-    O.map((val) => LJSON.stringify(val, undefined, 2)),
+    O.map((val) => LJSON.stringify(val, undefined, 2) ?? stringValue),
     O.getOrElse(() => stringValue)
   )
 })
@@ -503,7 +511,9 @@ const eraseResponse = () => {
 const { downloadIcon, downloadResponse } = useDownloadResponse(
   "application/json",
   computed(() =>
-    !props.isEditable && "body" in props.response ? props.response.body : jsonBodyText.value
+    !props.isEditable && "body" in props.response
+      ? props.response.body
+      : jsonBodyText.value
   ),
   t("filename.lens", {
     request_name: responseName.value,

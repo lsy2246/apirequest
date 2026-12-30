@@ -207,23 +207,25 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from "@composables/i18n";
-import { useReadonlyStream, useStream } from "@composables/stream";
-import { isEqual } from "lodash-es";
-import { computed, ref } from "vue";
-import { HoppTestResult } from "~/helpers/types/HoppTestResult";
-import { globalEnv$, selectedEnvironmentIndex$, setSelectedEnvironmentIndex } from "~/newstore/environments";
-import { exportTestResults } from "~/helpers/import-export/export/testResults";
-import IconCheck from "~icons/lucide/check";
-import IconTrash2 from "~icons/lucide/trash-2";
-import IconClose from "~icons/lucide/x";
-import IconDownload from "~icons/lucide/download";
-import { GlobalEnvironment } from "@apirequest/data";
-import { useVModel } from "@vueuse/core";
-import { useService } from "dioc/vue";
-import { useColorMode } from "~/composables/theming";
-import { invokeAction } from "~/helpers/actions";
-import { WorkspaceService } from "~/services/workspace.service";
+import { useI18n } from "@composables/i18n"
+import { useReadonlyStream, useStream } from "@composables/stream"
+import { isEqual } from "lodash-es"
+import { computed, ref } from "vue"
+import { HoppTestResult } from "~/helpers/types/HoppTestResult"
+import {
+  globalEnv$,
+  selectedEnvironmentIndex$,
+  setSelectedEnvironmentIndex,
+} from "~/newstore/environments"
+import { exportTestResults } from "~/helpers/import-export/export/testResults"
+import IconCheck from "~icons/lucide/check"
+import IconTrash2 from "~icons/lucide/trash-2"
+import IconClose from "~icons/lucide/x"
+import IconDownload from "~icons/lucide/download"
+import { GlobalEnvironment } from "@apirequest/data"
+import { useVModel } from "@vueuse/core"
+import { useColorMode } from "~/composables/theming"
+import { invokeAction } from "~/helpers/actions"
 const props = withDefaults(
   defineProps<{
     modelValue: HoppTestResult | null | undefined
@@ -241,10 +243,7 @@ const emit = defineEmits<{
 const testResults = useVModel(props, "modelValue", emit)
 const t = useI18n()
 const colorMode = useColorMode()
-const workspaceService = useService(WorkspaceService)
-const workspace = workspaceService.currentWorkspace
 const showMyEnvironmentDetailsModal = ref(false)
-const showTeamEnvironmentDetailsModal = ref(false)
 const displayModalAdd = (shouldDisplay: boolean) => {
   showMyEnvironmentDetailsModal.value = shouldDisplay
 }
@@ -276,7 +275,6 @@ const selectedEnvironmentIndex = useStream(
   setSelectedEnvironmentIndex
 )
 const globalEnvVars = useReadonlyStream(globalEnv$, {
-
   variables: [],
 } as GlobalEnvironment)
 const noEnvSelected = computed(

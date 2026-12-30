@@ -255,7 +255,7 @@ const jsonBodyText = computed(() =>
   pipe(
     logPayload.value,
     O.tryCatchK(LJSON.parse),
-    O.map((val) => LJSON.stringify(val, undefined, 2)),
+    O.map((val) => LJSON.stringify(val, undefined, 2) ?? logPayload.value),
     O.getOrElse(() => logPayload.value)
   )
 )

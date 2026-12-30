@@ -1,12 +1,19 @@
-import { Environment, GlobalEnvironment, GlobalEnvironmentVariable, HOPP_SUPPORTED_PREDEFINED_VARIABLES } from "@apirequest/data";
-import { cloneDeep, isEqual } from "lodash-es";
-import { combineLatest, Observable } from "rxjs";
-import { distinctUntilChanged, map, pluck } from "rxjs/operators";
-import { uniqueID } from "~/helpers/utils/uniqueID";
-import { getService } from "~/modules/dioc";
-import DispatchingStore, { defineDispatchers } from "~/newstore/DispatchingStore";
-import { CurrentValueService } from "~/services/current-environment-value.service";
-import { SecretEnvironmentService } from "~/services/secret-environment.service";
+import {
+  Environment,
+  GlobalEnvironment,
+  GlobalEnvironmentVariable,
+  HOPP_SUPPORTED_PREDEFINED_VARIABLES,
+} from "@apirequest/data"
+import { cloneDeep, isEqual } from "lodash-es"
+import { combineLatest, Observable } from "rxjs"
+import { distinctUntilChanged, map, pluck } from "rxjs/operators"
+import { uniqueID } from "~/helpers/utils/uniqueID"
+import { getService } from "~/modules/dioc"
+import DispatchingStore, {
+  defineDispatchers,
+} from "~/newstore/DispatchingStore"
+import { CurrentValueService } from "~/services/current-environment-value.service"
+import { SecretEnvironmentService } from "~/services/secret-environment.service"
 export type SelectedEnvironmentIndex =
   | {
       type: "NO_ENV_SELECTED"
@@ -16,13 +23,11 @@ export type SelectedEnvironmentIndex =
       index: number
     }
 const defaultGlobalEnvironmentState: GlobalEnvironment = {
-
   variables: [],
 }
 const defaultEnvironmentsState = {
   environments: [
     {
-
       id: uniqueID(),
       name: "My Environment Variables",
       variables: [],
@@ -108,7 +113,6 @@ const dispatchers = defineDispatchers({
               variables,
             }
           : {
-
               id: uniqueID(),
               name,
               variables,
@@ -147,11 +151,8 @@ const dispatchers = defineDispatchers({
       // currentEnvironmentIndex,
       selectedEnvironmentIndex,
     }: EnvironmentStore,
-    // the envID is used in the syncing code, so disabling the lint rule
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     {
       envIndex,
-      envID,
     }: {
       envIndex: number
       envID?: string
@@ -459,10 +460,8 @@ export const currentEnvironment$: Observable<Environment | undefined> =
           variables: [],
         }
         return env
-      } else if (selectedEnvironmentIndex.type === "MY_ENV") {
-        return environments[selectedEnvironmentIndex.index]
       }
-      return selectedEnvironmentIndex.environment
+      return environments[selectedEnvironmentIndex.index]
     }),
     distinctUntilChanged()
   )
@@ -576,7 +575,9 @@ export function getAggregateEnvs() {
     }),
   ]
 }
-export function getAggregateEnvsWithCurrentValue(currentEnv = getCurrentEnvironment()) {
+export function getAggregateEnvsWithCurrentValue(
+  currentEnv = getCurrentEnvironment()
+) {
   const secretEnvironmentService = getService(SecretEnvironmentService)
   const currentEnvironmentValueService = getService(CurrentValueService)
   return [
@@ -731,19 +732,14 @@ export function getCurrentEnvironment(): Environment {
     environmentsStore.value.selectedEnvironmentIndex.type === "NO_ENV_SELECTED"
   ) {
     return {
-
       id: "",
       name: "No environment",
       variables: [],
     }
-  } else if (
-    environmentsStore.value.selectedEnvironmentIndex.type === "MY_ENV"
-  ) {
-    return environmentsStore.value.environments[
-      environmentsStore.value.selectedEnvironmentIndex.index
-    ]
   }
-  return environmentsStore.value.selectedEnvironmentIndex.environment
+  return environmentsStore.value.environments[
+    environmentsStore.value.selectedEnvironmentIndex.index
+  ]
 }
 export function getSelectedEnvironmentIndex() {
   return environmentsStore.value.selectedEnvironmentIndex

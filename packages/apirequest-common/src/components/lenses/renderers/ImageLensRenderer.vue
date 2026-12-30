@@ -56,21 +56,21 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from "@composables/i18n";
-import { defineActionHandler } from "~/helpers/actions";
-import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
-import { computed, onMounted, ref, watch } from "vue";
-import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse";
-import { useDownloadResponse } from "~/composables/lens-actions";
-import { flow, pipe } from "fp-ts/function";
-import * as S from "fp-ts/string";
-import * as RNEA from "fp-ts/ReadonlyNonEmptyArray";
-import * as A from "fp-ts/Array";
-import * as O from "fp-ts/Option";
-import { objFieldMatches } from "~/helpers/functional/object";
-import { HoppRESTRequestResponse } from "@apirequest/data";
-import IconEraser from "~icons/lucide/eraser";
-import IconMore from "~icons/lucide/more-horizontal";
+import { useI18n } from "@composables/i18n"
+import { defineActionHandler } from "~/helpers/actions"
+import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils"
+import { computed, onMounted, ref, watch } from "vue"
+import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse"
+import { useDownloadResponse } from "~/composables/lens-actions"
+import { flow, pipe } from "fp-ts/function"
+import * as S from "fp-ts/string"
+import * as RNEA from "fp-ts/ReadonlyNonEmptyArray"
+import * as A from "fp-ts/Array"
+import * as O from "fp-ts/Option"
+import { objFieldMatches } from "~/helpers/functional/object"
+import { HoppRESTRequestResponse } from "@apirequest/data"
+import IconEraser from "~icons/lucide/eraser"
+import IconMore from "~icons/lucide/more-horizontal"
 
 const t = useI18n()
 
@@ -81,7 +81,10 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: "update:response", val: HoppRESTRequestResponse | HoppRESTResponse): void
+  (
+    e: "update:response",
+    val: HoppRESTRequestResponse | HoppRESTResponse | null
+  ): void
 }>()
 
 const imageSource = ref("")

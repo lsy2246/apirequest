@@ -1,3 +1,44 @@
+// 比较任意精度小数，不经过浮点转换。负数倒排，终止字符使 -1.21 排在 -1.2 前。
+export function decimalKey(v) {
+  if (typeof v !== "string" || !/^-?(0|[1-9]\d*)(\.\d+)?$/.test(v))
+    throw Error("精确小数必须使用十进制字符串")
+  const [integer, fraction = ""] = v.replace(/^-/, "").split(".")
+  const digits =
+    integer.length.toString().padStart(10, "0") +
+    integer +
+    "." +
+    fraction.replace(/0+$/, "")
+  if (v.startsWith("-") && (integer !== "0" || /[1-9]/.test(fraction)))
+    return "0" + digits.replace(/[0-9]/g, (n) => String(9 - Number(n))) + ":"
+  return "1" + digits
+}
+
+export const tableReadOps = /** @type {const} */ ([
+  "get",
+  "find",
+  "findOne",
+  "count",
+])
+export const tableWriteOps = /** @type {const} */ ([
+  "insert",
+  "insertMany",
+  "update",
+  "delete",
+  "upsert",
+  "increment",
+])
+export const tableFieldTypes = {
+  text: "文本",
+  integer: "整数",
+  decimal: "精确小数",
+  boolean: "布尔",
+  time: "日期时间",
+  enum: "枚举",
+  json: "JSON",
+  file: "文件",
+  relation: "关联本表记录",
+}
+
 // 两端只在可信宿主执行此函数。调用者先核对表归属、权限，提交时再检查读取版本。
 // 业务脚本只能传入结构化命令，不能接触全表快照、时钟或 ID 生成器。
 export function tableCommand(state, cmd, now, uuid, source = "owner") {
@@ -9,15 +50,15 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
     typeof k === "string" &&
     /^[a-zA-Z][a-zA-Z0-9_]{0,62}$/.test(k) &&
     !(k in Object.prototype)
-  const text = (v, n = 100) =>
-    typeof v === "string" && v.trim() && v.length <= n
+  const text = (v, n = Infinity) =>
+    typeof v === "string" && v.trim() && !v.includes("\0") && v.length <= n
   const bounded = (v, min, max) =>
     Number.isSafeInteger(v) && v >= min && v <= max
   const system = ["id", "version", "createdAt", "updatedAt", "expiresAt"]
   const { rows, changes, meta } = state
   const { op, id } = cmd
   const owner = source === "owner"
-  // 目录只存路径和顺序。旧表的分组自动补入目录，不要求迁移已有表。
+  // 目录由用户创建的空目录和所有已占用路径组成。
   if (owner && ["catalog", "folder"].includes(op)) {
     const paths = new Set(state.folders ?? [])
     for (const t of state.tables) {
@@ -53,7 +94,6 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
     if (to !== from && paths.has(to)) fail("同名文件夹已存在")
     const rewrite = (p) => {
       const updated = to + p.slice(from.length)
-      if (updated.length > 100) fail("目录路径过长")
       return updated
     }
     const result = folders.filter((p) => !inside(p))
@@ -74,26 +114,21 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
           : [],
     }
   }
-  const types = [
-    "text",
-    "integer",
-    "decimal",
-    "boolean",
-    "time",
-    "enum",
-    "json",
-    "file",
-    "relation",
-  ]
-  // 旧表的附件列表仍允许原样读取、恢复或整体替换，新写入只接受单个文件 ID。
-  for (const field of meta?.fields ?? [])
-    if (field.type === "files") field.type = "file"
+  const types = Object.keys(tableFieldTypes)
+  const compareKey = (name, value) =>
+    value != null &&
+    meta.fields.some((f) => f.name === name && f.type === "decimal")
+      ? decimalKey(value)
+      : value
   const fields = () => meta.fields.map((f) => f.name)
   const enabled = (name) => system.includes(name) || fields().includes(name)
   const iso = new Date(now).toISOString()
   const active = (row) => !row.expiresAt || row.expiresAt > iso
-  const get = (id) => rows.find((r) => r.id === id && active(r))
-  const validate = (row, stored) => {
+  const get = (id) =>
+    state.prechecked
+      ? state.lookup(id)
+      : (rows.find((r) => r.id === id && active(r)) ?? state.lookup?.(id))
+  const validate = (row) => {
     for (const n of Object.keys(row)) if (!enabled(n)) fail("未知字段 " + n)
     for (const f of meta.fields) {
       const v = row[f.name]
@@ -103,7 +138,8 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
         if (v == null) continue
       }
       const file = (x) =>
-        typeof x === "string" && state.files.some((file) => file.id === x)
+        typeof x === "string" &&
+        (state.hasFile?.(x) ?? state.files.some((file) => file.id === x))
       const valid = {
         text: () => typeof v === "string",
         integer: () => Number.isSafeInteger(v),
@@ -113,28 +149,33 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
         time: () => typeof v === "string" && Number.isFinite(Date.parse(v)),
         enum: () => f.values.includes(v),
         json: () => true,
-        file: () =>
-          file(v) ||
-          (Array.isArray(v) && v === stored?.[f.name] && v.every(file)),
+        file: () => file(v),
         relation: () => typeof v === "string" && !!get(v),
       }
       if (!valid[f.type]()) fail("字段类型或引用错误 " + f.name)
       if (f.type === "time") row[f.name] = new Date(v).toISOString()
       if (
+        !state.uniqueChecked &&
+        !state.prechecked &&
         f.unique &&
-        rows.some(
-          (r) => r.id !== row.id && active(r) && r[f.name] === row[f.name]
-        )
+        (state.duplicate?.(f, row[f.name], row.id) ||
+          rows.some(
+            (r) =>
+              r.id !== row.id &&
+              active(r) &&
+              compareKey(f.name, r[f.name]) === compareKey(f.name, row[f.name])
+          ))
       )
         fail("唯一键冲突 " + f.name)
     }
     // 按实际 UTF-8 字节计算，兼容没有 TextEncoder 的桌面 QuickJS。
     // 修改表结构时仍允许读取此前按较大额度保存的记录。
-    if (op !== "schema") {
+    if (op !== "schema" || state.prechecked) {
       const limit = state.recordMiB ?? 10
       const json = JSON.stringify(row)
       let bytes = 0
-      if (typeof TextEncoder !== "undefined")
+      if (state.byteLength) bytes = state.byteLength(json)
+      else if (typeof TextEncoder !== "undefined")
         bytes = new TextEncoder().encode(json).length
       else
         for (const ch of json) {
@@ -151,7 +192,11 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
       !key(m.code) ||
       !text(m.name) ||
       !Array.isArray(m.fields) ||
-      (m.folder && !text(m.folder)) ||
+      (m.folder &&
+        (!text(m.folder) ||
+          m.folder
+            .split("/")
+            .some((p) => !p || p !== p.trim() || p === "." || p === ".."))) ||
       !bounded(
         m.ttlHours ?? 0,
         0,
@@ -193,11 +238,7 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
       ttlHours: m.ttlHours ?? 0,
       order: Number.isFinite(m.order) ? m.order : 0,
     })
-    delete meta.history
-    delete meta.grants
-    delete meta.scriptFiles
-    delete meta.task
-    for (const r of rows.filter(active)) validate(r, r)
+    for (const r of state.prechecked ? rows : rows.filter(active)) validate(r)
     return meta
   }
   if (owner && op === "history") {
@@ -265,22 +306,27 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
       where = {},
       sort = "createdAt",
       desc = true,
-      limit = 50,
+      limit = Math.min(50, state.queryRows ?? 500),
       offset = 0,
       search = "",
       select,
     } = cmd
     if (
       !object(where) ||
+      typeof search !== "string" ||
+      typeof desc !== "boolean" ||
       !enabled(sort) ||
-      !bounded(limit, 1, 500) ||
+      !bounded(limit, 1, state.queryRows ?? 500) ||
       !bounded(offset, 0, Number.MAX_SAFE_INTEGER) ||
       (select && (!Array.isArray(select) || !select.every(enabled)))
     )
       fail("查询参数错误")
     const tests = Object.entries(where).map(([n, w]) => {
       if (!enabled(n)) fail("未知查询字段 " + n)
-      if (!object(w)) return (r) => r[n] === w
+      if (!object(w)) {
+        const value = compareKey(n, w)
+        return (r) => compareKey(n, r[n]) === value
+      }
       const ops = {
         gt: (a, b) => a > b,
         gte: (a, b) => a >= b,
@@ -290,7 +336,20 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
       }
       if (!Object.keys(w).every((k) => Object.hasOwn(ops, k)))
         fail("查询运算符无效")
-      return (r) => Object.entries(w).every(([k, v]) => ops[k](r[n], v))
+      const checks = Object.entries(w).map(([k, v]) => {
+        const value =
+          k === "in" && Array.isArray(v)
+            ? v.map((x) => compareKey(n, x))
+            : compareKey(n, v)
+        return (a) =>
+          k === "in"
+            ? ops[k](a, value)
+            : a != null &&
+              value != null &&
+              typeof a === typeof value &&
+              ops[k](a, value)
+      })
+      return (r) => checks.every((test) => test(compareKey(n, r[n])))
     })
     const matched = rows.filter(
       (r) =>
@@ -300,14 +359,25 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
           JSON.stringify(r).toLowerCase().includes(search.toLowerCase()))
     )
     if (op === "count") return matched.length
-    matched.sort(
-      (a, b) =>
-        ((a[sort] ?? "") < (b[sort] ?? "")
-          ? -1
-          : (a[sort] ?? "") > (b[sort] ?? "")
+    matched.sort((a, b) => {
+      const left = compareKey(sort, a[sort]),
+        right = compareKey(sort, b[sort])
+      const order =
+        left == null
+          ? right == null
+            ? 0
+            : -1
+          : right == null
             ? 1
-            : a.id.localeCompare(b.id)) * (desc ? -1 : 1)
-    )
+            : left < right
+              ? -1
+              : left > right
+                ? 1
+                : 0
+      return (
+        (order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) * (desc ? -1 : 1)
+      )
+    })
     const items = matched
       .slice(offset, offset + limit)
       .map((r) =>
@@ -345,7 +415,12 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
       cmd.data?.[cmd.key] == null
     )
       fail("必须指定唯一键")
-    const prev = rows.find((r) => active(r) && r[cmd.key] === cmd.data[cmd.key])
+    const prev = rows.find(
+      (r) =>
+        active(r) &&
+        compareKey(cmd.key, r[cmd.key]) ===
+          compareKey(cmd.key, cmd.data[cmd.key])
+    )
     if (prev && cmd.ifVersion !== prev.version) fail("版本冲突")
     return write(prev, cmd.data, op)
   }
@@ -360,6 +435,7 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
     if (cmd.ifVersion !== prev.version) fail("版本冲突")
   if (op === "delete") {
     if (
+      state.referenced?.(id) ||
       rows.some(
         (r) =>
           active(r) &&
@@ -405,7 +481,7 @@ export function tableCommand(state, cmd, now, uuid, source = "owner") {
             ? new Date(now + meta.ttlHours * 3600000).toISOString()
             : null,
       }
-      validate(after, action === "restore" ? data : before)
+      validate(after)
     }
     if (before) rows.splice(rows.indexOf(before), 1)
     if (after) rows.push(after)

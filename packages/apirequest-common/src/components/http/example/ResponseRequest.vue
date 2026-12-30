@@ -85,25 +85,25 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from "@composables/i18n";
-import { useVModel } from "@vueuse/core";
-import { computed, ref } from "vue";
-import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
-import { getDefaultRESTRequest } from "~/helpers/rest/default";
-import { useService } from "dioc/vue";
-import { InspectionService } from "~/services/inspection";
-import { HoppTab } from "~/services/tab";
-import { HoppSavedExampleDocument } from "~/helpers/tab/document";
-import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
-import { getMethodLabelColor } from "~/helpers/rest/labelColoring";
-import IconSave from "~icons/lucide/save";
-import { editRESTRequest, restCollections$ } from "~/newstore/collections";
-import { useReadonlyStream } from "~/composables/stream";
-import { getRequestsByPath } from "~/helpers/collection/request";
-import { HoppRESTRequest } from "@apirequest/data";
-import { useToast } from "@composables/toast";
-import { cloneDeep } from "lodash-es";
-import { defineActionHandler } from "~/helpers/actions";
+import { useI18n } from "@composables/i18n"
+import { useVModel } from "@vueuse/core"
+import { computed, ref } from "vue"
+import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils"
+import { getDefaultRESTRequest } from "~/helpers/rest/default"
+import { useService } from "dioc/vue"
+import { InspectionService } from "~/services/inspection"
+import { HoppTab } from "~/services/tab"
+import { HoppSavedExampleDocument } from "~/helpers/tab/document"
+import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
+import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
+import IconSave from "~icons/lucide/save"
+import { editRESTRequest, restCollections$ } from "~/newstore/collections"
+import { useReadonlyStream } from "~/composables/stream"
+import { getRequestsByPath } from "~/helpers/collection/request"
+import { HoppRESTRequest } from "@apirequest/data"
+import { useToast } from "@composables/toast"
+import { cloneDeep } from "lodash-es"
+import { defineActionHandler } from "~/helpers/actions"
 
 const t = useI18n()
 const methods = [
@@ -129,15 +129,8 @@ const newMethod = computed(() => {
   return tab.value.document.response.originalRequest.method
 })
 const tryExampleResponse = () => {
-  const {
-    endpoint,
-    method,
-    body,
-    headers,
-    name,
-    params,
-    requestVariables,
-  } = tab.value.document.response.originalRequest
+  const { endpoint, method, body, headers, name, params, requestVariables } =
+    tab.value.document.response.originalRequest
   tabs.createNewTab({
     isDirty: false,
     type: "request",
@@ -157,7 +150,7 @@ const tryExampleResponse = () => {
 const myCollections = useReadonlyStream(restCollections$, [], "deep")
 const saveExample = async () => {
   const saveCtx = tab.value.document.saveContext
-  if (!saveCtx) {
+  if (saveCtx?.requestIndex === undefined) {
     return
   }
   const response = cloneDeep(tab.value.document.response)

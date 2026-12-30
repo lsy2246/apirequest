@@ -1,3 +1,4 @@
+import { tableScope, tableCopy } from "@apirequest/data"
 import { ConnectionSchema } from "@apirequest/data"
 import { z } from "zod"
 import { v4 as uuidV4 } from "uuid"
@@ -5,12 +6,7 @@ import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { shallowRef, ref } from "vue"
 import { readLocal, writeLocal } from "~/helpers/native-workbench-config"
 import { snapshot, importEntries } from "./workspace"
-import {
-  defaultConnection,
-  readCloud,
-  writeCloud,
-  type Remote,
-} from "./cloud"
+import { defaultConnection, readCloud, writeCloud, type Remote } from "./cloud"
 import {
   compare,
   decodePackage,
@@ -31,10 +27,15 @@ const StateSchema = z.object({
   provider: ConnectionSchema.shape.provider,
   webdav: ConnectionSchema.extend({ provider: z.literal("webdav") }),
   google: ConnectionSchema.extend({ provider: z.literal("google") }),
-  selected: z.array(z.custom<(typeof dataModules)[number]["id"]>((id) =>
-    dataModules.some((module) => module.id === id)
-  )).transform(normalizeModules),
+  selected: z
+    .array(
+      z.custom<(typeof dataModules)[number]["id"]>((id) =>
+        dataModules.some((module) => module.id === id)
+      )
+    )
+    .transform(normalizeModules),
   auto: z.boolean(),
+  tableOptions: z.record(z.boolean()).optional(),
   baseline: z.record(z.record(z.string())),
   lastSync: z.string().optional(),
 })
@@ -65,8 +66,12 @@ export async function saveSyncState(input: State) {
   const state = StateSchema.parse(input)
   if (import.meta.env.VITE_WORKBENCH_WEB) {
     await workbenchMcpAPI("data/sync/settings", {
-      auto: state.auto, connection: connection(state), selected: state.selected,
-      baseline: state.baseline[connectionKey(state)], lastSync: state.lastSync,
+      auto: state.auto,
+      connection: connection(state),
+      selected: state.selected,
+      tableOptions: state.tableOptions,
+      baseline: state.baseline[connectionKey(state)],
+      lastSync: state.lastSync,
     })
   }
   await writeLocal("workbench.data-sync", state)
@@ -93,31 +98,50 @@ export type Preview = {
   options: string
 }
 export async function prepareSync(state: State): Promise<Preview> {
-  if (import.meta.env.VITE_WORKBENCH_WEB && state.selected.length &&
-    state.selected.every((module) => !["settings", "capture"].includes(module))) {
-    const prepared = await workbenchMcpAPI<{ token: string; rows: SyncRow[]; local: Entry[] }>(
-      "data/sync/preview", {
-        auto: state.auto, connection: connection(state), selected: state.selected,
-        baseline: state.baseline[connectionKey(state)], lastSync: state.lastSync,
-      }
-    )
+  if (
+    import.meta.env.VITE_WORKBENCH_WEB &&
+    state.selected.length &&
+    state.selected.every((module) => !["settings", "capture"].includes(module))
+  ) {
+    const prepared = await workbenchMcpAPI<{
+      token: string
+      rows: SyncRow[]
+      local: Entry[]
+    }>("data/sync/preview", {
+      auto: state.auto,
+      connection: connection(state),
+      selected: state.selected,
+      tableOptions: state.tableOptions,
+      baseline: state.baseline[connectionKey(state)],
+      lastSync: state.lastSync,
+    })
     return {
-      backendToken: prepared.token, rows: prepared.rows, local: prepared.local,
-      remote: { text: null, version: null }, pack: makePackage([]),
-      selected: prepared.rows.map((row) => row.id), key: connectionKey(state),
-      options: canonical(normalizeModules(state.selected)),
+      backendToken: prepared.token,
+      rows: prepared.rows,
+      local: prepared.local,
+      remote: { text: null, version: null },
+      pack: makePackage([]),
+      selected: prepared.rows.map((row) => row.id),
+      key: connectionKey(state),
+      options: canonical([
+        normalizeModules(state.selected),
+        state.tableOptions,
+      ]),
     }
   }
   const local = await snapshot(
       false,
       true,
       normalizeModules(state.selected).includes("capture"),
-      state.selected
+      state.selected,
+      state.tableOptions
     ),
     remote = await readCloud(connection(state))
   const pack =
     remote.text === null ? makePackage([]) : await decodePackage(remote.text)
-  const normalized = pack.entries.map((e) => sanitizeEntry(e, false, true))
+  const normalized = pack.entries.map((e) =>
+    sanitizeEntry(tableScope(e, state.tableOptions, undefined), false, true)
+  )
   const union = mergeCatalog(local, normalized)
   const selected = selectModules(union, state.selected).map((e) => e.id)
   const rows = await compare(
@@ -133,20 +157,26 @@ export async function prepareSync(state: State): Promise<Preview> {
     local,
     selected,
     key: connectionKey(state),
-    options: canonical(normalizeModules(state.selected)),
+    options: canonical([normalizeModules(state.selected), state.tableOptions]),
   }
 }
 export async function commitSync(state: State, preview: Preview) {
   if (
     preview.key !== connectionKey(state) ||
-    preview.options !== canonical(normalizeModules(state.selected))
+    preview.options !==
+      canonical([normalizeModules(state.selected), state.tableOptions])
   )
     throw new Error("同步设置已变化，请重新预览")
   if (preview.backendToken) {
-    const status = await workbenchMcpAPI<{ lastSync?: string }>("data/sync/commit", {
-      token: preview.backendToken,
-      choices: preview.rows.filter((row) => row.choice).map(({ id, choice }) => ({ id, choice })),
-    })
+    const status = await workbenchMcpAPI<{ lastSync?: string }>(
+      "data/sync/commit",
+      {
+        token: preview.backendToken,
+        choices: preview.rows
+          .filter((row) => row.choice)
+          .map(({ id, choice }) => ({ id, choice })),
+      }
+    )
     state.lastSync = status.lastSync
     await writeLocal("workbench.data-sync", JSON.parse(JSON.stringify(state)))
     syncState.value = JSON.parse(JSON.stringify(state))
@@ -157,7 +187,8 @@ export async function commitSync(state: State, preview: Preview) {
       false,
       true,
       normalizeModules(state.selected).includes("capture"),
-      state.selected
+      state.selected,
+      state.tableOptions
     ),
     map = new Map(current.map((e) => [e.id, e]))
   for (const row of preview.rows)
@@ -177,7 +208,10 @@ export async function commitSync(state: State, preview: Preview) {
       const copy = duplicateEntry(row.remote)
       downloads.push(copy)
       remoteMap.set(copy.id, copy)
-      remoteMap.set(row.id, row.local)
+      remoteMap.set(
+        row.id,
+        tableScope(row.local, state.tableOptions, remoteMap.get(row.id))
+      )
       baseline[row.id] = await fingerprint(row.local)
       baseline[copy.id] = await fingerprint(copy)
       continue
@@ -185,14 +219,20 @@ export async function commitSync(state: State, preview: Preview) {
     const chosen = row.choice === "local" ? row.local : row.remote
     if (!chosen)
       throw new Error("删除项不会自动清除另一端，请选择保留现有配置或跳过")
-    if (row.choice === "local") remoteMap.set(row.id, chosen)
+    if (row.choice === "local")
+      remoteMap.set(
+        row.id,
+        tableScope(chosen, state.tableOptions, remoteMap.get(row.id))
+      )
     else downloads.push(chosen)
     baseline[row.id] = await fingerprint(chosen)
   }
   const raw = await snapshot(
     true,
     true,
-    normalizeModules(state.selected).includes("capture")
+    normalizeModules(state.selected).includes("capture"),
+    state.selected,
+    state.tableOptions
   )
   if (downloads.length) await importEntries(downloads, raw, true)
   const entries = [...remoteMap.values()].sort((a, b) =>
@@ -227,16 +267,22 @@ export function startAutoSync() {
     const refresh = async () => {
       if (!syncState.value.auto || abort.signal.aborted) return
       try {
-        const status = await workbenchMcpAPI<{ lastSync?: string; error?: string }>(
-          "data/sync/status", undefined, abort.signal
-        )
-        if (status.lastSync) syncState.value = { ...syncState.value, lastSync: status.lastSync }
+        const status = await workbenchMcpAPI<{
+          lastSync?: string
+          error?: string
+        }>("data/sync/status", undefined, abort.signal)
+        if (status.lastSync)
+          syncState.value = { ...syncState.value, lastSync: status.lastSync }
         if (status.error) syncMessage.value = status.error
-        else if (status.lastSync) syncMessage.value = `同步完成 · ${new Date(status.lastSync).toLocaleTimeString()}`
+        else if (status.lastSync)
+          syncMessage.value = `同步完成 · ${new Date(status.lastSync).toLocaleTimeString()}`
       } catch {}
     }
     const poll = setInterval(() => void refresh(), 10000)
-    return () => { abort.abort(); clearInterval(poll) }
+    return () => {
+      abort.abort()
+      clearInterval(poll)
+    }
   }
   if (timer) return () => {}
   const run = async () => {
@@ -271,6 +317,7 @@ export function startAutoSync() {
 }
 
 export function duplicateEntry(entry: Entry): Entry {
+  if (entry.kind === "table") return tableCopy(entry, uuidV4())
   const copy = JSON.parse(JSON.stringify(entry)) as Entry
   copy.id = `${copy.kind}:${uuidV4()}`
   copy.name = `${copy.name}（导入副本）`

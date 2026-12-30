@@ -1,3 +1,4 @@
+import { getDefaultRESTRequest, type HoppCollection } from "@apirequest/data"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { ref } from "vue"
 
@@ -47,13 +48,14 @@ const collectionVar = (key: string, currentValue = "") => ({
 })
 
 const request = (name: string) => ({
+  ...getDefaultRESTRequest(),
   name,
   _ref_id: `req-${name}`,
   method: "GET",
   endpoint: "https://example.com",
   headers: [],
   params: [],
-  auth: { authType: "inherit", authActive: true },
+  auth: { authType: "inherit" as const, authActive: true },
   preRequestScript: "",
   testScript: "",
 })
@@ -62,9 +64,9 @@ const node = (
   ids: { refId?: string; id?: string },
   variables: ReturnType<typeof collectionVar>[],
   requests: ReturnType<typeof request>[] = [],
-  folders: unknown[] = []
-) => ({
-  v: 12,
+  folders: HoppCollection[] = []
+): HoppCollection => ({
+  description: null,
   _ref_id: ids.refId,
   id: ids.id,
   name: ids.refId ?? ids.id ?? "node",
@@ -72,7 +74,7 @@ const node = (
   requests,
   headers: [],
   variables,
-  auth: { authType: "inherit", authActive: true },
+  auth: { authType: "inherit" as const, authActive: true },
   preRequestScript: "",
   testScript: "",
 })
@@ -92,7 +94,7 @@ const gqlRequest = (name: string) => ({
       description: "",
     },
   ],
-  auth: { authType: "inherit", authActive: true },
+  auth: { authType: "inherit" as const, authActive: true },
   description: null,
   responses: {},
   preRequestScript: "",

@@ -28,10 +28,7 @@
           <div
             class="flex flex-shrink-0 items-center space-x-2 overflow-x-auto"
           >
-            <span
-              v-if="result.message"
-              class="inline-flex text-secondaryDark"
-            >
+            <span v-if="result.message" class="inline-flex text-secondaryDark">
               {{ result.message }}
             </span>
             <span class="inline-flex text-secondaryLight">
@@ -61,12 +58,15 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from "@composables/i18n";
-import { computed } from "vue";
-import { HoppTestResult, HoppTestExpectResult } from "~/helpers/types/HoppTestResult";
+import { useI18n } from "@composables/i18n"
+import { computed } from "vue"
+import {
+  HoppTestData,
+  HoppTestExpectResult,
+} from "~/helpers/types/HoppTestResult"
 
-import IconCheck from "~icons/lucide/check";
-import IconClose from "~icons/lucide/x";
+import IconCheck from "~icons/lucide/check"
+import IconClose from "~icons/lucide/x"
 
 // The template renders `<HttpTestResultEntry>` recursively for nested test
 // groups. Auto-imported component names are resolved per-file by
@@ -80,8 +80,8 @@ const t = useI18n()
 
 const props = withDefaults(
   defineProps<{
-    testResults: HoppTestResult
-    showTestType: "all" | "passed" | "failed"
+    testResults: HoppTestData
+    showTestType?: "all" | "passed" | "failed"
   }>(),
   {
     showTestType: "all",
@@ -99,7 +99,9 @@ function shouldShowResult(status: HoppTestExpectResult["status"]): boolean {
 }
 
 const visibleResults = computed(() =>
-  props.testResults.expectResults.filter(({ status }) => shouldShowResult(status))
+  props.testResults.expectResults.filter(({ status }) =>
+    shouldShowResult(status)
+  )
 )
 
 const shouldHideResultReport = computed(() => {

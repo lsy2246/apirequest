@@ -57,9 +57,16 @@
                     class="flex min-w-0 flex-1"
                   >
                     <KeepAlive :max="retainedPages.size">
-                      <component v-if="retainedPages.has(route.path)" :is="Component" :key="route.path" />
+                      <component
+                        :is="Component"
+                        v-if="retainedPages.has(route.path)"
+                        :key="route.path"
+                      />
                     </KeepAlive>
-                    <component v-if="!retainedPages.has(route.path)" :is="Component" />
+                    <component
+                      :is="Component"
+                      v-if="!retainedPages.has(route.path)"
+                    />
                   </RouterView>
                   <!-- 环境编辑动作由同一个实例处理，切换页面时仍可从请求中打开编辑弹窗。 -->
                   <Teleport
@@ -94,37 +101,36 @@
     />
 
     <!-- Let additional stuff be registered -->
-    <template
+    <component
+      :is="component"
       v-for="(component, index) in rootExtensionComponents"
       :key="index"
-    >
-      <component :is="component" />
-    </template>
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { defineAsyncComponent } from "vue"
 
-import { useSetting } from "@composables/settings";
-import { breakpointsTailwind, useBreakpoints } from "@vueuse/core";
-import { useService } from "dioc/vue";
-import { Pane, Splitpanes } from "splitpanes";
+import { useSetting } from "@composables/settings"
+import { breakpointsTailwind, useBreakpoints } from "@vueuse/core"
+import { useService } from "dioc/vue"
+import { Pane, Splitpanes } from "splitpanes"
 import "splitpanes/dist/splitpanes.css"
-import { computed, onBeforeMount, provide, ref, shallowRef, watch } from "vue";
-import { RouterView, useRouter } from "vue-router";
+import { computed, onBeforeMount, provide, ref, shallowRef, watch } from "vue"
+import { RouterView, useRouter } from "vue-router"
 
-import { environmentManagerTargetKey } from "~/composables/environmentManagerTarget";
-import { useI18n } from "~/composables/i18n";
-import { InvocationTriggers, defineActionHandler } from "~/helpers/actions";
-import { hookKeybindingsListener } from "~/helpers/keybindings";
-import { applySetting, toggleSetting } from "~/newstore/settings";
-import { isLocalWorkbench, platform } from "~/platform";
-import { HoppSpotlightSessionEventData } from "~/platform/analytics";
-import { BannerService } from "~/services/banner.service";
-import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
-import { SpotlightService } from "~/services/spotlight";
-import { UIExtensionService } from "~/services/ui-extension.service";
+import { environmentManagerTargetKey } from "~/composables/environmentManagerTarget"
+import { useI18n } from "~/composables/i18n"
+import { InvocationTriggers, defineActionHandler } from "~/helpers/actions"
+import { hookKeybindingsListener } from "~/helpers/keybindings"
+import { applySetting, toggleSetting } from "~/newstore/settings"
+import { isLocalWorkbench, platform } from "~/platform"
+import { HoppSpotlightSessionEventData } from "~/platform/analytics"
+import { BannerService } from "~/services/banner.service"
+import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
+import { SpotlightService } from "~/services/spotlight"
+import { UIExtensionService } from "~/services/ui-extension.service"
 
 const router = useRouter()
 const retainedPages = new Set([
@@ -192,8 +198,12 @@ const webBuild = import.meta.env.VITE_WORKBENCH_WEB
 const AppSpotlight = defineAsyncComponent(
   () => import("~/components/app/spotlight/index.vue")
 )
-const WorkbenchDataSyncAuto = defineAsyncComponent(() => import("~/components/workbench/DataSyncAuto.vue"))
-const AichatAssistant = defineAsyncComponent(() => import("~/components/aichat/Assistant.vue"))
+const WorkbenchDataSyncAuto = defineAsyncComponent(
+  () => import("~/components/workbench/DataSyncAuto.vue")
+)
+const AichatAssistant = defineAsyncComponent(
+  () => import("~/components/aichat/Assistant.vue")
+)
 const hasAIChat = !!platform.experiments?.aiExperiments?.chat
 
 onBeforeMount(() => {

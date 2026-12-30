@@ -74,20 +74,18 @@ export class NativeKernelInterceptorService
   public execute(
     request: RelayRequest
   ): ExecutionResult<KernelInterceptorError> {
-    let relayExecution: {
-      cancel: () => Promise<void>
-    } | null = null
+    const controller = new AbortController()
     return {
-      cancel: async () => {},
+      cancel: async () => controller.abort(),
       response: pipe(
-        this.executeRequest(request, (execution) => {
-          relayExecution = execution
-        }),
+        this.executeRequest(request, controller.signal),
         (promise) =>
           promise.then((either) =>
             pipe(
               either,
               E.mapLeft((error): KernelInterceptorError => {
+                if (controller.signal.aborted || error.kind === "abort")
+                  return "cancellation"
                 const humanMessage = {
                   heading: (t: ReturnType<typeof getI18n>) => {
                     switch (error.kind) {
@@ -171,7 +169,7 @@ export class NativeKernelInterceptorService
   }
   private async executeRequest(
     request: RelayRequest,
-    setRelayExecution: (execution: { cancel: () => Promise<void> }) => void
+    signal: AbortSignal
   ): Promise<E.Either<any, RelayResponse>> {
     try {
       await this.store.whenReady()
@@ -208,9 +206,15 @@ export class NativeKernelInterceptorService
         effectiveRequestWithUserAgent
       )
       const postProcessedRequest = postProcessRelayRequest(nativeRequest)
+      signal.throwIfAborted()
       const relayExecution = Relay.execute(postProcessedRequest)
-      setRelayExecution(relayExecution)
-      const relayResponse = await relayExecution.response
+      const cancel = () => {
+        void relayExecution.cancel().catch(() => {})
+      }
+      signal.addEventListener("abort", cancel, { once: true })
+      const relayResponse = await relayExecution.response.finally(() =>
+        signal.removeEventListener("abort", cancel)
+      )
       if (E.isRight(relayResponse) && useCookieJar) {
         await this.cookieJar.captureResponseCookies(
           relayResponse.right,

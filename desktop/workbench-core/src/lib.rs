@@ -68,6 +68,14 @@ impl Workspace {
         })
     }
 
+    /// 独立连接让数据操作拥有自己的事务，工作台的普通读取仍可以走 WAL。
+    pub fn table_connection(&self) -> Result<Connection> {
+        let db = Connection::open(self.files.parent().ok_or(Error::Missing)?.join("workspace.sqlite3"))?;
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        Ok(db)
+    }
+
     fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
         self.connection.lock().map_err(|_| Error::Busy)
     }

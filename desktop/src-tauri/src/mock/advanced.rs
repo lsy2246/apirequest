@@ -92,9 +92,13 @@ pub fn matches_structure(condition: &Value, actual: &Value) -> bool {
         v => v.string() == expected,
     }
 }
+#[cfg(test)]
 pub fn script(code: &str, request: &Value, params: &Value, timeout: u64) -> CommandResult<Value> {
+    preview_script(code,request,params,timeout,32*1024*1024)
+}
+fn preview_script(code:&str,request:&Value,params:&Value,timeout:u64,memory:usize)->CommandResult<Value>{
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
-    runtime.set_memory_limit(32 * 1024 * 1024);
+    runtime.set_memory_limit(memory);
     runtime.set_max_stack_size(512 * 1024);
     let deadline = Instant::now() + Duration::from_millis(timeout);
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
@@ -140,14 +144,14 @@ pub fn generated(step: &Value, response: Value) -> CommandResult<Value> {
     )?;
     Ok(parsed[0]["steps"][0].clone())
 }
-pub fn preview_step(step: &Value, request: &Value, params: &Value) -> CommandResult<Value> {
+pub fn preview_step(step: &Value, request: &Value, params: &Value,memory:usize) -> CommandResult<Value> {
     let step = render_step(step, request, params);
     if step["action"] == "script" {
-        let result = script(
+        let result = preview_script(
             text(&step["script"], "code"),
             request,
             params,
-            number(&step["script"], "timeoutMs", 1000),
+            number(&step["script"], "timeoutMs", 1000),memory,
         )?;
         generated(&step, result)
     } else {
@@ -156,7 +160,7 @@ pub fn preview_step(step: &Value, request: &Value, params: &Value) -> CommandRes
 }
 pub async fn resolve(step: Value, request: Value, params: Value) -> CommandResult<Value> {
     if step["action"] == "script" {
-        tokio::task::spawn_blocking(move || preview_step(&step, &request, &params))
+        tokio::task::spawn_blocking(move || preview_step(&step, &request, &params,32*1024*1024))
             .await
             .map_err(|e| e.to_string())?
     } else if step["action"] == "callback" {
@@ -231,16 +235,17 @@ pub fn cookie_values(step: &Value, prefix: &str) -> Vec<String> {
 
 // 预览走原有路径，不创建任何可写会话。实际执行先验证响应再提交各表。
 pub fn table_step(workspace:Arc<Workspace>,source:String,scope:String,step:Value,mut request:Value,params:Value)->CommandResult<Value>{
+    let memory=crate::tables::mock_memory(&workspace)?;
     let session=Arc::new(Mutex::new(Some(crate::tables::Session::new(workspace,source))));
     let runtime=Runtime::new().map_err(|e|e.to_string())?;
-    runtime.set_memory_limit(32*1024*1024);
+    runtime.set_memory_limit(memory);
     runtime.set_max_stack_size(512*1024);
     let deadline=Instant::now()+Duration::from_millis(number(&step["script"],"timeoutMs",1000));
     runtime.set_interrupt_handler(Some(Box::new(move||Instant::now()>=deadline)));
     let context=JsContext::full(&runtime).map_err(|e|e.to_string())?;
     request["params"]=params;
     let code=text(&step["script"],"code");
-    let facade=include_str!("../../../../packages/apirequest-data/src/table-facade.ts").split('`').nth(1).ok_or("数据接口不可用")?;
+    let facade=include_str!("../../../../packages/apirequest-data/src/tables/facade.ts").split('`').nth(1).ok_or("数据接口不可用")?;
     let script=format!("(async function(request,scope){{'use strict';\n{facade}\nreturn (async function(){{\n{code}\n}})()}})({request},{}).then(v=>JSON.stringify(v))",json!(scope));
     let bridge=session.clone();
     let output=context.with(|ctx|->CommandResult<String>{

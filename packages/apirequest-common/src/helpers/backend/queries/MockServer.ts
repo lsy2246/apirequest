@@ -1,9 +1,13 @@
-import * as TE from "fp-ts/TaskEither";
-import * as E from "fp-ts/Either";
-import { runGQLQuery } from "../GQLClient";
-import { GetMyMockServersDocument, GetMockServerDocument, type GetMyMockServersQuery, type GetMockServerQuery } from "../graphql";
+import * as TE from "fp-ts/TaskEither"
+import * as E from "fp-ts/Either"
+import { runGQLQuery } from "../GQLClient"
+import {
+  GetMyMockServersDocument,
+  GetMockServerDocument,
+  type GetMyMockServersQuery,
+  type GetMockServerQuery,
+} from "../graphql"
 type GetMyMockServersError = "user/not_authenticated"
-type GetTeamMockServersError = "team/not_found" | "team/access_denied"
 type GetMockServerError = "mock_server/not_found" | "mock_server/access_denied"
 export const getMyMockServers = (skip?: number, take?: number) =>
   TE.tryCatch(

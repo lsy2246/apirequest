@@ -1,4 +1,4 @@
-const mimeToMode = {
+const mimeToMode: Record<string, string> = {
   "text/plain": "text/plain",
   "text/xml": "application/xml",
   "text/html": "htmlmixed",

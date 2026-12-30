@@ -15,7 +15,6 @@ import {
   SetCollectionDocumentationOptions,
   SetRequestDocumentationOptions,
 } from "../documentation.service"
-import { platform } from "~/platform"
 
 vi.mock("~/platform", () => ({
   platform: {

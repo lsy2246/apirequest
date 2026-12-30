@@ -10,6 +10,13 @@ import {
 import { parseCurlToHoppRESTReq } from ".."
 import { generateCode } from "../../new-codegen"
 
+/** @param {HoppRESTRequest} request */
+function parseJSONBody(request) {
+  if (typeof request.body.body !== "string")
+    throw new Error("Expected text body")
+  return JSON.parse(request.body.body)
+}
+
 const samples = [
   {
     command: `
@@ -1172,12 +1179,10 @@ describe("Parse curl command to Hopp REST Request", () => {
     const actual = parseCurlToHoppRESTReq(command)
 
     expect(actual.method).toBe("POST")
-    expect(actual.endpoint).toBe(
-      "https://echo.example.com/api/process/insert"
-    )
+    expect(actual.endpoint).toBe("https://echo.example.com/api/process/insert")
     expect(actual.body.contentType).toBe("application/json")
 
-    const parsedBody = JSON.parse(actual.body.body)
+    const parsedBody = parseJSONBody(actual)
     expect(parsedBody.insertProcessDto.name).toBe("测hi退回")
     expect(JSON.parse(parsedBody.formSaveDTO.formProps)).toEqual({ list: [] })
   })
@@ -1194,12 +1199,10 @@ describe("Parse curl command to Hopp REST Request", () => {
     const actual = parseCurlToHoppRESTReq(command)
 
     expect(actual.method).toBe("POST")
-    expect(actual.endpoint).toBe(
-      "https://echo.example.com/api/process/insert"
-    )
+    expect(actual.endpoint).toBe("https://echo.example.com/api/process/insert")
     expect(actual.body.contentType).toBe("application/json")
 
-    const parsedBody = JSON.parse(actual.body.body)
+    const parsedBody = parseJSONBody(actual)
     expect(parsedBody.insertProcessDto.bpmnXmlString).toContain("<?xml")
     expect(parsedBody.insertProcessDto.bpmnXmlString).toContain(
       "bpmn2:definitions"
@@ -1218,7 +1221,7 @@ describe("Parse curl command to Hopp REST Request", () => {
     )
     expect(actual.body.contentType).toBe("application/json")
 
-    const parsedBody = JSON.parse(actual.body.body)
+    const parsedBody = parseJSONBody(actual)
     expect(parsedBody.model).toBe("gpt-translate")
     expect(parsedBody.temperature).toBe(0.30000001192092896)
     expect(parsedBody.response_format).toEqual({ type: "json_object" })
@@ -1252,11 +1255,11 @@ describe("Parse curl command to Hopp REST Request", () => {
     expect(actual.method).toBe("POST")
     expect(actual.endpoint).toBe("https://example.com/api")
     expect(actual.body.contentType).toBe("application/json")
-    expect(JSON.parse(actual.body.body)).toEqual({ real: true })
+    expect(parseJSONBody(actual)).toEqual({ real: true })
 
     const customHeader = actual.headers.find((h) => h.key === "X-Custom")
     expect(customHeader).toBeDefined()
-    expect(customHeader.value).toBe(`-d {"fake":1}`)
+    expect(customHeader?.value).toBe(`-d {"fake":1}`)
   })
 
   for (const [i, { command, response }] of samples.entries()) {

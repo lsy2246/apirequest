@@ -135,6 +135,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rquickjs",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

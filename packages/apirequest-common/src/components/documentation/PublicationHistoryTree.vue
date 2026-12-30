@@ -78,7 +78,7 @@
             v-for="row in historyFieldRows(item, before > 0)"
             :key="row.name"
             class="grid gap-x-3 gap-y-1"
-            :class="before && 'grid-cols-2'"
+            :class="before > 0 && 'grid-cols-2'"
           >
             <dt class="col-span-full text-xs text-secondaryLight">
               {{ row.name }}

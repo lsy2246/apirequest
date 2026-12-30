@@ -7,53 +7,57 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { queryRows, loadDependencies } from './table-queries';
-import { MiB, readLimits, saveLimits, storageError } from './table-limits';
-import { dataLimits, tableCommand } from '@apirequest/data';
+import { exportTables } from './portable';
+import { policy, savePolicy, maintain, usage } from './maintenance';
+import { queryRows, loadDependencies, checkSchema } from './queries';
+import { MiB, readLimits, saveLimits, storageError } from './limits';
+import {
+  dataLimits,
+  tableCommand,
+  tableReadOps,
+  tableWriteOps,
+} from '@apirequest/data';
 import { PrismaService } from 'src/prisma/prisma.service';
 
 type Snapshot = {
   meta: any;
   recordMiB: number;
-  sweep?: boolean;
   changes: any[];
-  legacyCount: number;
+  queryRows: number;
+  schemaVersion: number;
+  commands: { command: any; result: any; ids: string[] }[];
   restoreChange?: any;
   restoreVersion?: number;
   rows: any[];
-  keys?: any[];
+  keys: any[];
   dirty: Set<string>;
   files: any[];
   schema: boolean;
   deleted?: boolean;
   uploads: any[];
 };
-const readOps = ['find', 'findOne', 'count', 'get'];
-const writes = [
-  'insert',
-  'insertMany',
-  'update',
-  'upsert',
-  'increment',
-  'delete',
-];
+const readOps = tableReadOps,
+  writes = tableWriteOps;
 const fileInfo = {
   id: true,
   name: true,
   mime: true,
   created: true,
-  retained: true,
 };
-const tableInfo = { id: true, code: true, version: true, meta: true };
+const tableInfo = {
+  id: true,
+  code: true,
+  version: true,
+  schemaVersion: true,
+  meta: true,
+};
 const metadata = (t: any) => ({
   ...t.meta,
   id: t.id,
   version: t.version,
-  // 旧字段按文件展示，历史中的附件引用保持不变。
-  fields: t.meta.fields.map((f) =>
-    f.type === 'files' ? { ...f, type: 'file' } : f,
-  ),
+  code: t.code ?? t.meta.code,
 });
 const conflict = () => new ConflictException('数据版本冲突，请刷新后再试');
 
@@ -72,6 +76,16 @@ export class TableSession {
     private source: string,
   ) {}
   async run(c: any) {
+    const ids: string[] = [];
+    const result = await this.apply(c, () => {
+      const id = randomUUID();
+      ids.push(id);
+      return id;
+    });
+    this.states.get(c.table)!.commands.push({ command: c, result, ids });
+    return result;
+  }
+  private async apply(c: any, uuid: () => string) {
     try {
       const admin = this.source === 'owner';
       this.limits ??= (await readLimits(this.prisma, this.owner)).values;
@@ -92,15 +106,18 @@ export class TableSession {
       if (!s) {
         const head = await this.prisma.dataTable.findUnique({
           where: { owner_code: { owner: this.owner, code: c.table } },
-          select: { ...tableInfo, changes: true },
+          select: tableInfo,
         });
         // 宿主绑定工作区，脚本只允许记录和附件操作，MCP 仍由入口校验作用域和审批。
         if (!head) throw new ForbiddenException('数据表不存在或未授权');
         s = {
           meta: metadata(head),
           recordMiB: limits.recordMiB,
-          changes: head.changes as any[],
-          legacyCount: (head.changes as any[]).length,
+          changes: [],
+          commands: [],
+          keys: [],
+          schemaVersion: head.schemaVersion,
+          queryRows: limits.queryRows,
           rows: [],
           files: [],
           uploads: [],
@@ -109,19 +126,24 @@ export class TableSession {
         };
         this.states.set(c.table, s);
       }
-      // 幂等键可能携带原始请求内容。普通查询和更新无需加载或回写整份键列表。
       if (
-        !s.keys &&
-        ((c.op === 'insert' && c.idempotencyKey != null) ||
-          c.op === 'delete' ||
-          c.op === 'expire')
+        c.op === 'insert' &&
+        typeof c.idempotencyKey === 'string' &&
+        !s.keys.some(
+          (k) => k.key === c.idempotencyKey && k.source === this.source,
+        )
       ) {
-        const saved = await this.prisma.dataTable.findUnique({
-          where: { id: s.meta.id, version: s.meta.version },
-          select: { keys: true },
+        const key = await this.prisma.dataKey.findUnique({
+          where: {
+            tableId_source_key: {
+              tableId: s.meta.id,
+              source: this.source,
+              key: c.idempotencyKey,
+            },
+          },
         });
-        if (!saved) throw conflict();
-        s.keys = saved.keys as any[];
+        if (key && !s.dirty.has(key.rowId))
+          s.keys.push({ ...key, id: key.rowId });
       }
       if (admin && c.op === 'restore') {
         if (typeof c.change !== 'string') throw new BadRequestException();
@@ -173,7 +195,7 @@ export class TableSession {
           throw new BadRequestException(
             '文件无效或超过 ' + limits.fileMiB + ' MiB',
           );
-        const file = { id: randomUUID(), name: c.name, mime: c.mime };
+        const file = { id: uuid(), name: c.name, mime: c.mime };
         if (
           !admin &&
           (this.uploaded += bytes.length) > limits.scriptUploadMiB * MiB
@@ -220,18 +242,19 @@ export class TableSession {
       )
         throw new BadRequestException('导入文件超过上限');
       if (c.op === 'create') throw new BadRequestException();
-      if (c.op === 'schema') s.schema = true;
+      if (c.op === 'schema') {
+        s.schema = true;
+        return checkSchema(this.prisma, s, c, this.now).catch((error) => {
+          throw new BadRequestException(error.message);
+        });
+      }
       let result: any;
       if (['find', 'findOne', 'count'].includes(c.op)) {
         result = await queryRows(this.prisma, s, c, this.now);
       } else {
-        if (c.op === 'expire') s.sweep = true;
         await loadDependencies(this.prisma, s, c, this.source, this.now);
         // 查询当前命令需要验证的附件，避免读取同表全部文件及无关二进制内容。
-        const fileFields =
-          (c.op === 'schema' ? c.meta?.fields : s.meta.fields)?.filter(
-            (f) => f.type === 'file',
-          ) ?? [];
+        const fileFields = s.meta.fields.filter((f) => f.type === 'file') ?? [];
         if (fileFields.length) {
           const refs = new Set<string>();
           for (const r of [
@@ -241,8 +264,7 @@ export class TableSession {
           ]) {
             for (const f of fileFields) {
               const v = r?.[f.name] ?? f.default;
-              for (const id of Array.isArray(v) ? v : [v])
-                if (typeof id === 'string') refs.add(id);
+              if (typeof v === 'string') refs.add(v);
             }
           }
           for (const f of s.files) refs.delete(f.id);
@@ -254,7 +276,7 @@ export class TableSession {
               })),
             );
         }
-        result = tableCommand(s, c, this.now, randomUUID, this.source);
+        result = tableCommand(s, c, this.now, uuid, this.source);
       }
       if (
         !admin &&
@@ -265,12 +287,39 @@ export class TableSession {
       return result;
     } catch (error) {
       this.failed = true;
+      if (error instanceof Error && error.message.startsWith('唯一键冲突'))
+        throw new ConflictException(error.message);
       if (error instanceof Error && error.message.includes('冲突'))
         throw conflict();
       if (error instanceof Error && error.constructor === Error)
         throw new BadRequestException(error.message);
       throw error;
     }
+  }
+  // 表内其他行变更时，只在锁内核对结构化读写及其结果。不会重新运行脚本或重发请求。
+  private async recheck(tx: any, s: Snapshot): Promise<Snapshot> {
+    const fresh = new TableSession(tx, this.owner, this.source);
+    fresh.now = this.now;
+    fresh.limits = this.limits;
+    for (const { command, result, ids } of s.commands) {
+      let index = 0;
+      const value = await fresh.apply(
+        command,
+        () => ids[index++] ?? randomUUID(),
+      );
+      if (!isDeepStrictEqual(value, result)) {
+        // 独立的无条件原子自增返回锁内最新值。脚本已消费的结果不可改写。
+        if (
+          s.commands.length === 1 &&
+          ['owner', 'mcp'].includes(this.source) &&
+          command.op === 'increment' &&
+          command.ifVersion == null
+        )
+          Object.assign(result, value);
+        else throw conflict();
+      }
+    }
+    return fresh.states.get(s.meta.code)!;
   }
   async commit(mock?: { id: string; version: string }) {
     if (this.failed)
@@ -287,53 +336,32 @@ export class TableSession {
           >`SELECT id FROM "MockServer" WHERE id=${mock.id} AND "workspaceID"=${this.owner} AND "configVersion"=${mock.version}::uuid AND "isActive" AND "deletedAt" IS NULL FOR SHARE`;
           if (!live.length) throw conflict();
         }
-        for (const s of states) {
+        for (let s of states) {
           const { id, version, ...meta } = s.meta;
           const [current] = await tx.$queryRaw<
             any[]
-          >`SELECT version FROM "DataTable" WHERE id=${id} AND owner=${this.owner} FOR UPDATE`;
-          if (current?.version !== version) throw conflict();
+          >`SELECT version,"schemaVersion" FROM "DataTable" WHERE id=${id} AND owner=${this.owner} FOR UPDATE`;
+          if (!current || current.schemaVersion !== s.schemaVersion)
+            throw conflict();
+          if (current.version !== version) {
+            if (
+              !current.schemaVersion ||
+              s.schema ||
+              s.deleted ||
+              s.commands.some(({ command }) =>
+                ['clear', 'restore'].includes(command.op),
+              )
+            )
+              throw conflict();
+            s = await this.recheck(tx, s);
+          }
           if (s.deleted) {
             await tx.dataTable.delete({ where: { id } });
             continue;
           }
-          const used = new Set<string>();
-          // 历史和当前记录共用附件。仅清理任务允许回收，不能从局部快照推断引用已消失。
-          const keep = (row: any) => {
-            if (row)
-              for (const value of Object.values(row)) {
-                if (typeof value === 'string') used.add(value);
-                if (Array.isArray(value))
-                  for (const v of value) if (typeof v === 'string') used.add(v);
-              }
-          };
-          for (const c of s.changes) {
-            keep(c.before);
-            keep(c.after);
-          }
-          const retained = [...used].filter((v) => /^[a-f0-9-]{36}$/i.test(v));
-          if (!s.dirty.size && !s.schema && !s.uploads.length && !s.sweep)
-            continue;
+          if (!s.dirty.size && !s.schema && !s.uploads.length) continue;
           if (s.uploads.length)
             await tx.dataFile.createMany({ data: s.uploads });
-          // 历史和旧版内嵌记录同事务转存，按最早到最新追加。只标记实际被历史引用的附件。
-          for (let i = 0; i < retained.length; i += 4000)
-            await tx.dataFile.updateMany({
-              where: { tableId: id, id: { in: retained.slice(i, i + 4000) } },
-              data: { retained: true },
-            });
-          if (s.sweep) {
-            const cutoff = new Date(
-              Math.max(
-                -8640000000000000,
-                this.now - this.limits.unusedHours * 3600000,
-              ),
-            );
-            const deleted =
-              await tx.$executeRaw`DELETE FROM "DataFile" f WHERE f."tableId"=${id} AND NOT f.retained AND f.created<${cutoff}
-            AND NOT EXISTS(SELECT 1 FROM "DataRow" r WHERE r."tableId"=f."tableId" AND strpos(r.value::text,f.id)>0)`;
-            if (!deleted && !s.dirty.size) continue;
-          }
           const archive = s.changes.slice().reverse();
           for (let i = 0; i < archive.length; i += 250) {
             await tx.dataChange.createMany({
@@ -365,7 +393,6 @@ export class TableSession {
             } else {
               const newIds = new Set(
                 archive
-                  .slice(s.legacyCount)
                   .filter((v) => v.action === 'insert' && !v.before)
                   .map((v) => v.rowId),
               );
@@ -379,12 +406,36 @@ export class TableSession {
                 await tx.dataRow.createMany({ data: data.slice(i, i + 500) });
             }
           }
+          const alive = new Set(s.rows.map((r) => r.id));
+          const removed = [...s.dirty].filter((rowId) => !alive.has(rowId));
+          if (removed.length)
+            await tx.$executeRaw`DELETE FROM "DataKey" WHERE "tableId"=${id} AND "rowId"=ANY(${removed}::text[])`;
+          for (const key of s.keys) {
+            if (!key.rowId && s.dirty.has(key.id)) {
+              const data = {
+                tableId: id,
+                source: key.source,
+                key: key.key,
+                rowId: key.id,
+                payload: key.payload,
+              };
+              await tx.dataKey.upsert({
+                where: {
+                  tableId_source_key: {
+                    tableId: id,
+                    source: key.source,
+                    key: key.key,
+                  },
+                },
+                create: data,
+                update: data,
+              });
+            }
+          }
           await tx.dataTable.update({
             where: { id },
             data: {
-              meta,
-              ...(s.keys ? { keys: s.keys } : {}),
-              changes: [],
+              ...(s.schema ? { meta, schemaVersion: { increment: 1 } } : {}),
               version: { increment: 1 },
             },
           });
@@ -398,40 +449,29 @@ export class DataTables {
   constructor(private prisma: PrismaService) {}
   async handle(owner: string, c: any) {
     if (!c || typeof c.op !== 'string') throw new BadRequestException();
+    if (c.op === 'exportTables')
+      return exportTables(this.prisma, owner, c.options);
     if (c.op === 'limits') return readLimits(this.prisma, owner);
     if (c.op === 'saveLimits') return saveLimits(this.prisma, owner, c);
     if (c.op === 'history') {
-      const { table, offset = 0, limit } = c;
+      const max = (await readLimits(this.prisma, owner)).values.queryRows;
+      const { table, offset = 0, limit = Math.min(50, max) } = c;
       if (
         typeof table !== 'string' ||
         !Number.isSafeInteger(offset) ||
         offset < 0 ||
         (limit !== undefined &&
-          (!Number.isSafeInteger(limit) || limit < 1 || limit > 500))
+          (!Number.isSafeInteger(limit) || limit < 1 || limit > max))
       )
         throw new BadRequestException('历史分页无效');
-      // 在同一快照读取两种存储，避免并发写入首次转存旧历史时出现重复或缺页。
-      return this.prisma.$transaction(
-        async (tx) => {
-          const head = await tx.dataTable.findUnique({
-            where: { owner_code: { owner, code: table } },
-            select: { id: true, changes: true },
-          });
-          if (!head) throw new NotFoundException();
-          const legacy = head.changes as any[];
-          if (legacy.length)
-            return legacy.slice(offset, offset + (limit ?? 50));
-          const page = await tx.dataChange.findMany({
-            where: { tableId: head.id },
-            orderBy: { seq: 'desc' },
-            skip: offset,
-            take: limit ?? 50,
-            select: { value: true },
-          });
-          return page.map((item) => item.value);
-        },
-        { isolationLevel: 'RepeatableRead' },
-      );
+      const rows = await this.prisma.dataChange.findMany({
+        where: { table: { owner, code: table } },
+        orderBy: { seq: 'desc' },
+        skip: offset,
+        take: limit,
+        select: { value: true },
+      });
+      return rows.map((item) => item.value);
     }
     if (c.op === 'tables') {
       const tables = await this.prisma.dataTable.findMany({
@@ -485,18 +525,18 @@ export class DataTables {
             data: {
               meta: { ...(t.meta as object), folder: move.folder },
               version: { increment: 1 },
+              schemaVersion: { increment: 1 },
             },
           });
         }
         return result.folders;
       });
     }
-    if (c.op === 'usage') {
-      const [info] = await this.prisma.$queryRaw<
-        any[]
-      >`SELECT COALESCE(sum(octet_length(f.bytes)),0)::float8 AS bytes FROM "DataFile" f JOIN "DataTable" t ON t.id=f."tableId" WHERE t.owner=${owner} AND t.code=${c.table}`;
-      return info;
-    }
+    if (c.op === 'usage') return usage(this.prisma, owner, c.table);
+    if (c.op === 'retention') return policy(this.prisma, owner);
+    if (c.op === 'saveRetention') return savePolicy(this.prisma, owner, c);
+    if (['cleanup', 'cleanupPreview', 'expire', 'clear'].includes(c.op))
+      return maintain(this.prisma, owner, c);
     if (c.op === 'create') {
       const meta: any = {};
       try {
@@ -543,15 +583,19 @@ export class DataTables {
       )
         continue;
       this.lastSweep.set(owner, now);
+      const rules = (await policy(this.prisma, owner)).values;
+      const auto =
+        rules.enabled ||
+        Object.values(rules.overrides).some((v: any) => v?.enabled);
       const tables = await this.prisma.dataTable.findMany({
         where: {
           owner,
           OR: [
+            ...(auto ? [{ history: { some: {} } }] : []),
             { rows: { some: { expires: { lte: new Date(now) } } } },
             {
               files: {
                 some: {
-                  retained: false,
                   created: {
                     lt: new Date(
                       Math.max(

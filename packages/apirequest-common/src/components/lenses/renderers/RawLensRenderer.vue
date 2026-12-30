@@ -88,27 +88,25 @@
 </template>
 
 <script setup lang="ts">
-import IconWrapText from "~icons/lucide/wrap-text";
-import IconSave from "~icons/lucide/save";
-import IconEraser from "~icons/lucide/eraser";
-import IconMore from "~icons/lucide/more-horizontal";
-import { ref, computed, reactive } from "vue";
-import { flow, pipe } from "fp-ts/function";
-import * as S from "fp-ts/string";
-import * as RNEA from "fp-ts/ReadonlyNonEmptyArray";
-import * as A from "fp-ts/Array";
-import * as O from "fp-ts/Option";
-import { useCodemirror } from "@composables/codemirror";
-import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse";
-import { useI18n } from "@composables/i18n";
-import { useResponseBody, useDownloadResponse, useCopyResponse } from "@composables/lens-actions";
-import { objFieldMatches } from "~/helpers/functional/object";
-import { defineActionHandler } from "~/helpers/actions";
-import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
-import { useNestedSetting } from "~/composables/settings";
-import { toggleNestedSetting } from "~/newstore/settings";
-import { HoppRESTRequestResponse } from "@apirequest/data";
-import { useScrollerRef } from "~/composables/useScrollerRef";
+import IconWrapText from "~icons/lucide/wrap-text"
+import IconSave from "~icons/lucide/save"
+import IconEraser from "~icons/lucide/eraser"
+import IconMore from "~icons/lucide/more-horizontal"
+import { ref, computed, reactive } from "vue"
+import { useCodemirror } from "@composables/codemirror"
+import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse"
+import { useI18n } from "@composables/i18n"
+import {
+  useResponseBody,
+  useDownloadResponse,
+  useCopyResponse,
+} from "@composables/lens-actions"
+import { defineActionHandler } from "~/helpers/actions"
+import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils"
+import { useNestedSetting } from "~/composables/settings"
+import { toggleNestedSetting } from "~/newstore/settings"
+import { HoppRESTRequestResponse } from "@apirequest/data"
+import { useScrollerRef } from "~/composables/useScrollerRef"
 
 const t = useI18n()
 
@@ -127,6 +125,7 @@ const emit = defineEmits<{
     val:
       | (HoppRESTResponse & { type: "success" | "fail" })
       | HoppRESTRequestResponse
+      | null
   ): void
   (e: "save-as-example"): void
 }>()
@@ -172,21 +171,13 @@ const eraseResponse = () => {
   if (!props.isEditable && !props.isTestRunner) emit("update:response", null)
 }
 
-const responseType = computed(() =>
-  pipe(
-    props.response,
-    O.fromPredicate(objFieldMatches("type", ["fail", "success"] as const)),
-    O.chain(
-      // Try getting content-type
-      flow(
-        (res) => res.headers,
-        A.findFirst((h) => h.key.toLowerCase() === "content-type"),
-        O.map(flow((h) => h.value, S.split(";"), RNEA.head, S.toLowerCase))
-      )
-    ),
-    O.getOrElse(() => "text/plain")
+const responseType = computed(() => {
+  if (!("type" in props.response)) return "text/plain"
+  const header = props.response.headers.find(
+    (h) => h.key.toLowerCase() === "content-type"
   )
-)
+  return header?.value.split(";")[0].toLowerCase() ?? "text/plain"
+})
 
 const responseName = computed(() => {
   if ("type" in props.response) {

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
-import { getDefaultRESTRequest, scheduleDeadline, runWithCaseDeadline } from "@apirequest/data"
+import {
+  getDefaultRESTRequest,
+  scheduleDeadline,
+  runWithCaseDeadline,
+} from "@apirequest/data"
 import {
   buildCaseRequest,
   CaseMapSchema,
@@ -29,20 +33,40 @@ const response = {
 
 describe("request case model", () => {
   it("checks ordered SSE fields, typed data, comments, multiple lines and incomplete frames", () => {
-    const body = "\uFEFF: ping\r\nid: 12\r\nevent: token\r\ndata: {\"id\": 7,\r\ndata: \"text\":\"中\"}\r\n\r\n" +
+    const body =
+      '\uFEFF: ping\r\nid: 12\r\nevent: token\r\ndata: {"id": 7,\r\ndata: "text":"中"}\r\n\r\n' +
       "data: [DONE]\n\ndata: partial\n"
-    const fields = [["length", "2"], ["[0].event", "token"], ["[0].id", "12"], ["[0].json.id", "7"],
-      ["[0].json.text", "中"], ["[1].data", "[DONE]"], ["[1].id", "12"], ["[1].event", "message"]]
-    const results = evaluateAssertions(fields.map(([path,expected]) => assertion({ target: "sse", path, expected })), { ...response, body })
-    expect(results.filter(item => !item.passed)).toEqual([])
-    expect(evaluateAssertions([assertion({ target: "sse", path: "[1].data", expected: "partial" })],
-      { ...response, body })[0].passed).toBe(false)
+    const fields = [
+      ["length", "2"],
+      ["[0].event", "token"],
+      ["[0].id", "12"],
+      ["[0].json.id", "7"],
+      ["[0].json.text", "中"],
+      ["[1].data", "[DONE]"],
+      ["[1].id", "12"],
+      ["[1].event", "message"],
+    ]
+    const results = evaluateAssertions(
+      fields.map(([path, expected]) =>
+        assertion({ target: "sse", path, expected })
+      ),
+      { ...response, body }
+    )
+    expect(results.filter((item) => !item.passed)).toEqual([])
+    expect(
+      evaluateAssertions(
+        [assertion({ target: "sse", path: "[1].data", expected: "partial" })],
+        { ...response, body }
+      )[0].passed
+    ).toBe(false)
   })
   it("keeps the time limit optional and rejects invalid limits", () => {
     const entry = newRequestCase()
     expect(entry.timeoutMs).toBeUndefined()
     expect(CaseSchema.parse({ ...entry, timeoutMs: 1234 }).timeoutMs).toBe(1234)
-    expect(CaseSchema.parse({ ...entry, timeoutMs: 3600001 }).timeoutMs).toBe(3600001)
+    expect(CaseSchema.parse({ ...entry, timeoutMs: 3600001 }).timeoutMs).toBe(
+      3600001
+    )
     for (const timeoutMs of [0, -1, 1.5, Infinity, NaN])
       expect(CaseSchema.safeParse({ ...entry, timeoutMs }).success).toBe(false)
   })
@@ -58,10 +82,16 @@ describe("request case model", () => {
       expect(expiry).toHaveBeenCalledOnce()
       cancel()
       const parent = new AbortController()
-      const pending = runWithCaseDeadline(period + 20, () => new Promise(() => {}), parent.signal)
+      const pending = runWithCaseDeadline(
+        period + 20,
+        () => new Promise(() => {}),
+        parent.signal
+      )
       parent.abort(new Error("主动取消"))
       await expect(pending).rejects.toThrow("主动取消")
-      await expect(runWithCaseDeadline(period + 30, async () => 42)).resolves.toBe(42)
+      await expect(
+        runWithCaseDeadline(period + 30, async () => 42)
+      ).resolves.toBe(42)
       expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
@@ -162,7 +192,14 @@ describe("request case model", () => {
   })
   it("lets header patches remove or replace an explicit authorization header", () => {
     const base = getDefaultRESTRequest()
-    base.headers = [{ key: "Authorization", value: "Bearer original", active: true, description: "" }]
+    base.headers = [
+      {
+        key: "Authorization",
+        value: "Bearer original",
+        active: true,
+        description: "",
+      },
+    ]
     const entry = newRequestCase()
     entry.overrides.headers = [
       { key: "Authorization", value: "", remove: true },
@@ -215,6 +252,7 @@ describe("request case model", () => {
     if (body.contentType !== "multipart/form-data" || !body.body[0].isFile)
       throw new Error("Missing file")
     const uploaded = body.body[0].value[0]
+    if (!(uploaded instanceof File)) throw new Error("Expected a named file")
     expect(uploaded.name).toBe("sample.bin")
     expect(uploaded.size).toBe(5)
     entry.overrides.body = { mode: "binary", text: "", fields: [], file }

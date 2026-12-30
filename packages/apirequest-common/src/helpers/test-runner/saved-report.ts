@@ -41,7 +41,8 @@ export function savedReportTab(
   for (const item of priorIterations.values())
     for (const entry of item.resultCollection?.requests ?? []) {
       const request = entry as TestRunnerRequest
-      priorRequests.set(request.runnerRequestID, request)
+      if (request.runnerRequestID)
+        priorRequests.set(request.runnerRequestID, request)
     }
   const groups = new Map<number, TestRunnerRequest[]>()
   const requestsByID = new Map<string, TestRunnerRequest>()

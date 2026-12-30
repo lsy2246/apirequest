@@ -85,10 +85,7 @@
         <HoppSmartSpinner />正在读取配置…
       </div>
       <template v-else>
-        <div
-          v-if="mode === 'sync'"
-          class="mb-5 max-w-2xl space-y-4"
-        >
+        <div v-if="mode === 'sync'" class="mb-5 max-w-2xl space-y-4">
           <label class="block space-y-2"
             ><span class="font-medium text-secondaryDark">同步源</span
             ><WorkbenchSelect
@@ -262,9 +259,17 @@
         <p v-if="mode === 'sync'" class="mb-3 text-secondaryLight">
           所选数据类型会被记住，之后新增的数据也会自动纳入同步。
         </p>
-        <div v-if="catalogError && mode !== 'import'" class="mb-3 flex flex-wrap items-center gap-2 text-secondaryLight" role="status">
+        <div
+          v-if="catalogError && mode !== 'import'"
+          class="mb-3 flex flex-wrap items-center gap-2 text-secondaryLight"
+          role="status"
+        >
           数据数量暂不可用。{{ catalogError }}
-          <HoppButtonSecondary label="重试读取数量" :disabled="catalogLoading" @click="loadCounts" />
+          <HoppButtonSecondary
+            label="重试读取数量"
+            :disabled="catalogLoading"
+            @click="loadCounts"
+          />
         </div>
         <ConfigPicker
           v-if="mode !== 'import' || imported"
@@ -275,6 +280,44 @@
           :disabled="busy"
           @update:model-value="invalidate"
         />
+        <fieldset
+          v-if="selected.includes('tables')"
+          class="mt-4 space-y-2"
+          :disabled="busy"
+        >
+          <legend class="font-medium">数据表内容</legend>
+          <p>
+            默认包含表结构和目录。附加内容可能包含敏感数据，记录或历史引用文件时请同时选择附件。容量设置不含自动清理授权。
+          </p>
+          <div class="flex flex-wrap gap-4">
+            <label
+              v-for="(name, key) in tableParts"
+              :key="key"
+              class="flex items-center gap-2"
+            >
+              <input
+                type="checkbox"
+                v-model="options[key]"
+                @change="invalidate"
+              />{{ name }}
+            </label>
+          </div>
+        </fieldset>
+        <p v-if="missing.length" class="mt-3" role="status">
+          所选内容引用了未包含的数据表
+          {{ missing.join("、") }}。目标工作区需要已有这些表。
+          <button
+            v-if="
+              !selected.includes('tables') &&
+              (mode !== 'import' || available.some((e) => e.kind === 'table'))
+            "
+            class="text-accent"
+            type="button"
+            @click="includeTables"
+          >
+            一并选择数据表
+          </button>
+        </p>
         <div v-if="mode === 'sync'" class="mt-4 space-y-2">
           <label class="flex items-center gap-2"
             ><input
@@ -370,6 +413,31 @@
                   "
                 />
               </div>
+              <template v-if="group.id === 'tables'">
+                <div
+                  v-for="row in group.rows"
+                  :key="row.id"
+                  class="mt-2 flex items-center gap-3"
+                >
+                  <span
+                    >{{ row.remote?.name ?? row.local?.name }} ·
+                    {{ row.id.slice(6) }}</span
+                  >
+                  <select
+                    v-if="row.status === 'conflict' && row.local && row.remote"
+                    v-model="row.choice"
+                    :disabled="busy"
+                    class="bg-primary p-1"
+                  >
+                    <option value="skip">跳过</option>
+                    <option value="local">保留本地</option>
+                    <option value="remote">合并导入（冲突 ID 会中止）</option>
+                    <option v-if="row.id !== 'table:@catalog'" value="both">
+                      导入副本（脚本仍指向原表）
+                    </option>
+                  </select>
+                </div>
+              </template>
             </div>
           </div>
           <div class="flex flex-wrap gap-3 border-t border-divider p-4">
@@ -410,12 +478,23 @@
   </section>
 </template>
 <script setup lang="ts">
+import {
+  tableScope,
+  tableOptions,
+  tableDependencies,
+  tableCopy,
+} from "@apirequest/data"
 import { navigateTabs } from "~/helpers/ui-states"
 import { ref, computed, onMounted, onBeforeUnmount, watch, useId } from "vue"
 import WorkbenchSelect from "./Select.vue"
 import ConfigPicker from "./ConfigPicker.vue"
 import WorkspaceBackup from "./WorkspaceBackup.vue"
-import { snapshot, snapshotCatalogCounts, importEntries, type CatalogCounts } from "~/helpers/data-sync/workspace"
+import {
+  snapshot,
+  snapshotCatalogCounts,
+  importEntries,
+  type CatalogCounts,
+} from "~/helpers/data-sync/workspace"
 import {
   decodePackage,
   encodePackage,
@@ -451,6 +530,13 @@ import { authorizeGoogle, testCloud } from "~/helpers/data-sync/cloud"
 import { platform } from "~/platform"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import { workbenchSchedulesAvailable } from "~/helpers/workbench-mcp"
+const tableParts = {
+  rows: "记录",
+  files: "附件",
+  history: "变更历史",
+  settings: "数据表容量设置",
+}
+const options = ref<Record<string, boolean>>(tableOptions(undefined))
 const dataTabsID = useId()
 const fileInput = ref<HTMLInputElement>()
 const nativeBackup = Boolean(import.meta.env.VITE_WORKBENCH_NATIVE)
@@ -509,6 +595,8 @@ defineExpose({
       (!loading.value &&
         mode.value === "sync" &&
         (JSON.stringify(draft.value) !== JSON.stringify(syncState.value) ||
+          JSON.stringify(options.value) !==
+            JSON.stringify(tableOptions(draft.value.tableOptions)) ||
           JSON.stringify(selected.value) !==
             JSON.stringify(draft.value.selected)))
   ),
@@ -518,10 +606,37 @@ const available = computed(() =>
   mode.value === "import"
     ? (imported.value?.entries ?? [])
     : mode.value === "sync" && prepared.value
-      ? mergeCatalog(local.value, prepared.value.pack.entries)
+      ? mergeCatalog(
+          local.value,
+          prepared.value.backendToken
+            ? prepared.value.rows.flatMap((row) =>
+                row.remote ? [row.remote] : []
+              )
+            : prepared.value.pack.entries
+        )
       : local.value
 )
-const selection = computed(() => selectModules(available.value, selected.value))
+const selection = computed<Entry[]>(() =>
+  selectModules(available.value, selected.value).map((e) =>
+    tableScope(e, options.value, undefined)
+  )
+)
+const missing = computed(() => {
+  const entries = tableDependencies(selection.value) as Entry[]
+  const ids = new Set(entries.map((e) => e.id))
+  return [
+    ...new Set(
+      entries
+        .flatMap((e) => e.dependencies)
+        .filter((id) => id.startsWith("table:") && !ids.has(id))
+        .map((id) => id.slice(6))
+    ),
+  ]
+})
+function includeTables() {
+  selected.value = [...selected.value, "tables"]
+  invalidate()
+}
 const previewGroups = computed(() => groupRows(rows.value ?? []))
 const unresolved = computed(
   () => rows.value?.some((row) => row.status !== "same" && !row.choice) ?? true
@@ -564,6 +679,9 @@ async function run(name: string, fn: () => Promise<void>) {
   }
 }
 function changeMode(value: typeof mode.value) {
+  options.value = tableOptions(
+    value === "sync" ? draft.value.tableOptions : undefined
+  )
   mode.value = value
   rows.value = undefined
   prepared.value = undefined
@@ -579,7 +697,8 @@ async function loadCounts() {
     counts.value = await snapshotCatalogCounts(catalogRequest.signal)
   } catch (failure) {
     if (!catalogRequest.signal.aborted)
-      catalogError.value = failure instanceof Error ? failure.message : "无法读取数据数量。"
+      catalogError.value =
+        failure instanceof Error ? failure.message : "无法读取数据数量。"
   } finally {
     catalogLoading.value = false
   }
@@ -658,6 +777,7 @@ async function save() {
   await run("save", async () => {
     if (draft.value.auto && !selected.value.length)
       throw new Error("请先选择自动同步范围")
+    draft.value.tableOptions = { ...options.value }
     draft.value.selected = [...selected.value]
     await saveSyncState(draft.value)
     message.value = "同步设置已保存"
@@ -669,8 +789,16 @@ async function exportFile() {
       false,
       true,
       selected.value.includes("capture"),
-      selected.value
+      selected.value,
+      options.value
     )
+    if (
+      missing.value.length &&
+      !window.confirm(
+        "未包含引用的数据表 " + missing.value.join("、") + "。仍要导出吗？"
+      )
+    )
+      return
     const text = await encodePackage(makePackage(selection.value))
     const result = await platform.kernelIO.saveFileWithDialog({
       data: text,
@@ -692,10 +820,15 @@ async function readFile(event: Event) {
       : undefined
     const limitMiB = capacity?.values.configImportMiB ?? 90
     if (file.size > limitMiB * 1024 * 1024)
-      throw new Error(`配置包 ${(file.size / (1024 * 1024)).toFixed(1)} MiB，当前导入上限为 ${limitMiB} MiB。`)
+      throw new Error(
+        `配置包 ${(file.size / (1024 * 1024)).toFixed(1)} MiB，当前导入上限为 ${limitMiB} MiB。`
+      )
+    options.value = tableOptions(undefined)
     imported.value = await decodePackage(await file.text())
     fileName.value = file.name
-    selected.value = normalizeModules(imported.value.entries.map(({ kind }) => moduleFor(kind)))
+    selected.value = normalizeModules(
+      imported.value.entries.map(({ kind }) => moduleFor(kind))
+    )
     invalidate()
   })
   input.value = ""
@@ -703,6 +836,7 @@ async function readFile(event: Event) {
 async function preview() {
   await run("preview", async () => {
     if (mode.value === "sync") {
+      draft.value.tableOptions = { ...options.value }
       draft.value.selected = [...selected.value]
       prepared.value = await prepareSync(draft.value)
       local.value = prepared.value.local
@@ -711,7 +845,13 @@ async function preview() {
         ? "确认以下变化后再同步"
         : "所选数据类型暂无数据"
     } else {
-      local.value = await snapshot(false, true, selected.value.includes("capture"), selected.value)
+      local.value = await snapshot(
+        false,
+        true,
+        selected.value.includes("capture"),
+        selected.value,
+        options.value
+      )
       rows.value = await compare(
         local.value,
         selection.value,
@@ -727,6 +867,7 @@ async function apply() {
     if (!rows.value) return
     if (mode.value === "sync") {
       if (!prepared.value) throw new Error("请重新预览")
+      draft.value.tableOptions = { ...options.value }
       draft.value.selected = [...selected.value]
       await commitSync(draft.value, { ...prepared.value, rows: rows.value })
       message.value = "同步完成"
@@ -735,7 +876,8 @@ async function apply() {
           false,
           true,
           selected.value.includes("capture"),
-          selected.value
+          selected.value,
+          options.value
         ),
         currentMap = new Map(current.map((e) => [e.id, e]))
       for (const row of rows.value)
@@ -745,11 +887,21 @@ async function apply() {
         )
           throw new Error("本地配置已变化，请重新预览")
       const entries = rows.value.flatMap((r) =>
-        r.choice === "remote" && r.remote ? [r.remote] : []
+        r.choice === "both" && r.remote
+          ? [tableCopy(r.remote, crypto.randomUUID())]
+          : r.choice === "remote" && r.remote
+            ? [r.remote]
+            : []
       )
       await importEntries(
         entries,
-        await snapshot(true, true, selected.value.includes("capture"), selected.value)
+        await snapshot(
+          true,
+          true,
+          selected.value.includes("capture"),
+          selected.value,
+          options.value
+        )
       )
       message.value = `已导入 ${entries.length} 项配置`
     }

@@ -15,7 +15,8 @@ export default defineConfig({
       formats: ["es", "cjs"],
     },
     rollupOptions: {
-      external: ["module"],
+      // The host already provides the shared request model and table utilities.
+      external: ["module", "@apirequest/data"],
     },
   },
   test: {

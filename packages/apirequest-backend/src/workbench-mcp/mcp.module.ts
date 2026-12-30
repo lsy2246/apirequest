@@ -1,4 +1,4 @@
-import { DataTables } from './data-tables';
+import { DataTables } from '../data-tables/service';
 import { RetentionService } from './retention.service';
 import { WorkbenchExecutor } from './workbench-executor';
 import { PublicationNotifications } from './publication-notifications';

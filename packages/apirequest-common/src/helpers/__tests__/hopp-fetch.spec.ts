@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import { createHoppFetchHook } from "../hopp-fetch"
 import type { KernelInterceptorService } from "~/services/kernel-interceptor.service"
@@ -407,8 +408,7 @@ describe("Common hopp-fetch", () => {
   })
 
   describe("Body type handling", () => {
-    // Skip Blob tests in Node.js environment - Node's Blob polyfill doesn't have arrayBuffer()
-    it.skip("should handle Blob body", async () => {
+    it("should handle Blob body", async () => {
       const hoppFetch = createHoppFetchHook(mockKernelInterceptor)
 
       const blob = new Blob(["test data"], { type: "text/plain" })
@@ -422,14 +422,14 @@ describe("Common hopp-fetch", () => {
         expect.objectContaining({
           content: expect.objectContaining({
             kind: "binary",
+            content: new TextEncoder().encode("test data"),
             mediaType: "text/plain",
           }),
         })
       )
     })
 
-    // Skip Blob tests in Node.js environment - Node's Blob polyfill doesn't have arrayBuffer()
-    it.skip("should handle Blob body with default mediaType", async () => {
+    it("should handle Blob body with default mediaType", async () => {
       const hoppFetch = createHoppFetchHook(mockKernelInterceptor)
 
       const blob = new Blob(["test data"])
@@ -443,6 +443,7 @@ describe("Common hopp-fetch", () => {
         expect.objectContaining({
           content: expect.objectContaining({
             kind: "binary",
+            content: new TextEncoder().encode("test data"),
             mediaType: "application/octet-stream",
           }),
         })

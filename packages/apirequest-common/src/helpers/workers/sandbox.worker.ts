@@ -1,9 +1,15 @@
-import { Cookie, Environment, HoppRESTRequest } from "@apirequest/data";
-import { RunPostRequestScriptOptions, RunPreRequestScriptOptions, SandboxPreRequestResult, SandboxTestResult, TestResult } from "@apirequest/js-sandbox";
-import { runPreRequestScript, runTestScript } from "@apirequest/js-sandbox/web";
-import * as E from "fp-ts/Either";
+import { Cookie, Environment, HoppRESTRequest } from "@apirequest/data"
+import {
+  RunPostRequestScriptOptions,
+  RunPreRequestScriptOptions,
+  SandboxPreRequestResult,
+  SandboxTestResult,
+  TestResult,
+} from "@apirequest/js-sandbox"
+import { runPreRequestScript, runTestScript } from "@apirequest/js-sandbox/web"
+import * as E from "fp-ts/Either"
 
-import { HoppRESTResponse } from "../types/HoppRESTResponse";
+import { HoppRESTResponse } from "../types/HoppRESTResponse"
 
 interface PreRequestMessage {
   type: "pre"
@@ -79,7 +85,6 @@ self.addEventListener(
           {
             envs,
             request: parsedRequestResult.data,
-            experimentalScriptingSandbox: true,
             cookies: parsedCookies as unknown as Cookie[],
           } satisfies RunPreRequestScriptOptions
         )
@@ -110,13 +115,22 @@ self.addEventListener(
       const { response } = event.data
 
       try {
+        if (response.type !== "success" && response.type !== "fail") {
+          throw new Error("Post-request scripts require an HTTP response")
+        }
         const postRequestScriptResult = await runTestScript(
           parsedRequestResult.data.testScript,
           {
             envs,
             request: parsedRequestResult.data,
-            response,
-            experimentalScriptingSandbox: true,
+            response: {
+              status: response.statusCode,
+              statusText: response.statusText,
+              responseTime: response.meta.responseDuration,
+              headers: response.headers,
+              body: new TextDecoder().decode(response.body),
+              rawBytes: new Uint8Array(response.body),
+            },
             cookies: parsedCookies as unknown as Cookie[],
           } satisfies RunPostRequestScriptOptions
         )

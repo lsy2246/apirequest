@@ -1,4 +1,4 @@
-import { type Entry, type SyncRow } from "./model";
+import { type Entry, type SyncRow } from "./model"
 
 export const dataModules = [
   {
@@ -30,6 +30,12 @@ export const dataModules = [
     label: "Mock 服务",
     description: "Mock 配置、匹配规则与响应",
     kinds: ["mock"],
+  },
+  {
+    id: "tables",
+    label: "数据表",
+    description: "表结构和目录，可选记录、附件、历史与容量设置",
+    kinds: ["table"],
   },
   {
     id: "settings",

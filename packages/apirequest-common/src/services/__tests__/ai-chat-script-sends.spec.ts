@@ -129,6 +129,7 @@ describe("AIChatService scripts that send", () => {
       defineActionHandler("rest.request.open", () => {})
       return () => {
         const tab = tabs.currentActiveTab.value
+        if (!tab) return h("div")
         return tab.document.type === "request"
           ? h(Pane, { key: tab.id, tab })
           : h("div")

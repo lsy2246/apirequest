@@ -1,12 +1,21 @@
-import { PersistenceService } from "~/services/persistence";
-import { OauthAuthService, PersistedOAuthConfig, createFlowConfig, decodeResponseAsJSON, generateRandomString } from "../oauth.service";
-import { z } from "zod";
-import { getService } from "~/modules/dioc";
-import * as E from "fp-ts/Either";
-import { KernelInterceptorService } from "~/services/kernel-interceptor.service";
-import { content } from "@apirequest/kernel";
-import { refreshToken, OAuth2ParamSchema } from "../utils";
-import { AuthCodeGrantTypeParams, OAuth2AuthRequestParam } from "@apirequest/data";
+import { PersistenceService } from "~/services/persistence"
+import {
+  OauthAuthService,
+  PersistedOAuthConfig,
+  createFlowConfig,
+  decodeResponseAsJSON,
+  generateRandomString,
+} from "../oauth.service"
+import { z } from "zod"
+import { getService } from "~/modules/dioc"
+import * as E from "fp-ts/Either"
+import { KernelInterceptorService } from "~/services/kernel-interceptor.service"
+import { content } from "@apirequest/kernel"
+import { refreshToken, OAuth2ParamSchema } from "../utils"
+import {
+  AuthCodeGrantTypeParams,
+  OAuth2AuthRequestParam,
+} from "@apirequest/data"
 
 const persistenceService = getService(PersistenceService)
 const interceptorService = getService(KernelInterceptorService)
@@ -52,8 +61,8 @@ export type AuthCodeOauthRefreshParams = {
   refreshToken: string
 }
 
-export const getDefaultAuthCodeOauthFlowParams =
-  (): AuthCodeOauthFlowParams => ({
+export const getDefaultAuthCodeOauthFlowParams = () =>
+  ({
     authEndpoint: "",
     tokenEndpoint: "",
     clientID: "",
@@ -65,7 +74,7 @@ export const getDefaultAuthCodeOauthFlowParams =
     refreshRequestParams: [],
     tokenRequestParams: [],
     tokenType: "access_token",
-  })
+  }) satisfies AuthCodeOauthFlowParams
 
 const initAuthCodeOauthFlow = async ({
   tokenEndpoint,
@@ -86,9 +95,13 @@ const initAuthCodeOauthFlow = async ({
   let codeChallenge: string | undefined
 
   if (isPKCE) {
-    if (!codeVerifierMethod) throw new Error("PKCE requires a code challenge method")
+    if (!codeVerifierMethod)
+      throw new Error("PKCE requires a code challenge method")
     codeVerifier = generateCodeVerifier()
-    codeChallenge = await generateCodeChallenge(codeVerifier, codeVerifierMethod)
+    codeChallenge = await generateCodeChallenge(
+      codeVerifier,
+      codeVerifierMethod
+    )
   }
 
   let oauthTempConfig: {

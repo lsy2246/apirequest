@@ -199,7 +199,8 @@ it("omits unavailable categories and reveals invalid inputs on another tab", asy
 it("数据表支持跨分类搜索、恢复默认值和单独保存，不写入服务容量", async () => {
   await mount()
   await fill("搜索全部设置", "数据表")
-  expect(root.querySelectorAll('input[type="number"]')).toHaveLength(8)
+  expect(root.querySelectorAll('input[type="number"]')).toHaveLength(Object.keys(dataLimits).length+1)
+  expect(input("数据查询每页上限").value).toBe(String(dataLimits.queryRows))
   expect(input("单个附件大小").value).toBe("60")
   await fill("搜索全部设置", "累计上传")
   expect(input("脚本累计上传量").value).toBe("20")

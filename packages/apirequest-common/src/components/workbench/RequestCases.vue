@@ -1,6 +1,5 @@
 <template>
   <section ref="caseList" class="request-cases flex min-w-0 flex-col gap-4 p-4 sm:p-5">
-    <Plans v-if="choosingPlan && requestId" :entry="choosingPlan" :request-i-d="request.id || requestId" @close="choosingPlan = undefined" />
     <header class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
         <h2 class="font-semibold text-secondaryDark">
@@ -116,7 +115,6 @@
           </p>
         </div>
         <div class="flex items-center gap-1">
-          <button type="button" :disabled="locked || !!draft || !!running" class="px-2 text-accent" @click="choosingPlan = entry">{{ t('links.join') }}</button>
           <HoppButtonSecondary
             :icon="IconPlay"
             :label="running === entry.id ? t('state.loading') : t('test.run')"
@@ -657,7 +655,7 @@ import { submitBackendRun } from "~/helpers/test-runner/backend-run"
 import { transformInheritedCollectionVariablesToAggregateEnv } from "~/helpers/utils/inheritedCollectionVarTransformer"
 import { useKeybindingDisabler } from "~/helpers/keybindings"
 import { useService } from "dioc/vue"
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue"
 import {
   checkWorkbenchVersion,
   currentWorkbenchPath,
@@ -772,8 +770,6 @@ const cases = computed(() =>
     ? stored.value[props.requestId].map((entry) => CaseSchema.parse(entry))
     : []
 )
-const Plans = defineAsyncComponent(() => import("./links/Plans.vue"))
-const choosingPlan = shallowRef<RequestCase>()
 const draft = ref<RequestCase>()
 const editingExistingCase = ref(false)
 let editorTrigger: HTMLElement | undefined

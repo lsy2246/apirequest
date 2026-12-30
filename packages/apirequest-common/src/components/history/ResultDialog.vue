@@ -12,7 +12,6 @@
           <h2 :id="`${id}-title`" class="text-lg font-semibold text-secondaryDark">
             {{ t("history_results.view") }}
           </h2>
-          <DataPicker v-if="preview" mode="save" :payload="preview"/>
           <HoppButtonSecondary
             :title="t('action.close')"
             :icon="IconX"
@@ -211,7 +210,6 @@
 </template>
 
 <script setup lang="ts">
-import DataPicker from "~/components/workbench/DataPicker.vue"
 import { computed, onBeforeUnmount, onMounted, ref, useId } from "vue"
 import { useClipboard } from "~/composables/clipboard"
 import { useI18n } from "~/composables/i18n"

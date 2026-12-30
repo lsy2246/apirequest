@@ -57,12 +57,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeMount, ref } from "vue";
-import { ShortcutDef, getShortcuts } from "~/helpers/shortcuts";
-import MiniSearch from "minisearch";
-import { useI18n } from "@composables/i18n";
-import { groupBy, isEmpty } from "lodash-es";
-import { isActionBound } from "~/helpers/actions";
+import { computed, onBeforeMount, ref } from "vue"
+import { ShortcutDef, getShortcuts } from "~/helpers/shortcuts"
+import MiniSearch from "minisearch"
+import { useI18n } from "@composables/i18n"
+import { groupBy, isEmpty } from "lodash-es"
+import { isActionBound } from "~/helpers/actions"
 
 const t = useI18n()
 
@@ -81,6 +81,7 @@ const minisearch = new MiniSearch({
 })
 
 const shortcuts = getShortcuts(t)
+const shortcutsByLabel = new Map(shortcuts.map((s) => [s.label, s]))
 
 // Hide entries whose action no mounted view handles
 const actionBound = new Map(
@@ -101,7 +102,10 @@ const shortcutsResults = computed(() => {
   // If there are no search text, return all the shortcuts
   const results =
     filterText.value.length > 0
-      ? minisearch.search(filterText.value)
+      ? minisearch.search(filterText.value).flatMap(({ id }) => {
+          const shortcut = shortcutsByLabel.get(id)
+          return shortcut ? [shortcut] : []
+        })
       : shortcuts
 
   return groupBy(results.filter(isAvailable), "section") as Record<

@@ -1,14 +1,44 @@
-import { generateUniqueRefId, HoppCollection, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data";
+import {
+  generateUniqueRefId,
+  HoppCollection,
+  HoppGQLRequest,
+  HoppRESTRequest,
+} from "@apirequest/data"
 
-import { createRESTChildUserCollection, createRESTRootUserCollection, createRESTUserRequest, deleteUserCollection, deleteUserRequest, duplicateUserCollection, editUserRequest, importUserCollectionsFromJSON, moveUserCollection, moveUserRequest, sortUserCollections, updateUserCollection, updateUserCollectionOrder } from "./api";
+import {
+  createRESTChildUserCollection,
+  createRESTRootUserCollection,
+  createRESTUserRequest,
+  deleteUserCollection,
+  deleteUserRequest,
+  duplicateUserCollection,
+  editUserRequest,
+  importUserCollectionsFromJSON,
+  moveUserCollection,
+  moveUserRequest,
+  sortUserCollections,
+  updateUserCollection,
+  updateUserCollectionOrder,
+} from "./api"
 
-import * as E from "fp-ts/Either";
-import { ReqType, SortOptions } from "~/helpers/backend/graphql";
-import { stripClientLocalValuesForWire } from "~/helpers/clientLocalVariables";
-import { editRESTCollection, editRESTFolder, restCollectionStore, isRootRequestCollection, navigateToFolderWithIndexPath, removeDuplicateRESTCollectionOrFolder } from "~/newstore/collections";
-import { getSettingSubject, settingsStore } from "~/newstore/settings";
-import { getSyncInitFunction, runDispatchWithOutSyncing, StoreSyncDefinitionOf } from "..";
-import { createMapper } from "../mapper";
+import * as E from "fp-ts/Either"
+import { ReqType, SortOptions } from "~/helpers/backend/graphql"
+import { stripClientLocalValuesForWire } from "~/helpers/clientLocalVariables"
+import {
+  editRESTCollection,
+  editRESTFolder,
+  restCollectionStore,
+  isRootRequestCollection,
+  navigateToFolderWithIndexPath,
+  removeDuplicateRESTCollectionOrFolder,
+} from "~/newstore/collections"
+import { getSettingSubject, settingsStore } from "~/newstore/settings"
+import {
+  getSyncInitFunction,
+  runDispatchWithOutSyncing,
+  StoreSyncDefinitionOf,
+} from ".."
+import { createMapper } from "../mapper"
 
 // restCollectionsMapper uses the collectionPath as the local identifier
 // Helper function to transform HoppCollection to backend format
@@ -511,7 +541,7 @@ export const storeSyncDefinition: StoreSyncDefinitionOf<
     const data = {
       auth: collection.auth,
       headers: collection.headers,
-      variables: stripClientLocalValuesForWire(collection.variables),
+      variables: stripClientLocalValuesForWire(collection.variables ?? []),
       _ref_id: collection._ref_id,
       description: collection.description ?? null,
       preRequestScript: collection.preRequestScript ?? "",
@@ -611,7 +641,7 @@ export const storeSyncDefinition: StoreSyncDefinitionOf<
     const data = {
       auth: folder.auth,
       headers: folder.headers,
-      variables: stripClientLocalValuesForWire(folder.variables),
+      variables: stripClientLocalValuesForWire(folder.variables ?? []),
       _ref_id: folder._ref_id,
       description: folder.description,
       preRequestScript: folder.preRequestScript ?? "",
@@ -836,15 +866,15 @@ export const storeSyncDefinition: StoreSyncDefinitionOf<
       | undefined
 
     if (
-      (sourceCollectionIndex || sourceCollectionIndex == 0) &&
-      (destinationCollectionIndex || destinationCollectionIndex == 0)
+      (sourceCollectionIndex || sourceCollectionIndex === 0) &&
+      (destinationCollectionIndex || destinationCollectionIndex === 0)
     ) {
       updatedCollectionIndexs = getIndexesAfterReorder(
         sourceCollectionIndex,
         destinationCollectionIndex
       )
-    } else if (sourceCollectionIndex || sourceCollectionIndex == 0) {
-      if (sourcePathIndexes.length == 0) {
+    } else if (sourceCollectionIndex || sourceCollectionIndex === 0) {
+      if (sourcePathIndexes.length === 0) {
         // we're reordering root collections
         updatedCollectionIndexs = [collections.length - 1, undefined]
       } else {
@@ -870,7 +900,7 @@ export const storeSyncDefinition: StoreSyncDefinitionOf<
 
     const destinationCollectionID =
       updatedCollectionIndexs &&
-      (updatedCollectionIndexs[1] || updatedCollectionIndexs[1] == 0)
+      (updatedCollectionIndexs[1] || updatedCollectionIndexs[1] === 0)
         ? navigateToFolderWithIndexPath(collections, [
             ...sourcePathIndexes,
             updatedCollectionIndexs[1],
@@ -1017,8 +1047,8 @@ function getPathsAfterMoving(sourcePath: string, destinationPath?: string) {
     const destinationIndex = getCollectionIndexFromPath(destinationPath)
 
     if (
-      (sourceIndex || sourceIndex == 0) &&
-      (destinationIndex || destinationIndex == 0) &&
+      (sourceIndex || sourceIndex === 0) &&
+      (destinationIndex || destinationIndex === 0) &&
       sourceIndex < destinationIndex
     ) {
       newDestinationPath = destinationParentPath

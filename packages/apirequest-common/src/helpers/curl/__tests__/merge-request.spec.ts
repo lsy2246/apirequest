@@ -19,6 +19,7 @@ describe("updating a documented API from cURL", () => {
       responses: {
         success: {
           name: "Created",
+          originalRequest: getDefaultRESTRequest(),
           status: "Created",
           code: 201,
           headers: [],

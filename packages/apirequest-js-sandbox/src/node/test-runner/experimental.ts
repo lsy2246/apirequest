@@ -2,7 +2,7 @@ import type { ConsoleEntry } from "faraday-cage/modules"
 import { HoppRESTRequest } from "@apirequest/data"
 import * as E from "fp-ts/Either"
 import * as TE from "fp-ts/TaskEither"
-import { cloneDeep } from "lodash"
+import { cloneDeep } from "lodash-es"
 
 import { defaultModules, postRequestModule } from "~/cage-modules"
 import {

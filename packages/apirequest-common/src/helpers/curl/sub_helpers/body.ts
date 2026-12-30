@@ -1,13 +1,16 @@
-import parser from "yargs-parser";
-import { pipe, flow } from "fp-ts/function";
-import * as O from "fp-ts/Option";
-import * as A from "fp-ts/Array";
-import * as RNEA from "fp-ts/ReadonlyNonEmptyArray";
-import * as S from "fp-ts/string";
-import { HoppRESTReqBody, ValidContentTypes, knownContentTypes } from "@apirequest/data";
-import { detectContentType, parseBody } from "./contentParser";
-import { tupleToRecord } from "~/helpers/functional/record";
-import { objHasProperty, objHasArrayProperty } from "~/helpers/functional/object";
+import parser from "yargs-parser"
+import { pipe, flow } from "fp-ts/function"
+import * as O from "fp-ts/Option"
+import * as A from "fp-ts/Array"
+import * as RNEA from "fp-ts/ReadonlyNonEmptyArray"
+import * as S from "fp-ts/string"
+import { HoppRESTReqBody, knownContentTypes } from "@apirequest/data"
+import { detectContentType, parseBody } from "./contentParser"
+import { tupleToRecord } from "~/helpers/functional/record"
+import {
+  objHasProperty,
+  objHasArrayProperty,
+} from "~/helpers/functional/object"
 
 type BodyReturnType =
   | { type: "FORMDATA"; body: Record<string, string> }
@@ -92,20 +95,21 @@ export const getBody = (
       pipe(rawContentType, getBodyFromContentType(rData, cType))
     ),
 
-    O.map(({ cType, ctBody }) =>
-      typeof ctBody === "string"
-        ? {
-            type: "NON_FORMDATA",
-            body: {
-              body: ctBody,
-              contentType: cType as Exclude<
-                ValidContentTypes,
-                "multipart/form-data"
-              >,
-            },
-          }
-        : { type: "FORMDATA", body: ctBody }
-    )
+    O.map(({ cType, ctBody }): BodyReturnType => {
+      if (typeof ctBody !== "string") return { type: "FORMDATA", body: ctBody }
+      if (cType === "application/octet-stream") {
+        const body = new File([ctBody], "body.bin", { type: cType })
+        return { type: "NON_FORMDATA", body: { contentType: cType, body } }
+      }
+      return {
+        type: "NON_FORMDATA",
+        body: {
+          body: ctBody,
+          contentType:
+            !cType || cType === "multipart/form-data" ? "text/plain" : cType,
+        },
+      }
+    })
   )
 }
 

@@ -83,6 +83,8 @@ describe("一键压测和已保存的压测计划", () => {
       ...saved,
       id: "order",
       endpoint: "https://example.test/dirty",
+      method: "POST",
+      body: { contentType: "application/json" as const, body: '{"value":42}' },
     }
     mocks.prepare.mockResolvedValue({ target: "https://example.test" })
     const app = createApp(LoadTestPanel, { request })
@@ -107,6 +109,7 @@ describe("一键压测和已保存的压测计划", () => {
     try {
       app.mount(target)
       await nextTick()
+      expect(target.textContent).not.toContain("从表选择 JSON 正文")
       expect(target.querySelectorAll("select")).toHaveLength(1)
       expect(target.textContent).not.toMatch(/workbench\.(load_plan|load_draft|save_load_plan)/)
       const mode = target.querySelector("select")!

@@ -21,14 +21,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, PropType } from "vue";
-import { useI18n } from "~/composables/i18n";
+import { computed, PropType } from "vue"
+import { useI18n } from "~/composables/i18n"
 const t = useI18n()
-import { HoppTestExpectResult, HoppTestResult } from "~/helpers/types/HoppTestResult";
+import {
+  HoppTestExpectResult,
+  HoppTestData,
+} from "~/helpers/types/HoppTestResult"
 
 const props = defineProps({
   testResults: {
-    type: Object as PropType<HoppTestResult>,
+    type: Object as PropType<HoppTestData>,
     required: true,
     expectResults: [] as HoppTestExpectResult[],
   },

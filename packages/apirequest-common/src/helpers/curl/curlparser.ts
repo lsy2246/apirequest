@@ -1,23 +1,29 @@
-/**
- * the direct import from yargs-parser uses fs which is a built in node module,
- * just adding the /browser import as a fix for now, which does not have type info on DefinitelyTyped.
- * remove/update this comment before merging the vue3 port.
- */
-import { FormDataKeyValue, HoppRESTReqBody, makeRESTRequest } from "@apirequest/data";
-import * as A from "fp-ts/Array";
-import { flow, pipe } from "fp-ts/function";
-import * as O from "fp-ts/Option";
-import parser from "yargs-parser/browser";
-import { getHeaders, recordToHoppHeaders } from "./sub_helpers/headers";
-import { getCookies } from "./sub_helpers/cookies";
-import { objHasArrayProperty, objHasProperty } from "~/helpers/functional/object";
-import { getDefaultRESTRequest } from "../rest/default";
-import { getBody, getFArgumentMultipartData } from "./sub_helpers/body";
-import { getMethod } from "./sub_helpers/method";
-import { preProcessCurlCommand, replaceJSONDataArgsWithPlaceholders, restoreJSONDataArgsFromPlaceholders } from "./sub_helpers/preproc";
-import { getQueries } from "./sub_helpers/queries";
-import { concatParams, getURLObject } from "./sub_helpers/url";
-import { HOPP_ENVIRONMENT_REGEX } from "../environment-regex";
+import {
+  FormDataKeyValue,
+  HoppRESTReqBody,
+  makeRESTRequest,
+} from "@apirequest/data"
+import * as A from "fp-ts/Array"
+import { flow, pipe } from "fp-ts/function"
+import * as O from "fp-ts/Option"
+import parser from "yargs-parser/browser"
+import { getHeaders, recordToHoppHeaders } from "./sub_helpers/headers"
+import { getCookies } from "./sub_helpers/cookies"
+import {
+  objHasArrayProperty,
+  objHasProperty,
+} from "~/helpers/functional/object"
+import { getDefaultRESTRequest } from "../rest/default"
+import { getBody, getFArgumentMultipartData } from "./sub_helpers/body"
+import { getMethod } from "./sub_helpers/method"
+import {
+  preProcessCurlCommand,
+  replaceJSONDataArgsWithPlaceholders,
+  restoreJSONDataArgsFromPlaceholders,
+} from "./sub_helpers/preproc"
+import { getQueries } from "./sub_helpers/queries"
+import { concatParams, getURLObject } from "./sub_helpers/url"
+import { HOPP_ENVIRONMENT_REGEX } from "../environment-regex"
 
 const defaultRESTReq = getDefaultRESTRequest()
 
@@ -108,16 +114,27 @@ export const parseCurlCommand = (curlCommand: string) => {
   const userOption = Array.isArray(parsedArguments.user)
     ? parsedArguments.user.at(-1)
     : parsedArguments.user
-  const credentials = typeof userOption === "string"
-    ? userOption
-    : urlObject.username
-      ? `${decodeURIComponent(urlObject.username)}:${decodeURIComponent(urlObject.password)}`
-      : ""
-  if (credentials && !hoppHeaders.some(({ key }) => key.toLowerCase() === "authorization")) {
+  const credentials =
+    typeof userOption === "string"
+      ? userOption
+      : urlObject.username
+        ? `${decodeURIComponent(urlObject.username)}:${decodeURIComponent(urlObject.password)}`
+        : ""
+  if (
+    credentials &&
+    !hoppHeaders.some(({ key }) => key.toLowerCase() === "authorization")
+  ) {
     const pair = credentials.includes(":") ? credentials : `${credentials}:`
     const bytes = new TextEncoder().encode(pair)
-    const encoded = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))
-    hoppHeaders.push({ key: "Authorization", value: `Basic ${encoded}`, active: true, description: "" })
+    const encoded = btoa(
+      Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")
+    )
+    hoppHeaders.push({
+      key: "Authorization",
+      value: `Basic ${encoded}`,
+      active: true,
+      description: "",
+    })
   }
 
   let rawData: string | string[] = pipe(
@@ -174,7 +191,10 @@ export const parseCurlCommand = (curlCommand: string) => {
     O.alt(() =>
       pipe(
         rawData,
-        O.fromPredicate((s) => shouldParseDataAsQueries && s.length > 0),
+        O.fromPredicate(
+          (s): s is string =>
+            shouldParseDataAsQueries && typeof s === "string" && s.length > 0
+        ),
         O.map((s) => [stringToPair(s)])
       )
     ),
@@ -251,7 +271,7 @@ export const parseCurlCommand = (curlCommand: string) => {
   const finalBody: HoppRESTReqBody = pipe(
     body,
     O.fromNullable,
-    O.filter((b) => b.length > 0),
+    O.filter((b) => (b instanceof File ? b.size > 0 : b.length > 0)),
     O.map((b) => <HoppRESTReqBody>{ body: b, contentType }),
     O.alt(() =>
       pipe(

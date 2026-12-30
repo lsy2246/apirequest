@@ -71,6 +71,10 @@ describe("empty workspace tabs", () => {
 })
 
 class MockTabService extends TabService<{ request: string }> {
+  protected async loadPersistedState() {
+    return null
+  }
+
   public static readonly ID = "MOCK_TAB_SERVICE"
 
   override onServiceInit() {
@@ -255,7 +259,7 @@ describe("TabService", () => {
 
       // Unused variable that improves readability.
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const tab2 = service.createNewTab({ request: "second request" })
+      service.createNewTab({ request: "second request" })
       const tab3 = service.createNewTab({ request: "third request" })
 
       service.setActiveTab(tab3.id)
@@ -271,7 +275,7 @@ describe("TabService", () => {
 
       // Unused variable that improves readability.
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const tab2 = service.createNewTab({ request: "second request" })
+      service.createNewTab({ request: "second request" })
       const tab3 = service.createNewTab({ request: "third request" })
 
       service.setActiveTab("test")

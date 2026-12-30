@@ -456,7 +456,14 @@ describe("EnvironmentInspectorService", () => {
       const req = ref({
         ...getDefaultGQLRequest(),
         url: "https://example.com/graphql",
-        headers: [{ key: "<<UNDEFINED_ENV_VAR>>", value: "val", active: true }],
+        headers: [
+          {
+            key: "<<UNDEFINED_ENV_VAR>>",
+            value: "val",
+            description: "",
+            active: true,
+          },
+        ],
       })
 
       const result = envInspector.getInspections(req)
@@ -484,6 +491,7 @@ describe("EnvironmentInspectorService", () => {
           {
             key: "Authorization",
             value: "<<UNDEFINED_ENV_VAR>>",
+            description: "",
             active: true,
           },
         ],
@@ -511,7 +519,12 @@ describe("EnvironmentInspectorService", () => {
         ...getDefaultGQLRequest(),
         url: "https://example.com/graphql",
         headers: [
-          { key: "<<UNDEFINED_ENV_VAR>>", value: "val", active: false },
+          {
+            key: "<<UNDEFINED_ENV_VAR>>",
+            value: "val",
+            description: "",
+            active: false,
+          },
         ],
       })
 
@@ -528,7 +541,12 @@ describe("EnvironmentInspectorService", () => {
         ...getDefaultGQLRequest(),
         url: "https://example.com/graphql",
         headers: [
-          { key: "<<EXISTING_ENV_VAR_2>>", value: "val", active: true },
+          {
+            key: "<<EXISTING_ENV_VAR_2>>",
+            value: "val",
+            description: "",
+            active: true,
+          },
         ],
       })
 

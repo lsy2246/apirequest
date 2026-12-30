@@ -66,7 +66,15 @@ describe("collection request definitions", () => {
     original.id = "request-id"
     original._ref_id = "request-ref"
     original.description = "Keep this description"
-    original.responses = { "200": [] }
+    const saved = {
+      name: "Saved example",
+      status: "OK",
+      code: 200,
+      headers: [],
+      body: "example",
+      originalRequest: { ...original },
+    }
+    original.responses = { "200": saved }
     original.requestVariables = [
       { key: "customerId", value: "cus_123", active: true },
     ]
@@ -106,7 +114,7 @@ describe("collection request definitions", () => {
       id: "request-id",
       _ref_id: "request-ref",
       description: "Keep this description",
-      responses: { "200": [] },
+      responses: { "200": saved },
       requestVariables: [{ key: "customerId", value: "cus_123", active: true }],
       headers: [
         {

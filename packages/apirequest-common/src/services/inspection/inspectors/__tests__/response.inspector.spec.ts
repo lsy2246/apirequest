@@ -153,7 +153,7 @@ describe("ResponseInspectorService", () => {
       const res = ref<HoppRESTResponse>({
         type: "fail",
         statusCode: 500,
-        body: Uint8Array.from([]),
+        body: new ArrayBuffer(0),
         headers: [],
         meta: { responseDuration: 0, responseSize: 0 },
         req: req.value,
@@ -180,7 +180,7 @@ describe("ResponseInspectorService", () => {
       const res = ref<HoppRESTResponse>({
         type: "success",
         statusCode: 404,
-        body: Uint8Array.from([]),
+        body: new ArrayBuffer(0),
         headers: [],
         meta: { responseDuration: 0, responseSize: 0 },
         req: req.value,
@@ -207,7 +207,7 @@ describe("ResponseInspectorService", () => {
       const res = ref<HoppRESTResponse>({
         type: "success",
         statusCode: 401,
-        body: Uint8Array.from([]),
+        body: new ArrayBuffer(0),
         headers: [],
         meta: { responseDuration: 0, responseSize: 0 },
         req: req.value,
@@ -234,7 +234,7 @@ describe("ResponseInspectorService", () => {
       const res = ref<HoppRESTResponse>({
         type: "success",
         statusCode: 200,
-        body: Uint8Array.from([]),
+        body: new ArrayBuffer(0),
         headers: [],
         meta: { responseDuration: 0, responseSize: 0 },
         req: req.value,

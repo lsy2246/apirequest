@@ -1,7 +1,7 @@
-import { Completer, CompletionEntry } from ".";
-import { getPreRequestScriptCompletions } from "~/helpers/tern";
+import { Completer, CompletionEntry } from "."
 
 const completer: Completer = async (text, completePos) => {
+  const { getPreRequestScriptCompletions } = await import("~/helpers/tern")
   const results = await getPreRequestScriptCompletions(
     text,
     completePos.line,

@@ -119,7 +119,7 @@ describe("AIChatService turn lifecycle", () => {
           },
         ]),
       ])
-      const start = tabs.currentActiveTab.value.id
+      const start = tabs.currentActiveTab.value?.id
       const context = vi.fn((tabId: string | null) => `ctx:${tabId}`)
       chatFn
         .mockResolvedValueOnce(
@@ -135,7 +135,7 @@ describe("AIChatService turn lifecycle", () => {
 
       await chat.sendMessage("open Create User", context)
 
-      const opened = tabs.currentActiveTab.value.id
+      const opened = tabs.currentActiveTab.value?.id
       expect(opened).not.toBe(start)
       expect(chatFn.mock.calls.map((c) => c[1])).toEqual([
         `ctx:${start}`,
@@ -156,9 +156,7 @@ describe("AIChatService turn lifecycle", () => {
         name,
         title: name,
       })
-      inner(chat).loadPublishedDocs = async () => [
-        { id: "doc-1" },
-      ]
+      inner(chat).loadPublishedDocs = async () => [{ id: "doc-1" }]
       const done = inner(chat).executeToolCalls(
         [
           {
@@ -208,7 +206,8 @@ describe("AIChatService turn lifecycle", () => {
 
     it("declines an open prompt and runs nothing after it", async () => {
       const method = () => {
-        const doc = tabs.currentActiveTab.value.document
+        const doc = tabs.currentActiveTab.value?.document
+        if (!doc) throw new Error("Missing active tab")
         return doc.type === "request" ? doc.request.method : null
       }
       chatFn.mockResolvedValueOnce(

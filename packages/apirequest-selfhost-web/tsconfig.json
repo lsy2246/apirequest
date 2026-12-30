@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "allowJs": true,
     "target": "ESNext",
     "useDefineForClassFields": true,
     "module": "ESNext",
@@ -9,7 +10,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "esModuleInterop": true,
-    "lib": ["ESNext", "DOM"],
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "skipLibCheck": true,
     "noEmit": true,
     "paths": {
@@ -20,10 +21,27 @@
       "@app/components/*": ["./src/components/*"],
       "@app/composables/*": ["./src/composables/*"],
       "@app/helpers/*": ["./src/helpers/*"],
-      "@app/api/*": ["./src/api/*"]
+      "@app/api/*": ["./src/api/*"],
+      "~/*": ["../apirequest-common/src/*"],
+      "@composables/*": ["../apirequest-common/src/composables/*"],
+      "@components/*": ["../apirequest-common/src/components/*"],
+      "@helpers/*": ["../apirequest-common/src/helpers/*"],
+      "@modules/*": ["../apirequest-common/src/modules/*"],
+      "@workers/*": ["../apirequest-common/src/workers/*"],
+      "@functional/*": ["../apirequest-common/src/helpers/functional/*"]
     },
-    "types": ["vite/client", "unplugin-icons/types/vue"]
+    "types": [
+      "vite/client",
+      "vite-plugin-vue-layouts/client",
+      "unplugin-icons/types/vue"
+    ]
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue"],
-  "references": [{ "path": "./tsconfig.node.json" }]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.d.ts",
+    "src/**/*.tsx",
+    "src/**/*.vue",
+    "../apirequest-common/src/**/*.d.ts",
+    "../apirequest-common/src/**/*.vue"
+  ]
 }

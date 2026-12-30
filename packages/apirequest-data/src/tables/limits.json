@@ -1,5 +1,7 @@
 {
   "recordMiB": 10,
+  "queryRows": 500,
+  "mockMemoryMiB": 32,
   "fileMiB": 100,
   "importMiB": 100,
   "scriptCalls": 1000,

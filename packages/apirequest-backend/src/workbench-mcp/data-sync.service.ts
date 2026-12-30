@@ -1,3 +1,4 @@
+import { importTables } from '../data-tables/portable'
 import {
   BadRequestException,
   ConflictException,
@@ -235,6 +236,7 @@ export class WorkbenchDataSyncService {
       environments: environments + 1,
       automation: countPlan('automation'),
       mock: mocks,
+      tables:await this.prisma.dataTable.count({where:{owner:uid}}),
     };
   }
 
@@ -352,6 +354,7 @@ export class WorkbenchDataSyncService {
       if (
         !e ||
         ![
+          'table',
           'collection',
           'request',
           'environment',
@@ -380,6 +383,7 @@ export class WorkbenchDataSyncService {
     try {
       await this.prisma.$transaction(
         async (tx) => {
+          await importTables(tx,uid,entries.filter(e=>e.kind==='table'))
           const collections = await tx.userCollection.findMany({
             where: { userUid: uid },
           });

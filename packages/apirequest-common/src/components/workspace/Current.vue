@@ -14,20 +14,12 @@
 </template>
 
 <script setup lang="ts">
-import { useService } from "dioc/vue";
-import { computed } from "vue";
-import { useI18n } from "~/composables/i18n";
-import { WorkspaceService } from "~/services/workspace.service";
+import { computed } from "vue"
+import { useI18n } from "~/composables/i18n"
 const t = useI18n()
-const props = defineProps<{
+defineProps<{
   section?: string
   isOnlyPersonal?: boolean
 }>()
-const workspaceService = useService(WorkspaceService)
-const workspace = workspaceService.currentWorkspace
-const currentWorkspace = computed(() => {
-  {
-    return t("workspace.personal")
-  }
-})
+const currentWorkspace = computed(() => t("workspace.personal"))
 </script>

@@ -4,7 +4,7 @@ import {
   HoppRESTParams,
   HoppRESTReqBody,
 } from "@apirequest/data"
-import { cloneDeep } from "lodash"
+import { cloneDeep } from "lodash-es"
 import type { ScriptRequest } from "~/types"
 
 export const getRequestSetterMethods = (request: ScriptRequest) => {

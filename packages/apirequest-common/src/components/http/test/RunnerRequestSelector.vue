@@ -43,7 +43,7 @@
           :title="entry.path.join(' / ')"
           class="flex items-center flex-shrink-0 text-secondaryLight"
         >
-          <template v-for="(folder, depth) in entry.path" :key="depth">
+          <template v-for="(_, depth) in entry.path" :key="depth">
             <component :is="IconFolder" class="svg-icons" />
             <component :is="IconChevronRight" class="svg-icons opacity-60" />
           </template>
@@ -70,17 +70,17 @@
 </template>
 
 <script setup lang="ts">
-import { HoppCollection } from "@apirequest/data";
-import { computed } from "vue";
-import draggable from "vuedraggable-es";
-import { useI18n } from "~/composables/i18n";
-import { isRESTRequest } from "~/helpers/request-type";
-import { getMethodLabelColorClassOf } from "~/helpers/rest/labelColoring";
-import { getRequestSelectionID } from "~/helpers/runner/selection";
-import IconGraphql from "~icons/hopp/graphql";
-import IconChevronRight from "~icons/lucide/chevron-right";
-import IconFolder from "~icons/lucide/folder";
-import IconGripVertical from "~icons/lucide/grip-vertical";
+import { HoppCollection } from "@apirequest/data"
+import { computed } from "vue"
+import draggable from "vuedraggable-es"
+import { useI18n } from "~/composables/i18n"
+import { isRESTRequest } from "~/helpers/request-type"
+import { getMethodLabelColorClassOf } from "~/helpers/rest/labelColoring"
+import { getRequestSelectionID } from "~/helpers/runner/selection"
+import IconGraphql from "~icons/hopp/graphql"
+import IconChevronRight from "~icons/lucide/chevron-right"
+import IconFolder from "~icons/lucide/folder"
+import IconGripVertical from "~icons/lucide/grip-vertical"
 
 const t = useI18n()
 

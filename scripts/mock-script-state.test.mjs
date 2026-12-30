@@ -49,7 +49,7 @@ function script(code) {
   ])[0].steps[0]
 }
 
-import { tableCommand } from "../packages/apirequest-data/src/table-engine.js"
+import { tableCommand } from "../packages/apirequest-data/src/tables/engine.js"
 import { randomUUID } from "node:crypto"
 import { plan } from "./migrate-mock-tables.mjs"
 
@@ -107,23 +107,17 @@ test("超过一百次仍可分页读取并恢复完整变更，旧开关不再�
   assert.equal(latest.before.name,"start")
   assert.equal(run({op:"restore",change:latest.id,ifVersion:0}).version,119)
 })
-test("删除多文件类型，只保留旧记录引用，取消表记录配额",()=>{
-  assert.throws(()=>setup([{name:"asset",type:"files"}]),/字段无效/)
+test("文件字段只接受单个 ID，记录数不受目录分页影响",()=>{
   const {run,state}=setup([{name:"asset",type:"file"}])
   state.files.push({id:"a"},{id:"b"})
-  const row=run({op:"insert",data:{asset:"a"}})
-  state.meta.fields[0].type="files"
-  row.asset=["a","b"]
-  const updated=run({op:"update",id:row.id,ifVersion:1,data:{}})
-  assert.deepEqual(updated.asset,["a","b"])
-  assert.equal(state.meta.fields[0].type,"file")
+  run({op:"insert",data:{asset:"a"}})
   assert.throws(()=>run({op:"insert",data:{asset:["a","b"]}}),/引用错误/)
   for(let i=0;i<20;i++)run({op:"insertMany",items:Array.from({length:500},()=>({}))})
   assert.equal(run({op:"count"}),10001)
   assert.equal(run({op:"find",offset:10000}).items.length,1)
 })
 test("现有表超过 16 MiB 和 256 个文件后仍可上传、提交",async()=>{
-  const {TableSession}=require("./dist/src/workbench-mcp/data-tables")
+  const {TableSession}=require("./dist/src/data-tables/service")
   const head={id:"t",version:1,meta:{code:"assets",fields:[{name:"content",type:"text"}]},rows:Array.from({length:300},(_,i)=>({value:{id:String(i),content:"a".repeat(60000)}})),files:Array.from({length:256},(_,i)=>({id:"f"+i,created:new Date()})),changes:[],keys:[]}
   let wrote=0
   const db={workbenchConfig,dataTable:{findUnique:async()=>head},$transaction:async cb=>cb({$queryRaw:async()=>[{version:1}],dataTable:{update:async()=>{}},dataFile:{createMany:async({data})=>{wrote+=data.length}}})}
@@ -182,7 +176,7 @@ test("真实 QuickJS 创建和查询，预览禁写，异常和无效响应不�
   const head = {
     id: "table",
     version: 1,
-    meta: { code: "videos", grants: ["mock:s:r:write"], fields: [] },
+    meta: { code: "videos", fields: [] },
     rows: [],
     keys: [],
     changes: [],
@@ -242,6 +236,9 @@ test("旧规则迁移保留作用域，未知命名空间拒绝转换", () => {
   assert.equal(p.tables[0].rows[0].scope, "batch")
   assert.equal(p.tables[0].rows[0].value.n, 7)
   assert.equal(p.config.revision, 4)
+  const bad=structuredClone(server)
+  bad.ruleSet.rules[0].steps[0].script.code="// @mock-state invalid.name\nreturn {}"
+  assert.throws(()=>plan(bad), /规则 r/)
   assert.throws(() => plan(server, [{ key: "other", state: "{}" }]), /未归属/)
 })
 test("流量模拟脚本按渠道推进故障并区分缓存命中、局部写入和过期", async () => {
@@ -426,13 +423,12 @@ test("接口前后置沙盒只能由执行器提交，脚本异常时丢弃数�
   }
 })
 test("表的工作区边界、并发版本和跨表回滚", async () => {
-  const { TableSession } = require("./dist/src/workbench-mcp/data-tables")
+  const { TableSession } = require("./dist/src/data-tables/service")
   const head = {
     id: "t",
     version: 1,
     meta: {
       code: "videos",
-      grants: ["mock:s:r:write", "mcp:read"],
       fields: [],
     },
     rows: [],
@@ -463,8 +459,8 @@ test("表的工作区边界、并发版本和跨表回滚", async () => {
   await assert.rejects(failed.commit(), /撤销/)
 })
 test("文件随工作区共享，脚本可引用本次暂存的上传，不允许跨表读取",async()=>{
-  const {TableSession}=require("./dist/src/workbench-mcp/data-tables")
-  const table={id:"t",version:1,meta:{code:"assets",grants:["mock:s:r:write"],fields:[{name:"asset",type:"file"}]},rows:[],keys:[],changes:[],files:[]}
+  const {TableSession}=require("./dist/src/data-tables/service")
+  const table={id:"t",version:1,meta:{code:"assets",fields:[{name:"asset",type:"file"}]},rows:[],keys:[],changes:[],files:[]}
   const db={workbenchConfig,$queryRaw:async()=>[],dataTable:{findUnique:async()=>structuredClone(table)},dataFile:{findUnique:async()=>null}}
   const step=script('const files=db.file("assets");const f=await files.upload({name:"example.txt",mime:"text/plain",base64:"b2s="});const row=await db.table("assets").insert({asset:f.id});return {body:await files.get(row.asset)}')
   const call=()=>{
@@ -489,7 +485,7 @@ test("大表结构、长保留期、大批量和实际 UTF-8 字节限制", () =
 })
 
 test("脚本可操作九张表并上传十一个文件，累计额度和调用次数仍生效",async()=>{
-  const {TableSession}=require("./dist/src/workbench-mcp/data-tables")
+  const {TableSession}=require("./dist/src/data-tables/service")
   const db={workbenchConfig:{findUnique:async()=>({value:JSON.stringify({scriptCalls:12,scriptUploadMiB:1})})},
     dataTable:{findUnique:async({where:{owner_code:{code}}})=>({id:code,meta:{code,fields:[]},keys:[],changes:[]})}}
   const session=()=>new TableSession(db,"user","mock:verify")
@@ -505,9 +501,30 @@ test("脚本可操作九张表并上传十一个文件，累计额度和调用�
 })
 
 test("大文件在 Mock 沙盒往返超过旧通信缓冲区",async()=>{
-  const {TableSession}=require("./dist/src/workbench-mcp/data-tables")
+  const {TableSession}=require("./dist/src/data-tables/service")
   const db={workbenchConfig,dataTable:{findUnique:async()=>({id:"t",meta:{code:"assets",fields:[]},keys:[],changes:[]})}}
   const s=new TableSession(db,"user","mock:test")
   const step=script('const f=db.file("assets");const x=f.upload({name:"f",mime:"",base64:"YWFh".repeat(280000)}); return {body:String(f.get(x.id).base64.length)}')
   assert.equal((await resolveMockAction(step,request,{},c=>s.run(c))).body,"1120000")
+})
+
+test("两端 MCP 数据表权限、依赖检查和精确小数边界",()=>{
+ const {tableDependencies,decimalKey,workbenchActions,parseWorkbenchAction}=require("@apirequest/data")
+ for(const platform of ["web","desktop"]){
+  const read=[{resource:"tables",access:"read"}]
+  assert.deepEqual(workbenchActions(read,platform).filter(x=>x.resource==="tables").map(x=>x.action),["tables.query"])
+  assert.throws(()=>parseWorkbenchAction({action:"tables.mutate",params:{table:"t",op:"delete",data:{}}},read,platform))
+  assert.throws(()=>parseWorkbenchAction({action:"tables.query",params:{table:"t",op:"clear"}},read,platform))
+ }
+ const [plan]=tableDependencies([{kind:"mock",dependencies:[],data:{steps:[{code:"db.table('videos'); db.file(\"images\")"}],body:"<<db.invoices.first.price>>"}}])
+ assert.deepEqual(plan.dependencies,["table:videos","table:images","table:invoices"])
+ const sorted=["-100","-10","-1.21","-1.2","-0.01","0","0.01","1","1.1","2","10","9007199254740993"]
+ assert.deepEqual(sorted.map(decimalKey),sorted.map(decimalKey).sort())
+ assert.equal(decimalKey("-0.000"),decimalKey("0"))
+ assert.equal(decimalKey("1.10"),decimalKey("1.1"))
+})
+test("压测正文先按全部分片的 UTF-8 字节校验",()=>{
+ const {freezeLoadBodies}=require("@apirequest/data")
+ const body=JSON.stringify("中".repeat(200000))
+ assert.throws(()=>freezeLoadBodies({bodies:[body,body],mode:"partition",parts:2,part:1}),/合计/)
 })

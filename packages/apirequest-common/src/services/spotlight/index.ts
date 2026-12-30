@@ -1,8 +1,8 @@
-import { Service } from "dioc";
-import { Component, effectScope, reactive, ref, watch, type Ref } from "vue";
+import { Service } from "dioc"
+import { Component, effectScope, reactive, ref, watch, type Ref } from "vue"
 
-import { platform } from "~/platform";
-import { HoppSpotlightSessionEventData } from "~/platform/analytics";
+import { platform } from "~/platform"
+import { HoppSpotlightSessionEventData } from "~/platform/analytics"
 
 /**
  * Defines how to render the entry text in a Spotlight Search Result
@@ -25,7 +25,7 @@ export type SpotlightResultTextType<T extends object | Component = never> =
       /**
        * The props to pass to the component
        */
-      componentProps: T extends Component<infer Props> ? Props : never
+      componentProps: T extends Component<infer Props> ? Props & object : never
     }
 
 /**

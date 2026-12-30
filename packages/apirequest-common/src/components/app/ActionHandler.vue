@@ -8,7 +8,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue"
+import { defineAsyncComponent, ref } from "vue"
 import { defineActionHandler } from "~/helpers/actions"
 import { platform } from "~/platform"
 import { invoke } from "@tauri-apps/api/core"
@@ -17,6 +17,10 @@ import { useToast } from "~/composables/toast"
 import { requestAsCurl } from "~/helpers/request-as-curl"
 import { requestHasSharedSecrets } from "~/helpers/request-type"
 import { copyToClipboard } from "~/helpers/utils/clipboard"
+
+const HttpResponseInterface = defineAsyncComponent(
+  () => import("~/components/http/ResponseInterface.vue")
+)
 
 const t = useI18n()
 const toast = useToast()

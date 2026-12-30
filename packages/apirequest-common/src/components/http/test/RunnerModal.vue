@@ -552,23 +552,30 @@ const caseChoices = computed(() =>
     : []
 )
 // 混合集合保留接口级选择。纯接口集合继续使用可排序的原有选择器。
-const rawChoices = computed(() => collectionTree.value
-  ? rawRequestChoices([collectionTree.value], config.value.requestCases ?? {})
-  : [])
-const rawRequestIDs = computed(() => new Set(rawChoices.value.map(c => c.requestID)))
-const useChoices = computed(() => !!caseChoices.value.length || !!config.value.selectedCaseIDs)
+const rawChoices = computed(() =>
+  collectionTree.value
+    ? rawRequestChoices([collectionTree.value], config.value.requestCases ?? {})
+    : []
+)
+const rawRequestIDs = computed(
+  () => new Set(rawChoices.value.map((c) => c.requestID))
+)
+const useChoices = computed(
+  () => !!caseChoices.value.length || !!config.value.selectedCaseIDs
+)
 const choiceKeys = ref<string[]>()
 function restoreChoices() {
   if (!useChoices.value) return
   const saved = config.value
   const raw = rawChoices.value.filter(({ requestID, refID }) =>
     saved.selectedRequestIDs
-      ? saved.casesOnly === false && saved.selectedRequestIDs.includes(requestID)
+      ? saved.casesOnly === false &&
+        saved.selectedRequestIDs.includes(requestID)
       : !saved.casesOnly && selectedRequestIDs.value.has(refID)
   )
   choiceKeys.value = [
-    ...(saved.selectedCaseIDs ?? caseChoices.value.map(c => c.entry.id)),
-    ...raw.map(c => c.entry.id),
+    ...(saved.selectedCaseIDs ?? caseChoices.value.map((c) => c.entry.id)),
+    ...raw.map((c) => c.entry.id),
   ]
 }
 
@@ -815,14 +822,14 @@ const runTests = async () => {
   if (useChoices.value) {
     const keys = new Set(choiceKeys.value)
     if (!keys.size) return rejectRun(t("automation_cases.empty"))
-    const chosen = caseChoices.value.filter(c => keys.has(c.entry.id))
-    const raw = rawChoices.value.filter(c => keys.has(c.entry.id))
+    const chosen = caseChoices.value.filter((c) => keys.has(c.entry.id))
+    const raw = rawChoices.value.filter((c) => keys.has(c.entry.id))
     if (chosen.length + raw.length !== keys.size)
       return rejectRun(t("workbench_schedule.request_missing"))
     config.value.casesOnly = !raw.length
-    config.value.selectedCaseIDs = chosen.map(c => c.entry.id)
+    config.value.selectedCaseIDs = chosen.map((c) => c.entry.id)
     config.value.selectedRequestIDs = [
-      ...new Set([...chosen, ...raw].map(c => c.requestID)),
+      ...new Set([...chosen, ...raw].map((c) => c.requestID)),
     ]
   }
 
@@ -903,6 +910,7 @@ const getCollectionTree = async (
     return makeCollection({
       name: props.runName ?? t("automation_cases.title"),
       _ref_id: "automation-selection",
+      description: null,
       folders: roots,
       requests: [],
       headers: [],

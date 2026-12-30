@@ -74,6 +74,8 @@ const desktopDefaults = {
   jsonBodyMaxMiB: capacityDefaults.jsonBodyMaxMiB,
   loadMaxConcurrency: capacityDefaults.loadMaxConcurrency,
   loadMaxRequests: capacityDefaults.loadMaxRequests,
+  loadSampleRows: capacityDefaults.loadSampleRows,
+  loadSampleMiB: capacityDefaults.loadSampleMiB,
   loadMaxDurationSeconds: capacityDefaults.loadMaxDurationSeconds,
   loadMaxTimeoutMs: capacityDefaults.loadMaxTimeoutMs,
   loadMaxAttempts: capacityDefaults.loadMaxAttempts,
@@ -443,6 +445,7 @@ async function executeNativeAction(call: ActionCall, session:boolean) {
   }
   const [resource,operation] = call.action.split(".")
   const { id, data, revision, eventId } = call.params
+  if(resource==="tables") return invoke("workbench_data_mcp",{action:{...data,table:call.params.table,op:call.params.op}})
   if(resource==="preferences") return desktopCapacity(operation==="capacity"?undefined:call.params)
   if (resource === "mock") {
     const { mockRuleAPI } = await import("./mockServer/rules")

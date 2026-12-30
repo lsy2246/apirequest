@@ -46,7 +46,7 @@
                 :label="locale.name"
                 :active-info-icon="currentLocale.code === locale.code"
                 :info-icon="
-                  currentLocale.code === locale.code ? IconDone : null
+                  currentLocale.code === locale.code ? IconDone : undefined
                 "
               />
             </HoppSmartLink>
@@ -71,14 +71,14 @@
 </template>
 
 <script setup lang="ts">
-import { pipe } from "fp-ts/function";
-import * as A from "fp-ts/Array";
-import * as O from "fp-ts/Option";
-import { computed, ref } from "vue";
-import { APP_LANGUAGES, FALLBACK_LANG, changeAppLanguage } from "@modules/i18n";
-import { useFullI18n } from "@composables/i18n";
-import IconLanguages from "~icons/lucide/languages";
-import IconDone from "~icons/lucide/check";
+import { pipe } from "fp-ts/function"
+import * as A from "fp-ts/Array"
+import * as O from "fp-ts/Option"
+import { computed, ref } from "vue"
+import { APP_LANGUAGES, FALLBACK_LANG, changeAppLanguage } from "@modules/i18n"
+import { useFullI18n } from "@composables/i18n"
+import IconLanguages from "~icons/lucide/languages"
+import IconDone from "~icons/lucide/check"
 
 // TODO: This component might be completely whack right now
 

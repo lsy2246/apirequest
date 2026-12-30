@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { ref } from "vue"
 import { getDefaultRESTRequest, makeCollection } from "@apirequest/data"
 import * as E from "fp-ts/Either"
 const disk = vi.hoisted(() => ({
@@ -78,6 +77,7 @@ function response(changes = false) {
 }
 async function pausedReport(dataset = false) {
   const collection = makeCollection({
+    description: null,
     name: "Frozen plan",
     folders: [],
     requests: [
@@ -169,8 +169,8 @@ describe("persisted runner recovery", () => {
     expect(execute.mock.calls[2][3].initialEnvs.selected[0].currentValue).toBe(
       "initial"
     )
-    expect(execute.mock.calls[1][6][0].currentValue).toBe("1")
-    expect(execute.mock.calls[2][6][0].currentValue).toBe("2")
+    expect(execute.mock.calls[1][6]?.[0].currentValue).toBe("1")
+    expect(execute.mock.calls[2][6]?.[0].currentValue).toBe("2")
     const saved = disk.values.get(report.id)
     expect(saved.steps).toHaveLength(4)
     expect(saved.createdAt).toBe(report.createdAt)

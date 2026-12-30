@@ -550,12 +550,23 @@ model DataTable {
   code String
   version Int @default(1)
   meta Json
-  changes Json @default("[]")
-  keys Json @default("[]")
+  schemaVersion Int @default(1)
+  idempotency DataKey[]
   rows DataRow[]
   history DataChange[]
   files DataFile[]
   @@unique([owner,code])
+}
+
+model DataKey {
+  tableId String
+  table DataTable @relation(fields:[tableId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  source String
+  key String
+  rowId String
+  payload String
+  @@id([tableId,source,key])
+  @@index([tableId,rowId])
 }
 
 model DataRow {
@@ -566,6 +577,7 @@ model DataRow {
   expires DateTime? @db.Timestamptz(3)
   @@id([tableId,id])
   @@index([expires])
+  @@index([tableId,expires])
 }
 
 // 历史仅追加，按表分页读取，不进入当前表的结构化容量统计。
@@ -582,8 +594,8 @@ model DataChange {
 }
 
 model DataFile {
-  retained Boolean @default(false)
-  id String @id
+  id String
+  @@id([tableId,id])
   tableId String
   table DataTable @relation(fields:[tableId],references:[id],onDelete:Cascade,onUpdate:NoAction)
   name String

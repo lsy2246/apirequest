@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TestContainer } from "dioc/testing"
 import { diocPlugin } from "dioc/vue"
 import { BehaviorSubject } from "rxjs"
-import { createApp, defineComponent, h, nextTick, type App } from "vue"
+import { createApp, defineComponent, h, type App } from "vue"
 
 vi.mock("~/modules/i18n", () => ({
   getI18n: () => (key: string) => key,

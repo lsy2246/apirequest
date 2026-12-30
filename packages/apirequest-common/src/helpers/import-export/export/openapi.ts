@@ -1,7 +1,15 @@
-import { HoppCollection, HoppGQLRequest, HoppRESTRequest, isGQLRequest, makeCollection, parseRESTRequest, parseRawKeyValueEntries, rawKeyValueEntriesToString } from "@apirequest/data";
-import { OpenAPIV3_1 } from "openapi-types";
-import { assertCollectionLoaded } from "~/helpers/collection-summary";
-
+import {
+  HoppCollection,
+  HoppGQLRequest,
+  HoppRESTRequest,
+  isGQLRequest,
+  makeCollection,
+  parseRESTRequest,
+  parseRawKeyValueEntries,
+  rawKeyValueEntriesToString,
+} from "@apirequest/data"
+import { OpenAPIV3_1 } from "openapi-types"
+import { assertCollectionLoaded } from "~/helpers/collection-summary"
 
 /**
  * OpenAPI 3.1 PathItem permits only this fixed set of HTTP method keys.
@@ -183,8 +191,9 @@ function convertBody(
     // Hopp's schema permits octet-stream body to be `File | null`, but users
     // occasionally save a string snapshot. Surface it as an example rather
     // than silently discarding the data.
-    if (typeof body.body === "string" && body.body.length > 0) {
-      mediaTypeObj.example = body.body
+    const snapshot: unknown = body.body
+    if (typeof snapshot === "string" && snapshot.length > 0) {
+      mediaTypeObj.example = snapshot
     }
     return {
       content: {
@@ -228,7 +237,7 @@ function convertResponses(
   for (const [, response] of Object.entries(responses)) {
     // OpenAPI's `responses` map is keyed by HTTP status code; a saved
     // response without a code can't be addressed and is ambiguous, skip it.
-    if (response.code == null) continue
+    if (response.code === null || response.code === undefined) continue
     const statusCode = response.code.toString()
 
     const responseObj: OpenAPIV3_1.ResponseObject = {
@@ -295,7 +304,7 @@ function sanitizeDroppedRequestBody(
       body: Array.isArray(body.body)
         ? body.body
             .filter((entry) => entry.active && entry.key)
-            .map((entry) => (entry.isFile ? { ...entry, value: "" } : entry))
+            .map((entry) => (entry.isFile ? { ...entry, value: [] } : entry))
         : [],
     }
   }
@@ -481,7 +490,9 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
       if (pathItem[method]) {
         droppedRequests.push({
           tagPath,
-          request: sanitizeRequestForDroppedExtension(parseRESTRequest(request)),
+          request: sanitizeRequestForDroppedExtension(
+            parseRESTRequest(request)
+          ),
         })
         continue
       }
@@ -655,12 +666,7 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
         folderHeaders,
         folderVariables
       )
-      processFolders(
-        folder.folders,
-        tagPath,
-        folderHeaders,
-        folderVariables
-      )
+      processFolders(folder.folders, tagPath, folderHeaders, folderVariables)
     }
   }
 
@@ -674,12 +680,7 @@ export function hoppCollectionToOpenAPI(collection: HoppCollection): {
     rootHeaders,
     rootVariables
   )
-  processFolders(
-    collection.folders,
-    null,
-    rootHeaders,
-    rootVariables
-  )
+  processFolders(collection.folders, null, rootHeaders, rootVariables)
 
   const doc: OpenAPIV3_1.Document = {
     openapi: "3.1.0",

@@ -28,6 +28,8 @@ export function validateLimits(values: typeof dataLimits) {
     )
   )
     throw new BadRequestException('数据设置必须为有效范围内的正整数');
+  if (values.mockMemoryMiB < 8 || values.mockMemoryMiB > 256)
+    throw new BadRequestException('Mock 脚本内存应为 8 至 256 MiB');
   return values;
 }
 

@@ -6,7 +6,7 @@
     @click.stop
   >
     <div v-if="!readOnly" class="flex justify-end">
-      <DataPicker mode="doc" @insert="insertSnapshot" />
+      <DataPicker @insert="insertSnapshot" />
     </div>
     <!-- Edit mode textarea -->
     <template v-if="editMode && !readOnly">

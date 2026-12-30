@@ -1,4 +1,4 @@
-import { TableSession } from './data-tables';
+import { TableSession } from '../data-tables/service';
 import { runScriptedRequest, type ScriptedRequest } from 'src/auth/local-workspace/scripted-request';
 import { McpDomainService } from './domain.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -181,7 +181,7 @@ export class WorkbenchExecutor {
         return { id, isActive: result.right.isActive };
       }
       case 'mock.preview':
-        return this.mock.preview(data);
+        return this.mock.preview(data,uid);
       case 'mock.configure':
         return this.mock.save(id, uid, data);
       case 'mock.reset':

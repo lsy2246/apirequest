@@ -1,19 +1,19 @@
-import * as A from "fp-ts/Array";
-import { pipe } from "fp-ts/function";
-import * as O from "fp-ts/Option";
-import * as R from "fp-ts/Record";
-import { createI18n, I18n, I18nOptions } from "vue-i18n";
-import { merge } from "lodash-es";
-import { HoppModule } from ".";
+import * as A from "fp-ts/Array"
+import { pipe } from "fp-ts/function"
+import * as O from "fp-ts/Option"
+import * as R from "fp-ts/Record"
+import { createI18n, I18n } from "vue-i18n"
+import { merge } from "lodash-es"
+import { HoppModule } from "."
 
-import languages from "../../languages.json";
+import languages from "../../languages.json"
 
-import { throwError } from "~/helpers/functional/error";
-import { PersistenceService } from "~/services/persistence";
-import { getService } from "./dioc";
+import { throwError } from "~/helpers/functional/error"
+import { PersistenceService } from "~/services/persistence"
+import { getService } from "./dioc"
 
-import FALLBACK_LANG_MESSAGES from "../../locales/en.json";
-import DEFAULT_LANG_MESSAGES from "../../locales/cn.json";
+import FALLBACK_LANG_MESSAGES from "../../locales/en.json"
+import DEFAULT_LANG_MESSAGES from "../../locales/cn.json"
 
 /*
   In context of this file, we have 2 main kinds of things.
@@ -72,7 +72,7 @@ let i18nInstance: I18n<
   Record<string, unknown>,
   Record<string, unknown>,
   string,
-  true
+  false
 > | null = null
 
 // Store additional message registrations keyed by locale
@@ -191,11 +191,10 @@ export function getI18n() {
 
 export default <HoppModule>{
   async onVueAppInit(app) {
-    const i18n = createI18n(<I18nOptions>{
+    const i18n = createI18n<false>({
       locale: DEFAULT_LANG_CODE,
       fallbackLocale: "en",
       legacy: false,
-      allowComposition: true,
       messages: {
         [FALLBACK_LANG_CODE]: FALLBACK_LANG_MESSAGES,
         [DEFAULT_LANG_CODE]: DEFAULT_LANG_MESSAGES,

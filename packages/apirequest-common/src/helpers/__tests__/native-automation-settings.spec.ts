@@ -52,10 +52,22 @@ describe("native automation settings", () => {
     expect(applyConfig).toHaveBeenCalledTimes(1)
   })
 
+  it("accepts the plan name sent by the desktop editor", async () => {
+    await nativeMcpAPI("configs/automation/plan", {
+      name: "Changed",
+      config: { iterations: 3 },
+    })
+    expect(prepareChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { name: "Changed", config: { iterations: 3 } },
+      }),
+      before
+    )
+  })
   it("does not allow this route to write arbitrary configuration fields", async () => {
     await expect(
       nativeMcpAPI("configs/automation/plan", {
-        name: "Changed",
+        ownerUid: "other-workspace",
         config: { iterations: 3 },
       })
     ).rejects.toThrow()

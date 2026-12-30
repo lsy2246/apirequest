@@ -37,6 +37,7 @@ const nativeRoutes = {
   notification_channel: "save remove test",
   documentation: "publish refresh options retry history scope variables",
   preferences: "capacity set_capacity",
+  tables: "query mutate",
 }
 
 function sample(schema) {
@@ -126,6 +127,8 @@ const inventory = {
       "POST:proposals/:id/task GET:state GET:proposals POST:tokens POST:tokens/:id/permissions POST:tokens/:id/copy POST:tokens/:id/delete POST:proposals/:id/decision POST:approval-policy POST:custom-prompt",
       // Owner UI only. MCP has no draft preview, deletion preflight or bulk plan membership action.
       "POST:retention",
+      // 表结构、清理和文件管理仅供工作台使用。MCP 的记录操作走受限会话。
+      "POST:tables/:code/file GET:tables/:code/file/:id POST:tables",
       "POST:publications/preview",
       "POST:request-cases/deletion-impact",
       "POST:automation/plan-cases",

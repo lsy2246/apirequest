@@ -1,8 +1,10 @@
-import * as esprima from "esprima";
-import { LinterDefinition, LinterResult } from "./linter";
-import { performTestLinting } from "~/helpers/tern";
+import { LinterDefinition, LinterResult } from "./linter"
 
 const linter: LinterDefinition = async (text) => {
+  const [esprima, { performTestLinting }] = await Promise.all([
+    import("esprima"),
+    import("~/helpers/tern"),
+  ])
   let results: LinterResult[] = []
 
   // Semantic linting

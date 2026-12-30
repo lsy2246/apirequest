@@ -1,4 +1,4 @@
-export const tableFacade=String.raw`
+export const tableFacade = String.raw`
 const db=Object.freeze({
   now:()=>new Date().toISOString(),
   scope:()=>scope,
@@ -29,4 +29,4 @@ const db=Object.freeze({
     })
   }
 });
-`;
+`

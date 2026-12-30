@@ -44,11 +44,11 @@ function initSettingsSync() {
   })
 
   authEvents$.subscribe((event) => {
-    if (event.event == "login" || event.event == "token_refresh") {
+    if (event.event === "login" || event.event === "token_refresh") {
       settingsSyncer.startListeningToSubscriptions()
     }
 
-    if (event.event == "logout") {
+    if (event.event === "logout") {
       settingsSyncer.stopListeningToSubscriptions()
     }
   })
@@ -60,13 +60,12 @@ async function loadUserSettings() {
   const res = await getUserSettings()
 
   // create user settings if it doesn't exist
-  if (E.isLeft(res) && res.left.error == "user_settings/not_found") {
-    const createRes = await createUserSettings(
-      JSON.stringify(getDefaultSettings())
-    )
+  if (E.isLeft(res) && res.left.error === "user_settings/not_found") {
+    const properties = JSON.stringify(getDefaultSettings())
+    const createRes = await createUserSettings(properties)
 
     if (E.isRight(createRes)) {
-      applySyncedSettings(createRes.right.createUserSettings.properties)
+      applySyncedSettings(properties)
     }
   } else if (E.isRight(res)) {
     applySyncedSettings(res.right.me.settings?.properties)

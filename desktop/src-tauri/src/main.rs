@@ -45,6 +45,13 @@ enum StoreAction {
 }
 
 #[tauri::command]
+async fn workbench_data_mcp(database: State<'_, Arc<Workspace>>,action: Value) -> CommandResult<Value> {
+    let workspace=database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || tables::mcp_command(workspace,action))
+        .await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
 async fn workbench_data(
     database: State<'_, Arc<Workspace>>,
     action: Value,
@@ -205,6 +212,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             workbench_store,
             workbench_data,
+            workbench_data_mcp,
             capture::workbench_capture,
             backup::workbench_backup,
             cloud::workbench_cloud,
@@ -248,6 +256,7 @@ fn main() {
             app.asset_protocol_scope().allow_directory(root.join("responses"), false)?;
             workspace.recover_interrupted_history_writes()?;
             workspace.maintain_history(history::now())?;
+            tables::initialize(&workspace).map_err(std::io::Error::other)?;
             tables::maintenance(&workspace);
             let maintenance = workspace.clone();
             // 自动清理在后台检查，应用连续运行时仍按数据库中的每日规则执行。

@@ -208,9 +208,9 @@
               @click="go(page - 1)"
             >
               上一页</button
-            >{{ page + 1 }} / {{ Math.max(1, Math.ceil(total / 25))
+            >{{ page + 1 }} / {{ Math.max(1, Math.ceil(total / pageSize))
             }}<button
-              :disabled="(page + 1) * 25 >= total"
+              :disabled="(page + 1) * pageSize >= total"
               @click="go(page + 1)"
             >
               下一页
@@ -227,14 +227,16 @@
           </div>
           <div class="schema">
             <div class="columns labels">
-              <span>字段名称</span><span>字段类型</span><span>默认值</span
-              ><span>必填</span><span>唯一</span><span>操作</span>
+              <span title="字母开头，限 63 位字母、数字或下划线">字段名称</span
+              ><span>字段类型</span><span>默认值</span><span>必填</span
+              ><span>唯一</span><span>操作</span>
             </div>
             <div v-for="(f, i) in draft.fields" :key="i" class="fieldrow">
               <div class="columns">
                 <input
                   v-model.trim="f.name"
-                  placeholder="字段名称"
+                  maxlength="63"
+                  placeholder="字母开头，最多 63 位"
                   aria-label="字段名称"
                 />
                 <DataSelect
@@ -353,9 +355,7 @@
           @submit.prevent="saveSchema"
         >
           <div class="pair">
-            <label
-              >表名<input v-model.trim="draft.name" required maxlength="100"
-            /></label>
+            <label>表名<input v-model.trim="draft.name" required /></label>
             <label
               >文件夹<DataSelect
                 label="文件夹"
@@ -390,10 +390,23 @@
           </div>
           <div class="usage">
             <strong>用量</strong>
-            <span>记录 {{ usage.rows ?? current.counts?.rows ?? 0 }} 条</span>
             <span
-              >文件 {{ usage.files ?? current.counts?.files ?? 0 }} 个 ·
-              {{ size }}</span
+              >有效记录 {{ usage.rows ?? current.counts?.rows ?? 0 }} 条 ·
+              待过期清理 {{ usage.expired ?? 0 }} 条 ·
+              {{ size(usage.rowBytes) }}</span
+            >
+            <span
+              >历史 {{ usage.history ?? 0 }} 条 ·
+              {{ size(usage.historyBytes) }}</span
+            >
+            <span
+              >附件 {{ usage.files ?? current.counts?.files ?? 0 }} 个 ·
+              {{ size(usage.bytes) }}（其中未引用 {{ usage.unused ?? 0 }} 个 ·
+              {{ size(usage.unusedBytes) }}）</span
+            >
+            <span
+              >合计 {{ size(usage.totalBytes) }} ·
+              按记录、历史正文及附件内容估算，不含索引</span
             >
           </div>
           <div class="tools">
@@ -427,7 +440,6 @@
             required
             v-model.trim="folderName"
             pattern="[^/]+"
-            maxlength="100"
             placeholder="输入文件夹名称"
         /></label>
         <label
@@ -464,7 +476,6 @@
             required
             v-model.trim="form.name"
             placeholder="输入表名"
-            maxlength="100"
             @input="suggest(target($event).value)"
         /></label>
         <label
@@ -472,7 +483,8 @@
             required
             v-model.trim="form.code"
             pattern="[a-zA-Z][a-zA-Z0-9_]{0,62}"
-            placeholder="字母开头，可包含数字和下划线"
+            maxlength="63"
+            placeholder="字母开头，限 63 位字母、数字或下划线"
             @input="manual = true"
         /></label>
         <label
@@ -699,15 +711,15 @@ function chooseRetention(option: string) {
   m.ttlHours = option === "hours" ? customHours : 0
 }
 const limits = ref({ ...dataLimits })
-const usage = ref<{ rows?: number; files?: number; bytes?: number }>({})
-const size = computed(() => {
-  const n = usage.value.bytes ?? 0
+const pageSize = computed(() => Math.min(25, limits.value.queryRows))
+const usage = ref<Record<string, number>>({})
+function size(n = 0) {
   return n < 1024
     ? n + " B"
     : n < 1048576
       ? (n / 1024).toFixed(1) + " KiB"
       : (n / 1048576).toFixed(1) + " MiB"
-})
+}
 const leaf = (path: string) => path.split("/").at(-1) || ""
 const depth = (path: string) => (path ? path.split("/").length - 1 : 0)
 const up = (path: string) => path.split("/").slice(0, -1).join("/")
@@ -793,7 +805,13 @@ function shift(n: number) {
 }
 function clearRows() {
   const m = current.value!
-  if (confirm("确认清空「" + m.name + "」中的全部记录？此操作不能批量恢复。"))
+  if (
+    confirm(
+      "确认清空「" +
+        m.name +
+        "」中的全部记录？操作将保留变更历史和引用的附件，只能逐条恢复。"
+    )
+  )
     guard(async () => {
       await cmd("clear", { id: m.id, ifVersion: m.version })
       page.value = 0
@@ -850,11 +868,18 @@ const editKey = ref(0),
 const historyPage = ref(0),
   hasOlder = ref(false)
 async function loadHistory(index: number) {
-  // 多取一条判断是否还有旧版本，翻页不改变历史保留策略。
-  const result = await cmd("history", { offset: index * 25, limit: 26 })
+  const n = Math.min(25, Math.max(1, limits.value.queryRows - 1))
+  const result = await cmd("history", {
+    offset: index * n,
+    limit: Math.min(n + 1, limits.value.queryRows),
+  })
   historyPage.value = index
-  hasOlder.value = result.length > 25
-  changes.value = result.slice(0, 25)
+  hasOlder.value =
+    result.length > n ||
+    (limits.value.queryRows === 1 &&
+      result.length === 1 &&
+      (await cmd("history", { offset: index + 1, limit: 1 })).length > 0)
+  changes.value = result.slice(0, n)
 }
 function showHistory(index: number) {
   guard(async () => {
@@ -862,7 +887,7 @@ function showHistory(index: number) {
     tableHeading.value?.scrollIntoView({ block: "nearest" })
   })
 }
-const fileIds = (v: any): string[] => (Array.isArray(v) ? v : v ? [v] : [])
+const fileIds = (v: any): string[] => (v ? [v] : [])
 const cmd = (op: string, params: Record<string, unknown> = {}) =>
   api({ op, table: code.value, ...params })
 async function guard(fn: () => Promise<void>) {
@@ -885,8 +910,8 @@ async function load() {
       sort: sort.value,
       desc: desc.value,
       search: search.value,
-      offset: page.value * 25,
-      limit: 25,
+      offset: page.value * pageSize.value,
+      limit: pageSize.value,
     })
     rows.value = result.items
     total.value = result.total
@@ -1073,9 +1098,7 @@ function edit(row?: any) {
   for (const f of current.value!.fields) {
     const v = row ? row[f.name] : f.default
     values.value[f.name] = fileFields.value.includes(f.name)
-      ? Array.isArray(v) && v.length <= 1
-        ? (v[0] ?? null)
-        : (v ?? null)
+      ? (v ?? null)
       : f.type === "json" && v != null
         ? JSON.stringify(v, null, 2)
         : show(v)
@@ -1101,7 +1124,6 @@ function saveRow() {
     try {
       for (const f of attachments) {
         const item = values.value[f.name]
-        if (Array.isArray(item)) continue
         if (item instanceof File) {
           progress.value = "上传 " + f.name
           const uploaded = await upload(item)
@@ -1200,18 +1222,20 @@ const formats = [
 ]
 function downloadRows(format: string) {
   guard(async () => {
-    const all: any[] = []
-    for (let offset = 0; offset < total.value; offset += 100) {
+    const csv = format === "CSV"
+    const writer = exportRows(current.value!, csv)
+    const chunk = Math.min(limits.value.queryRows, 100)
+    for (let offset = 0; offset < total.value; offset += chunk) {
       const part = await cmd("find", {
         search: search.value,
         sort: sort.value,
         desc: desc.value,
         offset,
-        limit: 100,
+        limit: chunk,
       })
-      all.push(...part.items)
+      writer.append(part.items)
     }
-    exportRows(all, current.value!, format === "CSV")
+    writer.save()
   })
 }
 async function transferFile(suffix: string, file?: File) {

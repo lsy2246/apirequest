@@ -1,4 +1,4 @@
-import { customRef, onBeforeUnmount, ref, Ref, UnwrapRef, watch } from "vue";
+import { customRef, onBeforeUnmount, ref, Ref, UnwrapRef, watch } from "vue"
 
 export function pluckRef<T, K extends keyof T>(ref: Ref<T>, key: K): Ref<T[K]> {
   return customRef((track, trigger) => {
@@ -19,7 +19,7 @@ export function pluckRef<T, K extends keyof T>(ref: Ref<T>, key: K): Ref<T[K]> {
       },
       set(value: T[K]) {
         trigger()
-        ref.value = Object.assign(ref.value, { [key]: value })
+        ref.value[key] = value
       },
     }
   })

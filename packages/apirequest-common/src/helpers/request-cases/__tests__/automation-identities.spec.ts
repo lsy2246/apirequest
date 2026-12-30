@@ -11,6 +11,13 @@ it("loads cases by server request ID when the runner uses a different ref ID", (
     _ref_id: "runner-ref",
   }
   const collection = makeCollection({
+    description: null,
+    headers: [],
+    variables: [],
+    auth: { authType: "inherit", authActive: true },
+    preRequestScript: "",
+    testScript: "",
+
     name: "saved plan",
     folders: [],
     requests: [request],

@@ -1,5 +1,46 @@
-import { HoppCollection, HoppRESTRequest, makeCollection, makeRESTRequest } from "@apirequest/data";
-import { uniqueID } from "~/helpers/utils/uniqueID";
+import {
+  HoppCollection,
+  HoppRESTRequest,
+  makeCollection,
+  makeRESTRequest,
+} from "@apirequest/data"
+import { getStatusCodeReasonPhrase } from "../utils/statusCodes"
+import { uniqueID } from "~/helpers/utils/uniqueID"
+
+type PetRequest = Omit<HoppRESTRequest, "responses"> & {
+  responses: Record<
+    string,
+    { status: number; body: string; headers: HoppRESTRequest["headers"] }
+  >
+}
+
+function petRequest({ responses, ...request }: PetRequest): HoppRESTRequest {
+  const { name, method, endpoint, headers, params, body, requestVariables } =
+    request
+  return makeRESTRequest({
+    ...request,
+    responses: Object.fromEntries(
+      Object.entries(responses).map(([id, response]) => [
+        id,
+        {
+          ...response,
+          name,
+          code: response.status,
+          status: getStatusCodeReasonPhrase(response.status, ""),
+          originalRequest: {
+            name,
+            method,
+            endpoint,
+            headers,
+            params,
+            body,
+            requestVariables,
+          },
+        },
+      ])
+    ),
+  })
+}
 
 const MOCK_URL_VAR = "<<mockUrl>>"
 
@@ -22,7 +63,7 @@ export function createExamplePetStoreCollection(
 ): HoppCollection {
   const requests: HoppRESTRequest[] = [
     // GET - List all pets
-    makeRESTRequest({
+    petRequest({
       id: uniqueID(),
       name: "Get All Pets",
       method: "GET",
@@ -83,7 +124,7 @@ export function createExamplePetStoreCollection(
     }),
 
     // GET - Get a single pet by ID
-    makeRESTRequest({
+    petRequest({
       id: uniqueID(),
       name: "Get Pet by ID",
       method: "GET",
@@ -129,7 +170,7 @@ export function createExamplePetStoreCollection(
     }),
 
     // POST - Create a new pet
-    makeRESTRequest({
+    petRequest({
       id: uniqueID(),
       name: "Create New Pet",
       method: "POST",
@@ -202,7 +243,7 @@ export function createExamplePetStoreCollection(
     }),
 
     // PUT - Update an existing pet
-    makeRESTRequest({
+    petRequest({
       id: uniqueID(),
       name: "Update Pet",
       method: "PUT",
@@ -269,7 +310,7 @@ export function createExamplePetStoreCollection(
     }),
 
     // DELETE - Delete a pet
-    makeRESTRequest({
+    petRequest({
       id: uniqueID(),
       name: "Delete Pet",
       method: "DELETE",

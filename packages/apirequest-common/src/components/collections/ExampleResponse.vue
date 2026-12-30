@@ -25,7 +25,7 @@
           {{
             responseName === LATEST_RESPONSE_NAME
               ? t("response.latest")
-              : response.name ?? responseName
+              : (response.name ?? responseName)
           }}
         </span>
         <span
@@ -124,19 +124,22 @@
 </template>
 
 <script setup lang="ts">
-import { LATEST_RESPONSE_NAME } from "~/helpers/tab/saved-response";
-import IconMoreVertical from "~icons/lucide/more-vertical";
-import IconEdit from "~icons/lucide/edit";
-import IconCopy from "~icons/lucide/copy";
-import IconTrash2 from "~icons/lucide/trash-2";
-import { ref, PropType, computed } from "vue";
-import { useI18n } from "@composables/i18n";
-import { TippyComponent } from "vue-tippy";
-import { useService } from "dioc/vue";
-import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
-import { HoppGQLRequestResponse, HoppRESTRequestResponse } from "@apirequest/data";
-import { HoppTabSaveContext } from "~/helpers/tab/document";
-import findStatusGroup from "@helpers/findStatusGroup";
+import { LATEST_RESPONSE_NAME } from "~/helpers/tab/saved-response"
+import IconMoreVertical from "~icons/lucide/more-vertical"
+import IconEdit from "~icons/lucide/edit"
+import IconCopy from "~icons/lucide/copy"
+import IconTrash2 from "~icons/lucide/trash-2"
+import { ref, PropType, computed } from "vue"
+import { useI18n } from "@composables/i18n"
+import { TippyComponent } from "vue-tippy"
+import { useService } from "dioc/vue"
+import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
+import {
+  HoppGQLRequestResponse,
+  HoppRESTRequestResponse,
+} from "@apirequest/data"
+import { HoppTabSaveContext } from "~/helpers/tab/document"
+import findStatusGroup from "@helpers/findStatusGroup"
 const t = useI18n()
 type CollectionType = "my-collections" | "team-collections"
 type SaveContext = {
@@ -149,13 +152,12 @@ type SaveContext = {
 const props = defineProps({
   response: {
     type: Object as PropType<HoppRESTRequestResponse | HoppGQLRequestResponse>,
-    default: null,
     required: true,
   },
   responseName: {
     type: String,
     default: "",
-    required: true,
+    required: false,
   },
   hasNoTeamAccess: {
     type: Boolean,
@@ -213,9 +215,9 @@ const selectResponse = () => {
     responseID: props.saveContext.exampleID,
   })
 }
-const tippyActions = ref<HTMLButtonElement | null>(null)
-const edit = ref<HTMLButtonElement | null>(null)
-const deleteAction = ref<HTMLButtonElement | null>(null)
+const tippyActions = ref<HTMLDivElement | null>(null)
+const edit = ref<{ $el: HTMLElement } | null>(null)
+const deleteAction = ref<{ $el: HTMLElement } | null>(null)
 const options = ref<TippyComponent | null>(null)
-const duplicate = ref<HTMLButtonElement | null>(null)
+const duplicate = ref<{ $el: HTMLElement } | null>(null)
 </script>

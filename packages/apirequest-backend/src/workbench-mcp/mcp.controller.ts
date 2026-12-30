@@ -1,6 +1,6 @@
 import { PrismaService } from 'src/prisma/prisma.service';
-import { uploadAttachment, streamAttachment } from './table-files';
-import { DataTables,scriptTables } from './data-tables';
+import { uploadAttachment, streamAttachment } from '../data-tables/attachments';
+import { DataTables,scriptTables } from '../data-tables/service';
 import type { AutomationDeletionTarget } from '@apirequest/data';
 import { RetentionService } from './retention.service';
 import { workbenchSessions,type SessionReply } from './workbench-sessions';

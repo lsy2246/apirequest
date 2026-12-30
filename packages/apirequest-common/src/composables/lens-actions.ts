@@ -1,7 +1,16 @@
+import type { InterfaceLanguage } from "~/helpers/utils/interfaceLanguages"
 import { HoppRESTResponse } from "@helpers/types/HoppRESTResponse"
 import { useClipboard } from "./clipboard"
 import { refAutoReset } from "@vueuse/core"
-import { computed, ComputedRef, ref, Ref, toValue, watch, type MaybeRefOrGetter } from "vue"
+import {
+  computed,
+  ComputedRef,
+  ref,
+  Ref,
+  toValue,
+  watch,
+  type MaybeRefOrGetter,
+} from "vue"
 
 import { platform } from "~/platform"
 import IconCheck from "~icons/lucide/check"
@@ -18,9 +27,11 @@ export function useCopyInterface(responseBodyText: Ref<string>) {
   const copyInterfaceIcon = refAutoReset(IconCopy, 1000)
 
   const { copy } = useClipboard()
-  const copyInterface = async (targetLanguage: string) => {
+  const copyInterface = async (targetLanguage: InterfaceLanguage) => {
     try {
-      const res = await (await import("~/helpers/utils/json-to-language")).default(targetLanguage, responseBodyText.value)
+      const res = await (
+        await import("~/helpers/utils/json-to-language")
+      ).default(targetLanguage, responseBodyText.value)
       if (await copy(res.lines.join("\n"))) copyInterfaceIcon.value = IconCheck
     } catch {
       toast.error(t("error.copy_failed"))
@@ -164,6 +175,7 @@ export function useResponseBody(
         response.type === "network_fail" ||
         response.type === "script_fail" ||
         response.type === "fail" ||
+        response.type === "interceptor_error" ||
         response.type === "extension_error"
       )
         return ""

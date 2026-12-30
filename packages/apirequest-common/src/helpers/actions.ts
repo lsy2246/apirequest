@@ -1,41 +1,48 @@
 /* An `action` is a unique verb that is associated with certain thing that can be done on APIRequest.
  * For example, sending a request.
  */
-import { Ref, onBeforeUnmount, onMounted, onActivated, onDeactivated, reactive, watch, computed } from "vue";
-import { BehaviorSubject } from "rxjs";
-import { HoppGQLRequestDocument, HoppRequestDocument } from "./tab/document";
-import { Environment, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data";
-import { RESTOptionTabs } from "~/components/http/RequestOptions.vue";
+import {
+  Ref,
+  onBeforeUnmount,
+  onMounted,
+  onActivated,
+  onDeactivated,
+  reactive,
+  watch,
+  computed,
+} from "vue"
+import { BehaviorSubject } from "rxjs"
+import { HoppGQLRequestDocument, HoppRequestDocument } from "./tab/document"
+import { Environment, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data"
+import { RESTOptionTabs } from "~/components/http/RequestOptions.vue"
 
-import { GQLOptionTabs } from "~/helpers/types/gql-options";
-import { getKernelMode } from "@apirequest/kernel";
-import { invoke } from "@tauri-apps/api/core";
-import { undo, redo, toggleComment } from "@codemirror/commands";
-import { EditorView } from "@codemirror/view";
-import { isCodeMirrorEditor } from "./utils/dom";
-// Global registry for CodeMirror views
-const codeMirrorViews = new WeakMap<Element, EditorView>()
-/**
- * Register a CodeMirror view with its DOM element
- */
-export function registerCodeMirrorView(element: Element, view: EditorView) {
-  codeMirrorViews.set(element, view)
+import { GQLOptionTabs } from "~/helpers/types/gql-options"
+import { getKernelMode } from "@apirequest/kernel"
+import { invoke } from "@tauri-apps/api/core"
+import { isCodeMirrorEditor } from "./utils/dom"
+
+// The editor registers synchronous handlers when it mounts. Global shortcuts
+// should not load the editor engine on pages that never display a code input.
+type EditorCommands = {
+  undo: () => void
+  redo: () => void
+  toggleComment: () => void
 }
-/**
- * Unregister a CodeMirror view
- */
+const codeMirrorViews = new WeakMap<Element, EditorCommands>()
+export function registerCodeMirrorView(
+  element: Element,
+  commands: EditorCommands
+) {
+  codeMirrorViews.set(element, commands)
+}
 export function unregisterCodeMirrorView(element: Element) {
   codeMirrorViews.delete(element)
 }
-/**
- * Get the CodeMirror EditorView instance from a DOM element
- */
-function getCodeMirrorView(element: Element): EditorView | null {
-  const editorElement = element.closest(".cm-editor")
-  if (editorElement) {
-    return codeMirrorViews.get(editorElement) || null
-  }
-  return null
+function activeEditor() {
+  const element = document.activeElement
+  if (!element || !isCodeMirrorEditor(element)) return
+  const editor = element.closest(".cm-editor")
+  return editor ? codeMirrorViews.get(editor) : undefined
 }
 export type HoppAction =
   | "contextmenu.open" // Send/Cancel a APIRequest Request
@@ -167,7 +174,11 @@ type HoppActionArgsMap = {
   "workspace.switch": {
     teamId: string
   }
-  "collection.tree-expansion": { path?: string;open:boolean;complete:()=>void }
+  "collection.tree-expansion": {
+    path?: string
+    open: boolean
+    complete: () => void
+  }
   "collection.reveal-folder": { path: string }
   "rest.request.open": {
     doc: HoppRequestDocument
@@ -265,7 +276,15 @@ export const invokeAction: InvokeActionFunc = <A extends HoppAction>(
   args?: ArgOfHoppAction<A>,
   trigger?: InvocationTriggers
 ) => {
-  boundActions[action]?.forEach((handler) => handler(args! as any, trigger))
+  const handlers = boundActions[action] as
+    | Array<
+        (
+          arg: ArgOfHoppAction<A> | undefined,
+          trigger?: InvocationTriggers
+        ) => void
+      >
+    | undefined
+  handlers?.forEach((handler) => handler(args, trigger))
 }
 export function unbindAction<A extends HoppAction>(
   action: A,
@@ -354,32 +373,7 @@ function setupCoreActionHandlers() {
     }
   })
 }
-// Editor action handlers
-bindAction("editor.undo", () => {
-  const activeElement = document.activeElement
-  if (activeElement && isCodeMirrorEditor(activeElement)) {
-    const editorView = getCodeMirrorView(activeElement)
-    if (editorView) {
-      undo(editorView)
-    }
-  }
-})
-bindAction("editor.redo", () => {
-  const activeElement = document.activeElement
-  if (activeElement && isCodeMirrorEditor(activeElement)) {
-    const editorView = getCodeMirrorView(activeElement)
-    if (editorView) {
-      redo(editorView)
-    }
-  }
-})
-bindAction("editor.comment-toggle", () => {
-  const activeElement = document.activeElement
-  if (activeElement && isCodeMirrorEditor(activeElement)) {
-    const editorView = getCodeMirrorView(activeElement)
-    if (editorView) {
-      toggleComment(editorView)
-    }
-  }
-})
+bindAction("editor.undo", () => activeEditor()?.undo())
+bindAction("editor.redo", () => activeEditor()?.redo())
+bindAction("editor.comment-toggle", () => activeEditor()?.toggleComment())
 setupCoreActionHandlers()

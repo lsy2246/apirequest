@@ -1,13 +1,14 @@
-import { HoppRESTResponse } from "../types/HoppRESTResponse";
-import jsonLens, { isValidJSONResponse } from "./jsonLens";
-import rawLens from "./rawLens";
-import imageLens from "./imageLens";
-import htmlLens from "./htmlLens";
-import xmlLens from "./xmlLens";
-import pdfLens from "./pdfLens";
-import audioLens from "./audioLens";
-import videoLens from "./videoLens";
-import { defineAsyncComponent } from "vue";
+import type { HoppRESTRequestResponse } from "@apirequest/data"
+import { HoppRESTResponse } from "../types/HoppRESTResponse"
+import jsonLens, { isValidJSONResponse } from "./jsonLens"
+import rawLens from "./rawLens"
+import imageLens from "./imageLens"
+import htmlLens from "./htmlLens"
+import xmlLens from "./xmlLens"
+import pdfLens from "./pdfLens"
+import audioLens from "./audioLens"
+import videoLens from "./videoLens"
+import { defineAsyncComponent } from "vue"
 
 export type Lens = {
   lensName: string
@@ -27,16 +28,10 @@ export const lenses: Lens[] = [
   rawLens,
 ]
 
-export function getSuitableLenses(response: HoppRESTResponse): Lens[] {
-  // return empty array if response is loading or error
-  if (
-    response.type === "loading" ||
-    response.type === "network_fail" ||
-    response.type === "script_fail" ||
-    response.type === "fail" ||
-    response.type === "extension_error"
-  )
-    return []
+export function getSuitableLenses(
+  response: HoppRESTResponse | HoppRESTRequestResponse
+): Lens[] {
+  if ("type" in response && response.type !== "success") return []
 
   // Lowercase the content-type key because HTTP Headers are case-insensitive by spec
   const contentType = response.headers.find(
@@ -47,7 +42,7 @@ export function getSuitableLenses(response: HoppRESTResponse): Lens[] {
   if (!contentType) return [rawLens]
 
   // For successful responses, use a smarter approach
-  if (response.type === "success") {
+  if ("type" in response && response.type === "success") {
     // First, get lenses that match the content type
     const matchingLenses = lenses.filter((lens) =>
       lens.isSupportedContentType(contentType.value)

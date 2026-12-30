@@ -189,10 +189,8 @@ import IconCheck from "~icons/lucide/check"
 import IconClose from "~icons/lucide/x"
 import { GlobalEnvironment } from "@apirequest/data"
 import { useVModel } from "@vueuse/core"
-import { useService } from "dioc/vue"
 import { useColorMode } from "~/composables/theming"
 import { invokeAction } from "~/helpers/actions"
-import { WorkspaceService } from "~/services/workspace.service"
 const props = defineProps<{
   modelValue: HoppTestResult | null | undefined
   showTestType: "all" | "passed" | "failed"
@@ -211,10 +209,7 @@ const shouldShowEntry = (result: HoppTestData) => {
 }
 const t = useI18n()
 const colorMode = useColorMode()
-const workspaceService = useService(WorkspaceService)
-const workspace = workspaceService.currentWorkspace
 const showMyEnvironmentDetailsModal = ref(false)
-const showTeamEnvironmentDetailsModal = ref(false)
 const displayModalAdd = (shouldDisplay: boolean) => {
   showMyEnvironmentDetailsModal.value = shouldDisplay
 }
@@ -243,7 +238,6 @@ const selectedEnvironmentIndex = useStream(
   setSelectedEnvironmentIndex
 )
 const globalEnvVars = useReadonlyStream(globalEnv$, {
-
   variables: [],
 } as GlobalEnvironment)
 const noEnvSelected = computed(

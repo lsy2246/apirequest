@@ -133,8 +133,7 @@ export class MockRuleController {
 
   @Post('inspect')
   preview(@Req() req: OwnerRequest, @Body() body: unknown) {
-    this.owner(req);
-    return this.rules.preview(body);
+    return this.rules.preview(body,this.owner(req));
   }
 
   @Get(':id')

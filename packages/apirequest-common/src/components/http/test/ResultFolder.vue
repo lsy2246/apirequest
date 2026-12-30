@@ -28,24 +28,24 @@
 </template>
 
 <script setup lang="ts">
-import IconFolderOpen from "~icons/lucide/folder-open";
-import { ref, computed, watch } from "vue";
-import { HoppCollection } from "@apirequest/data";
-import { TippyComponent } from "vue-tippy";
+import IconFolderOpen from "~icons/lucide/folder-open"
+import { ref, computed, watch } from "vue"
+import { HoppCollection } from "@apirequest/data"
+import { TippyComponent } from "vue-tippy"
 
 type FolderType = "collection" | "folder"
 
 const props = withDefaults(
   defineProps<{
-    id: string
+    id?: string
     parentID?: string | null
     data: HoppCollection
     /**
      * Collection component can be used for both collections and folders.
      * folderType is used to determine which one it is.
      */
-    folderType: FolderType
-    isOpen: boolean
+    folderType?: FolderType
+    isOpen?: boolean
     exportLoading?: boolean
     hasNoTeamAccess?: boolean
     collectionMoveLoading?: string[]
@@ -59,15 +59,14 @@ const props = withDefaults(
     exportLoading: false,
     hasNoTeamAccess: false,
     isLastItem: false,
+    collectionMoveLoading: () => [],
   }
 )
 
 const options = ref<TippyComponent | null>(null)
 
 const collectionName = computed(() => {
-  if ((props.data as HoppCollection).name)
-    return (props.data as HoppCollection).name
-  return (props.data as HoppCollection).title
+  return props.data.name
 })
 
 watch(

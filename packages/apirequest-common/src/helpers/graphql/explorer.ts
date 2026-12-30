@@ -1,6 +1,23 @@
-import { ref, computed, h, VNode } from "vue";
-import type { GraphQLSchema, GraphQLNamedType, GraphQLField, GraphQLInputField, GraphQLArgument, GraphQLType } from "graphql";
-import { isNamedType, isObjectType, isInputObjectType, isScalarType, isEnumType, isInterfaceType, isUnionType, isNonNullType, isListType } from "graphql";
+import { shallowRef, ref, computed, h, VNode } from "vue"
+import type {
+  GraphQLSchema,
+  GraphQLNamedType,
+  GraphQLField,
+  GraphQLInputField,
+  GraphQLArgument,
+  GraphQLType,
+} from "graphql"
+import {
+  isNamedType,
+  isObjectType,
+  isInputObjectType,
+  isScalarType,
+  isEnumType,
+  isInterfaceType,
+  isUnionType,
+  isNonNullType,
+  isListType,
+} from "graphql"
 
 /**
  * Represents a field definition in the GraphQL explorer
@@ -26,8 +43,8 @@ export type ExplorerNavStack = [ExplorerNavStackItem, ...ExplorerNavStackItem[]]
 
 const initialNavStackItem: ExplorerNavStackItem = { name: "Root" }
 
-const navStack = ref<ExplorerNavStack>([initialNavStackItem])
-const schema = ref<GraphQLSchema | null>()
+const navStack = shallowRef<ExplorerNavStack>([initialNavStackItem])
+const schema = shallowRef<GraphQLSchema | null>()
 const validationErrors = ref<any[]>([])
 
 /**
@@ -53,7 +70,10 @@ export function useExplorer(initialSchema?: GraphQLSchema) {
     // Avoid pushing duplicate items
     if (lastItem.def === item.def) return
 
-    navStack.value.push(lastItem.readonly ? { ...item, readonly: true } : item)
+    navStack.value = [
+      ...navStack.value,
+      lastItem.readonly ? { ...item, readonly: true } : item,
+    ]
   }
 
   /**
@@ -62,7 +82,7 @@ export function useExplorer(initialSchema?: GraphQLSchema) {
    */
   function pop() {
     if (navStack.value.length > 1) {
-      navStack.value.pop()
+      navStack.value = [navStack.value[0], ...navStack.value.slice(1, -1)]
     }
   }
 

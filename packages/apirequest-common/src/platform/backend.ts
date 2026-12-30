@@ -1,7 +1,16 @@
-import * as TE from "fp-ts/TaskEither";
-import { GQLError } from "~/helpers/backend/GQLClient";
-import type { CreatePublishedDocMutation, CreatePublishedDocsArgs, DeletePublishedDocMutation, GetMockServerLogsQuery, PublishedDocQuery, UpdatePublishedDocMutation, UpdatePublishedDocsArgs, UserPublishedDocsListQuery } from "~/helpers/backend/graphql";
-import type { MockServer } from "~/helpers/backend/types/MockServer";
+import * as TE from "fp-ts/TaskEither"
+import { GQLError } from "~/helpers/backend/GQLClient"
+import type {
+  CreatePublishedDocMutation,
+  CreatePublishedDocsArgs,
+  DeletePublishedDocMutation,
+  GetMockServerLogsQuery,
+  PublishedDocQuery,
+  UpdatePublishedDocMutation,
+  UpdatePublishedDocsArgs,
+  UserPublishedDocsListQuery,
+} from "~/helpers/backend/graphql"
+import type { MockServer } from "~/helpers/backend/types/MockServer"
 export type BackendPlatformDef = {
   // Mock server operations
   updateMockServer: (
@@ -47,12 +56,3 @@ export type BackendPlatformDef = {
     UserPublishedDocsListQuery["userPublishedDocsList"]
   >
 }
-export type LocalMockBackend = Pick<
-  BackendPlatformDef,
-  | "updateMockServer"
-  | "deleteMockServer"
-  | "getMockServer"
-  | "getMyMockServers"
-  | "getMockServerLogs"
-  | "deleteMockServerLog"
->

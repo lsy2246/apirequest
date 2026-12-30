@@ -82,6 +82,7 @@ describe("history response preview", () => {
         '{\n  "message": "你好"\n}\n'
       )
     )
+    expect(target.textContent).not.toContain("存入数据表")
     expect(target.querySelector('[role="alert"]')).toBeNull()
     expect(mocks.fetch).toHaveBeenCalledWith(
       "asset://localhost/saved-result/body",

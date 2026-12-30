@@ -12,6 +12,7 @@ export const kinds = [
   "websocket",
   "preference",
   "capture",
+  "table",
 ] as const
 export const EntrySchema = z
   .object({

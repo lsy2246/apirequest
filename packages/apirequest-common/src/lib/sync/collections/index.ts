@@ -1,23 +1,83 @@
 import { workbenchFetch } from "~/helpers/workbench-update"
-import axios from "axios";
-import { indexSyncedRequests } from "~/helpers/local-workspace/collections";
+import axios from "axios"
+import { indexSyncedRequests } from "~/helpers/local-workspace/collections"
 import { isEqual } from "lodash-es"
 import { useToast } from "~/composables/toast"
-import { applySavedRequest, syncSavedTabs } from "~/helpers/tab/saved-request-sync"
-import { getService } from "~/modules/dioc";
-import { WorkspaceTabsService } from "~/services/tab/workspace-tabs";
-import { translateToPersonalCollectionFormat } from "./import";
-import { CollectionsPlatformDef } from "~/platform/collections";
-import { exportUserCollectionsToJSON, runUserChildCollectionSortedSubscription, runUserCollectionCreatedSubscription, runUserCollectionDuplicatedSubscription, runUserCollectionMovedSubscription, runUserCollectionOrderUpdatedSubscription, runUserCollectionRemovedSubscription, runUserCollectionUpdatedSubscription, runUserRequestCreatedSubscription, runUserRequestDeletedSubscription, runUserRequestMovedSubscription, runUserRequestUpdatedSubscription, runUserRootCollectionsSortedSubscription } from "./api";
-import { collectionsSyncer, getStoreByCollectionType, waitForRequestWrite } from "./sync"
-import { CollectionProperties, generateUniqueRefId, GQLHeader, HoppCollection, HoppGQLRequest, HoppRESTHeaders, HoppRESTParam, HoppRESTRequest, isGQLRequest, makeCollection } from "@apirequest/data";
-import * as E from "fp-ts/Either";
-import { runGQLSubscription } from "~/helpers/backend/GQLClient";
-import { ReqType, UserCollectionDuplicatedData, UserRequest } from "~/helpers/backend/graphql";
-import { addRESTCollection, addRESTFolder, cascadeParentCollectionForProperties, editRESTCollection, editRESTFolder, editRESTRequest, restCollectionStore, isRootRequestCollection, moveRESTFolder, moveRESTRequest, navigateToFolderWithIndexPath, removeRESTCollection, removeRESTFolder, removeRESTRequest, saveRESTRequestAs, setRESTCollections, sortRESTCollection, sortRESTFolder, updateRESTCollectionOrder, updateRESTRequestOrder } from "~/newstore/collections";
-import { platform } from "~/platform";
-import { runDispatchWithOutSyncing } from "..";
-import { hasUnloadedCollectionRequests, isCollectionRequestSummary } from "~/helpers/collection-summary";
+import {
+  applySavedRequest,
+  syncSavedTabs,
+} from "~/helpers/tab/saved-request-sync"
+import { getService } from "~/modules/dioc"
+import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
+import { translateToPersonalCollectionFormat } from "./import"
+import { CollectionsPlatformDef } from "~/platform/collections"
+import {
+  exportUserCollectionsToJSON,
+  runUserChildCollectionSortedSubscription,
+  runUserCollectionCreatedSubscription,
+  runUserCollectionDuplicatedSubscription,
+  runUserCollectionMovedSubscription,
+  runUserCollectionOrderUpdatedSubscription,
+  runUserCollectionRemovedSubscription,
+  runUserCollectionUpdatedSubscription,
+  runUserRequestCreatedSubscription,
+  runUserRequestDeletedSubscription,
+  runUserRequestMovedSubscription,
+  runUserRequestUpdatedSubscription,
+  runUserRootCollectionsSortedSubscription,
+} from "./api"
+import {
+  collectionsSyncer,
+  getStoreByCollectionType,
+  waitForRequestWrite,
+} from "./sync"
+import {
+  CollectionProperties,
+  generateUniqueRefId,
+  GQLHeader,
+  HoppCollection,
+  HoppGQLRequest,
+  HoppRESTHeaders,
+  HoppRESTParam,
+  HoppRESTRequest,
+  isGQLRequest,
+  makeCollection,
+} from "@apirequest/data"
+import * as E from "fp-ts/Either"
+import { runGQLSubscription } from "~/helpers/backend/GQLClient"
+import {
+  ReqType,
+  UserCollectionDuplicatedData,
+  UserRequest,
+} from "~/helpers/backend/graphql"
+import {
+  addRESTCollection,
+  addRESTFolder,
+  cascadeParentCollectionForProperties,
+  editRESTCollection,
+  editRESTFolder,
+  editRESTRequest,
+  restCollectionStore,
+  isRootRequestCollection,
+  moveRESTFolder,
+  moveRESTRequest,
+  navigateToFolderWithIndexPath,
+  removeRESTCollection,
+  removeRESTFolder,
+  removeRESTRequest,
+  saveRESTRequestAs,
+  setRESTCollections,
+  sortRESTCollection,
+  sortRESTFolder,
+  updateRESTCollectionOrder,
+  updateRESTRequestOrder,
+} from "~/newstore/collections"
+import { platform } from "~/platform"
+import { runDispatchWithOutSyncing } from ".."
+import {
+  hasUnloadedCollectionRequests,
+  isCollectionRequestSummary,
+} from "~/helpers/collection-summary"
 function initCollectionsSync() {
   const authEvents$ = platform.auth.getAuthEventsStream()
   const currentUser$ = platform.auth.getCurrentUserStream()
@@ -25,10 +85,8 @@ function initCollectionsSync() {
   collectionsSyncer.setupSubscriptions(setupSubscriptions)
   const isLocal = platform.auth.localSessionState?.value === "ready"
   let initialLoad: Promise<void> | undefined
-  let subscribed = false
   function restartSubscriptions() {
     collectionsSyncer.startListeningToSubscriptions()
-    subscribed = true
   }
   currentUser$.subscribe((user) => {
     if (!user) return
@@ -87,8 +145,7 @@ function normalizeCollectionRequest(
   const result = isGQLRequest(request)
     ? HoppGQLRequest.safeParse(request)
     : HoppRESTRequest.safeParse(request)
-  if (!result.success)
-    throw new Error("Invalid current collection request")
+  if (!result.success) throw new Error("Invalid current collection request")
   return result.data
 }
 export function exportedCollectionToHoppCollection(
@@ -221,25 +278,40 @@ function mergeCollections(
   return merged
 }
 async function loadUserCollections(collectionType: "REST" | "GQL") {
-  if (!import.meta.env.VITE_WORKBENCH_NATIVE && !window.__APIREQUEST_NATIVE__ &&
-      platform.auth.localSessionState?.value === "ready") {
+  if (
+    !import.meta.env.VITE_WORKBENCH_NATIVE &&
+    !window.__APIREQUEST_NATIVE__ &&
+    platform.auth.localSessionState?.value === "ready"
+  ) {
     const remote = await import("~/helpers/remote-collections")
     remote.setRemoteCollectionInstaller((tree) =>
-      applyLocalWorkspaceSnapshot("REST", restCollectionStore.value.state, tree))
+      applyLocalWorkspaceSnapshot("REST", restCollectionStore.value.state, tree)
+    )
     // Preserve the existing adoption path for device-only collections.
     const pending = restCollectionStore.value.state.filter((item) => !item.id)
     if (pending.length) {
-      await axios.post(`${import.meta.env.VITE_BACKEND_API_URL}/auth/local-collections`, {
-        collectionType,
-        collectionsJSON: JSON.stringify(pending.map(translateToPersonalCollectionFormat)),
-      }, { adapter: "fetch", env: { fetch: workbenchFetch }, withCredentials: false, headers: { "X-Workbench-Local": "1" } })
+      await axios.post(
+        `${import.meta.env.VITE_BACKEND_API_URL}/auth/local-collections`,
+        {
+          collectionType,
+          collectionsJSON: JSON.stringify(
+            pending.map(translateToPersonalCollectionFormat)
+          ),
+        },
+        {
+          adapter: "fetch",
+          env: { fetch: workbenchFetch },
+          withCredentials: false,
+          headers: { "X-Workbench-Local": "1" },
+        }
+      )
     }
     await remote.initRemoteCollectionIndex()
     return
   }
   const res = await exportUserCollectionsToJSON(
     undefined,
-    collectionType == "REST" ? ReqType.Rest : ReqType.Gql
+    collectionType === "REST" ? ReqType.Rest : ReqType.Gql
   )
   if (E.isRight(res)) {
     const localCollections =
@@ -247,10 +319,7 @@ async function loadUserCollections(collectionType: "REST" | "GQL") {
         ? restCollectionStore.value.state
         : restCollectionStore.value.state
     const localMode = platform.auth.localSessionState?.value
-    const pending =
-      localMode && localMode !== "account"
-        ? localCollections.filter((item) => !item.id)
-        : []
+    const pending = localMode ? localCollections.filter((item) => !item.id) : []
     let collectionsJSONString =
       res.right.exportUserCollectionsToJSON.exportedCollection
     if (pending.length) {
@@ -265,7 +334,12 @@ async function loadUserCollections(collectionType: "REST" | "GQL") {
               pending.map(translateToPersonalCollectionFormat)
             ),
           },
-          { adapter: "fetch", env: { fetch: workbenchFetch }, withCredentials: false, headers: { "X-Workbench-Local": "1" } }
+          {
+            adapter: "fetch",
+            env: { fetch: workbenchFetch },
+            withCredentials: false,
+            headers: { "X-Workbench-Local": "1" },
+          }
         )
         collectionsJSONString = adopted.data.exportedCollection
       } catch (error) {
@@ -276,11 +350,9 @@ async function loadUserCollections(collectionType: "REST" | "GQL") {
         return
       }
     }
-    const exportedCollections = (
-      JSON.parse(collectionsJSONString) as Array<
-        ExportedUserCollectionGQL | ExportedUserCollectionREST
-      >
-    )
+    const exportedCollections = JSON.parse(collectionsJSONString) as Array<
+      ExportedUserCollectionGQL | ExportedUserCollectionREST
+    >
     const fetchedCollections = exportedCollections.map(
       (collection) =>
         exportedCollectionToHoppCollection(
@@ -288,7 +360,7 @@ async function loadUserCollections(collectionType: "REST" | "GQL") {
           collectionType
         ) as HoppCollection
     )
-    if (localMode && localMode !== "account") {
+    if (localMode) {
       applyLocalWorkspaceSnapshot(
         collectionType,
         localCollections,
@@ -358,16 +430,19 @@ export function applyLocalWorkspaceSnapshot(
       (doc.type === "example-response" || doc.type === "gql-example-response")
         ? doc.response.name
         : doc.type === "deferred" &&
-            (doc.originalType === "example-response" || doc.originalType === "gql-example-response")
+            (doc.originalType === "example-response" ||
+              doc.originalType === "gql-example-response")
           ? doc.name
-        : undefined
+          : undefined
     // At startup even the previous tree can be empty. A partial index cannot
     // prove deletion, including when the request moved to an unloaded folder.
     if (!location && incomplete) continue
     if (
       !location ||
       !next ||
-      (exampleName && !isCollectionRequestSummary(next) && !Object.hasOwn(next.responses, exampleName))
+      (exampleName &&
+        !isCollectionRequestSummary(next) &&
+        !Object.hasOwn(next.responses, exampleName))
     ) {
       doc.saveContext = undefined
       doc.inheritedProperties = undefined
@@ -375,7 +450,11 @@ export function applyLocalWorkspaceSnapshot(
     }
     context.folderPath = location.folderPath
     context.requestIndex = location.requestIndex
-    if ("exampleID" in context && exampleName && !isCollectionRequestSummary(next)) {
+    if (
+      "exampleID" in context &&
+      exampleName &&
+      !isCollectionRequestSummary(next)
+    ) {
       context.exampleID = String(
         Object.keys(next.responses).indexOf(exampleName)
       )
@@ -387,7 +466,8 @@ export function applyLocalWorkspaceSnapshot(
       location.folderPath,
       protocol
     )
-    if (doc.type === "deferred" && !doc.isDirty && !exampleName) doc.name = next.name
+    if (doc.type === "deferred" && !doc.isDirty && !exampleName)
+      doc.name = next.name
     if (doc.isDirty || !tabRequest || isCollectionRequestSummary(next)) continue
     applySavedRequest(tab.value, next)
   }
@@ -407,19 +487,21 @@ function setupSubscriptions() {
   const userChildCollectionSortedSub =
     setupUserChildCollectionSortedSubscription()
   const userRequestCreatedSub = setupUserRequestCreatedSubscription()
-  const savedTabs = !import.meta.env.VITE_WORKBENCH_NATIVE && !window.__APIREQUEST_NATIVE__ &&
+  const savedTabs =
+    !import.meta.env.VITE_WORKBENCH_NATIVE &&
+    !window.__APIREQUEST_NATIVE__ &&
     platform.auth.localSessionState?.value === "ready"
-    ? syncSavedTabs(
-        getService(WorkspaceTabsService),
-        async (id, signal) => {
-          const remote = await import("~/helpers/remote-collections")
-          await waitForRequestWrite(id)
-          if (!signal.aborted) return remote.readSavedRequest(id, signal)
-        },
-        installSavedRequest,
-        (message) => useToast().info(message)
-      )
-    : undefined
+      ? syncSavedTabs(
+          getService(WorkspaceTabsService),
+          async (id, signal) => {
+            const remote = await import("~/helpers/remote-collections")
+            await waitForRequestWrite(id)
+            if (!signal.aborted) return remote.readSavedRequest(id, signal)
+          },
+          installSavedRequest,
+          (message) => useToast().info(message)
+        )
+      : undefined
   const userRequestUpdatedSub = setupUserRequestUpdatedSubscription(savedTabs)
   const userRequestDeletedSub = setupUserRequestDeletedSubscription()
   const userRequestMovedSub = setupUserRequestMovedSubscription()
@@ -468,7 +550,7 @@ function setupUserCollectionCreatedSubscription() {
       // only folders will have parent collection id
       if (parentCollectionID && parentCollectionPath) {
         runDispatchWithOutSyncing(() => {
-          collectionType == "GQL"
+          collectionType === "GQL"
             ? addRESTFolder(
                 res.right.userCollectionCreated.title,
                 parentCollectionPath
@@ -493,7 +575,7 @@ function setupUserCollectionCreatedSubscription() {
         // root collections won't have parentCollectionID
         const data =
           res.right.userCollectionCreated.data &&
-          res.right.userCollectionCreated.data != "null"
+          res.right.userCollectionCreated.data !== "null"
             ? JSON.parse(res.right.userCollectionCreated.data)
             : {
                 auth: { authType: "inherit", authActive: true },
@@ -503,7 +585,7 @@ function setupUserCollectionCreatedSubscription() {
                 description: null,
               }
         runDispatchWithOutSyncing(() => {
-          collectionType == "GQL"
+          collectionType === "GQL"
             ? addRESTCollection(
                 makeCollection({
                   name: res.right.userCollectionCreated.title,
@@ -571,7 +653,7 @@ function setupUserCollectionUpdatedSubscription() {
         testScript,
         shareCaseVariables,
       } =
-        data && data != "null"
+        data && data !== "null"
           ? JSON.parse(data)
           : {
               auth: { authType: "inherit", authActive: true },
@@ -593,11 +675,11 @@ function setupUserCollectionUpdatedSubscription() {
       }
       runDispatchWithOutSyncing(() => {
         if (isFolder) {
-          collectionType == "REST"
+          collectionType === "REST"
             ? editRESTFolder(updatedCollectionLocalPath, partialUpdate)
             : editRESTFolder(updatedCollectionLocalPath, partialUpdate)
         } else {
-          collectionType == "REST"
+          collectionType === "REST"
             ? editRESTCollection(
                 parseInt(updatedCollectionLocalPath),
                 partialUpdate
@@ -659,14 +741,14 @@ function setupUserCollectionRemovedSubscription() {
         removedCollectionLocalPath.split("/").length > 1
       if (removedCollectionLocalPath && isFolder) {
         runDispatchWithOutSyncing(() => {
-          collectionType == "REST"
+          collectionType === "REST"
             ? removeRESTFolder(removedCollectionLocalPath)
             : removeRESTFolder(removedCollectionLocalPath)
         })
       }
       if (removedCollectionLocalPath && !isFolder) {
         runDispatchWithOutSyncing(() => {
-          collectionType == "REST"
+          collectionType === "REST"
             ? removeRESTCollection(parseInt(removedCollectionLocalPath))
             : removeRESTCollection(parseInt(removedCollectionLocalPath))
         })
@@ -747,7 +829,7 @@ function setupUserCollectionDuplicatedSubscription() {
         testScript,
         shareCaseVariables,
       } =
-        data && data != "null"
+        data && data !== "null"
           ? JSON.parse(data)
           : {
               auth: { authType: "inherit", authActive: true },
@@ -958,7 +1040,7 @@ function setupUserRequestCreatedSubscription() {
           }
         }
         runDispatchWithOutSyncing(() => {
-          requestType == "REST"
+          requestType === "REST"
             ? saveRESTRequestAs(collectionPath, request)
             : saveRESTRequestAs(collectionPath, request as HoppGQLRequest)
           const targetRequest = target.requests.at(-1)
@@ -978,12 +1060,19 @@ function installSavedRequest(request: HoppRESTRequest | HoppGQLRequest) {
   const path = getRequestPathFromRequestID(request.id, tree)
   if (!path) return
   const { collectionPath, requestIndex } = path
-  const current = navigateToFolderWithIndexPath(tree, collectionPath.split("/").map(Number))?.requests[requestIndex]
+  const current = navigateToFolderWithIndexPath(
+    tree,
+    collectionPath.split("/").map(Number)
+  )?.requests[requestIndex]
   if (!current || current.id !== request.id || isEqual(current, request)) return
-  runDispatchWithOutSyncing(() => editRESTRequest(collectionPath, requestIndex, request))
+  runDispatchWithOutSyncing(() =>
+    editRESTRequest(collectionPath, requestIndex, request)
+  )
 }
 
-function setupUserRequestUpdatedSubscription(savedTabs?: ReturnType<typeof syncSavedTabs>) {
+function setupUserRequestUpdatedSubscription(
+  savedTabs?: ReturnType<typeof syncSavedTabs>
+) {
   const [userRequestUpdated$, userRequestUpdatedSub] =
     runUserRequestUpdatedSubscription()
   userRequestUpdated$.subscribe((res) => {
@@ -994,9 +1083,16 @@ function setupUserRequestUpdatedSubscription(savedTabs?: ReturnType<typeof syncS
         // 订阅正文可能没有 id，标题也可能已重命名。以服务端信封为准。
         // 通知不含 updatedOn，仅为打开的接口回读带版本的详情。
         void savedTabs.changed(update.id)
-        installSavedRequest(normalizeCollectionRequest({
-          ...JSON.parse(update.request), id: update.id, name: update.title,
-        }, requestType))
+        installSavedRequest(
+          normalizeCollectionRequest(
+            {
+              ...JSON.parse(update.request),
+              id: update.id,
+              name: update.title,
+            },
+            requestType
+          )
+        )
         return
       }
       const { collectionStore } = getStoreByCollectionType(requestType)
@@ -1010,10 +1106,10 @@ function setupUserRequestUpdatedSubscription(savedTabs?: ReturnType<typeof syncS
         JSON.parse(res.right.userRequestUpdated.request),
         requestType
       )
-      ;(requestIndex || requestIndex == 0) &&
+      ;(requestIndex || requestIndex === 0) &&
         collectionPath &&
         runDispatchWithOutSyncing(() => {
-          requestType == "REST"
+          requestType === "REST"
             ? editRESTRequest(collectionPath, requestIndex, updatedRequest)
             : editRESTRequest(
                 collectionPath,
@@ -1053,7 +1149,7 @@ function setupUserRequestMovedSubscription() {
                 .split("/")
                 .map((index) => parseInt(index))
             )?.requests.length
-            return requestsLength || requestsLength == 0
+            return requestsLength || requestsLength === 0
               ? requestsLength - 1
               : undefined
           })()
@@ -1061,7 +1157,7 @@ function setupUserRequestMovedSubscription() {
       // there is no nextRequest, so request is moved
       if (destinationCollectionPath && sourceRequestPath && !nextRequest) {
         runDispatchWithOutSyncing(() => {
-          requestType == "REST"
+          requestType === "REST"
             ? moveRESTRequest(
                 sourceRequestPath.collectionPath,
                 sourceRequestPath.requestIndex,
@@ -1076,12 +1172,13 @@ function setupUserRequestMovedSubscription() {
       }
       // there is nextRequest, so request is reordered
       if (
-        destinationRequestIndex != null &&
+        destinationRequestIndex !== null &&
+        destinationRequestIndex !== undefined &&
         destinationRequestIndex >= 0 &&
         destinationCollectionPath &&
         nextRequest &&
         // we don't have request reordering for graphql yet
-        requestType == "REST"
+        requestType === "REST"
       ) {
         const { collectionID: nextCollectionID, id: nextRequestID } =
           nextRequest
@@ -1126,10 +1223,10 @@ function setupUserRequestDeletedSubscription() {
         collectionStore.value.state
       )
       ;(deletedRequestPath?.requestIndex ||
-        deletedRequestPath?.requestIndex == 0) &&
+        deletedRequestPath?.requestIndex === 0) &&
         deletedRequestPath.collectionPath &&
         runDispatchWithOutSyncing(() => {
-          requestType == "REST"
+          requestType === "REST"
             ? removeRESTRequest(
                 deletedRequestPath.collectionPath,
                 deletedRequestPath.requestIndex
@@ -1153,7 +1250,7 @@ function getCollectionPathFromCollectionID(
   parentPath?: string
 ): string | null {
   for (const collectionIndex in collections) {
-    if (collections[collectionIndex].id == collectionID) {
+    if (collections[collectionIndex].id === collectionID) {
       return parentPath
         ? `${parentPath}/${collectionIndex}`
         : `${collectionIndex}`
@@ -1177,9 +1274,9 @@ function getRequestPathFromRequestID(
 } | null {
   for (const collectionIndex in collections) {
     const requestIndex = collections[collectionIndex].requests.findIndex(
-      (request) => request.id == requestID
+      (request) => request.id === requestID
     )
-    if (requestIndex != -1) {
+    if (requestIndex !== -1) {
       return {
         collectionPath: parentPath
           ? `${parentPath}/${collectionIndex}`
@@ -1221,7 +1318,7 @@ function getRequestIndex(
     parentCollectionPath?.split("/").map((index) => parseInt(index))
   )
   const requestIndex = collection?.requests.findIndex(
-    (request) => request.id == requestID
+    (request) => request.id === requestID
   )
   return requestIndex
 }

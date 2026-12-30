@@ -1,10 +1,12 @@
 import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { tableCommand } from '@apirequest/data';
+import { tableCommand, decimalKey } from '@apirequest/data';
 import { randomUUID } from 'node:crypto';
 
 const { sql, join, empty } = Prisma;
 const operators = { gt: sql`>`, gte: sql`>=`, lt: sql`<`, lte: sql`<=` };
+const decimal = (name: string) =>
+  sql`apr_decimal_key(value->>${name}::text) COLLATE "C"`;
 const json = (v: any) => sql`${JSON.stringify(v)}::jsonb`;
 
 // 复用共享引擎校验字段、运算符和分页。列名也作为绑定参数传入，不拼接脚本输入。
@@ -21,12 +23,36 @@ export async function queryRows(
     sort = 'createdAt',
     desc = true,
     offset = 0,
-    limit = 50,
+    limit = Math.min(50, s.queryRows),
     select,
   } = c;
   const tests: Prisma.Sql[] = [];
+  const decimals = new Set(
+    s.meta.fields.filter((f) => f.type === 'decimal').map((f) => f.name),
+  );
   for (const [name, w] of Object.entries(where)) {
     const field = sql`(value -> ${name}::text)`;
+    if (decimals.has(name) && w != null) {
+      const expr = decimal(name);
+      if (typeof w === 'string') tests.push(sql`${expr}=${decimalKey(w)}`);
+      else
+        for (const [op, v] of Object.entries(w)) {
+          if (op === 'in') {
+            const keys = Array.isArray(v)
+              ? v.filter((x) => x != null).map(decimalKey)
+              : [];
+            tests.push(
+              sql`(${expr}=ANY(${keys}::text[]) OR (${Array.isArray(v) && v.includes(null)} AND ${field}='null'::jsonb))`,
+            );
+          } else
+            tests.push(
+              v == null
+                ? sql`FALSE`
+                : sql`${expr} ${operators[op]} ${decimalKey(v)}`,
+            );
+        }
+      continue;
+    }
     if (w === null || typeof w !== 'object' || Array.isArray(w)) {
       tests.push(sql`${field} = ${json(w)}`);
       continue;
@@ -64,7 +90,10 @@ export async function queryRows(
   }
   const direction = desc ? sql`DESC` : sql`ASC`;
   const column = sql`value -> ${sort}::text`;
-  const order = sql`ORDER BY NULLIF(${column},'null'::jsonb) ${direction} ${desc ? sql`NULLS LAST` : sql`NULLS FIRST`}, value->>'id' ${direction}`;
+  const sortKey = decimals.has(sort)
+    ? decimal(sort)
+    : sql`NULLIF(${column},'null'::jsonb)`;
+  const order = sql`ORDER BY ${sortKey} ${direction} ${desc ? sql`NULLS LAST` : sql`NULLS FIRST`}, value->>'id' ${direction}`;
   const projection = select
     ? sql`(SELECT COALESCE(jsonb_object_agg(key,element),'{}'::jsonb)
     FROM jsonb_each(value) AS p(key,element) WHERE key=ANY(${select}::text[]))`
@@ -81,7 +110,7 @@ export async function queryRows(
   };
 }
 
-// 普通写入只读取目标行、唯一键冲突和关联依赖。表级变更仍需检查全部现有值。
+// 普通写入只读取目标行、唯一键冲突和关联依赖。
 export async function loadDependencies(
   db: PrismaService,
   s: any,
@@ -106,8 +135,6 @@ export async function loadDependencies(
     c.op === 'insertMany' && Array.isArray(c.items)
       ? c.items
       : [c.op === 'restore' ? prior : c.data];
-  const full = ['clear', 'schema'].includes(c.op);
-  if (c.op === 'expire') tests.push(sql`expires <= ${new Date(now)}`);
   for (const f of fields) {
     if (f.type === 'relation' && c.op === 'delete')
       tests.push(sql`value->>${f.name}::text=${c.id}`);
@@ -115,7 +142,11 @@ export async function loadDependencies(
       const values = items
         .map((v) => v?.[f.name] ?? f.default)
         .filter((x) => x != null);
-      if (values.length)
+      if (values.length && f.type === 'decimal')
+        tests.push(
+          sql`${decimal(f.name)}=ANY(${values.map(decimalKey)}::text[])`,
+        );
+      else if (values.length)
         tests.push(
           sql`value->${f.name}::text IN (SELECT jsonb_array_elements(${json(values)}))`,
         );
@@ -135,8 +166,7 @@ export async function loadDependencies(
         loaded.add(value.id);
       }
   }
-  if (full || tests.length)
-    await fetchRows(full ? sql`TRUE` : join(tests, ' OR '));
+  if (tests.length) await fetchRows(join(tests, ' OR '));
   if (['update', 'increment', 'upsert', 'restore'].includes(c.op)) {
     for (const f of fields)
       if (f.type === 'relation') for (const r of s.rows) add(r[f.name]);
@@ -154,4 +184,86 @@ export async function loadDependencies(
     const refs = [...ids].filter((i) => !loaded.has(i) && !s.dirty.has(i));
     if (refs.length) await fetchRows(sql`id=ANY(${refs}::text[])`);
   }
+}
+
+// 结构调整逐页验证。跨页唯一值由数据库分组检查，关联和附件只取本页所需的 ID。
+export async function checkSchema(
+  db: PrismaService,
+  s: any,
+  c: any,
+  now: number,
+) {
+  const next = tableCommand(
+    { ...s, meta: { ...s.meta }, rows: [] },
+    c,
+    now,
+    randomUUID,
+  );
+  const tableId = s.meta.id;
+  const fields = c.meta.fields;
+  for (const f of fields.filter((f) => f.unique)) {
+    const key =
+      f.type === 'decimal' ? decimal(f.name) : sql`value->${f.name}::text`;
+    const duplicate = await db.$queryRaw<
+      any[]
+    >(sql`SELECT 1 FROM "DataRow" WHERE "tableId"=${tableId}
+ AND (expires IS NULL OR expires>${new Date(now)}) AND nullif(value->${f.name}::text,'null'::jsonb) IS NOT NULL
+ GROUP BY ${key} HAVING count(*)>1 LIMIT 1`);
+    if (duplicate.length) throw Error('唯一键冲突 ' + f.name);
+  }
+  let cursor: string | undefined;
+  for (;;) {
+    const part = await db.dataRow.findMany({
+      where: { tableId, ...(cursor ? { id: { gt: cursor } } : {}) },
+      orderBy: { id: 'asc' },
+      select: { id: true, value: true },
+      take: 64,
+    });
+    if (!part.length) break;
+    const ids = (type: string) => [
+      ...new Set<string>(
+        part.flatMap(({ value }) =>
+          fields
+            .filter((f) => f.type === type)
+            .map((f) => value[f.name])
+            .filter((v) => typeof v === 'string'),
+        ),
+      ),
+    ];
+    const refs = ids('relation'),
+      files = ids('file');
+    const related = refs.length
+      ? await db.dataRow.findMany({
+          where: {
+            tableId,
+            id: { in: refs },
+            OR: [{ expires: null }, { expires: { gt: new Date(now) } }],
+          },
+          select: { id: true },
+        })
+      : [];
+    const known = new Set(related.map((r) => r.id));
+    const attachments = files.length
+      ? await db.dataFile.findMany({
+          where: { tableId, id: { in: files } },
+          select: { id: true },
+        })
+      : [];
+    tableCommand(
+      {
+        ...s,
+        meta: { ...s.meta },
+        rows: part.map((r) => r.value),
+        files: attachments,
+        lookup: (id) => known.has(id),
+        uniqueChecked: true,
+      },
+      c,
+      now,
+      randomUUID,
+    );
+    cursor = part.at(-1)!.id;
+  }
+  Object.assign(s.meta, next);
+  return s.meta;
 }

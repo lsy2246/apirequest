@@ -42,6 +42,7 @@ const config = () => ({
 })
 function fixture(settings = config()) {
   const collection = makeCollection({
+    description: null,
     name: "Fixture",
     folders: [],
     headers: [],
@@ -110,9 +111,7 @@ beforeEach(() => {
 function mockSharedCaseVariable(observed?: string[][]) {
   const original = vi.mocked(executeRequestCase).getMockImplementation()!
   vi.mocked(executeRequestCase).mockImplementation(async (...args) => {
-    observed?.push(
-      args[5]?.environment?.selected?.map(({ key }) => key) ?? []
-    )
+    observed?.push(args[5]?.environment?.selected?.map(({ key }) => key) ?? [])
     const result = await original(...args)
     if (args[1].id !== "valid") return result
     const variable = (key: string) => ({

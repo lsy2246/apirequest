@@ -12,9 +12,7 @@ export const tupleToRecord = <
 >(
   tuples: [KeyType, ValueType][]
 ): Record<KeyType, ValueType> =>
-  tuples.length > 0
-    ? (Object.assign as any)(...tuples.map(([key, val]) => ({ [key]: val }))) // This is technically valid, but we have no way of telling TypeScript it is valid. Hence the assertion
-    : {}
+  Object.fromEntries(tuples) as Record<KeyType, ValueType>
 
 /**
  * Converts an array of key-value tuples (for e.g ["key", "value"]), into a record.

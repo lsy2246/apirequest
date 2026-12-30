@@ -20,17 +20,8 @@ export type Table = {
   order: number
   counts?: { rows: number; files: number }
 }
-export const types: Record<string, string> = {
-  text: "文本",
-  integer: "整数",
-  decimal: "精确小数",
-  boolean: "布尔",
-  time: "日期时间",
-  enum: "枚举",
-  json: "JSON",
-  file: "文件",
-  relation: "关联本表记录",
-}
+import { tableFieldTypes } from "@apirequest/data"
+export const types: Record<string, string> = tableFieldTypes
 export async function tablesAPI(cmd: Record<string, unknown>): Promise<any> {
   if (workbenchSchedulesAvailable()) return workbenchMcpAPI("tables", cmd)
   const { invoke } = await import("@tauri-apps/api/core")
@@ -72,25 +63,40 @@ export function saveFile(blob: Blob, name: string) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
-export function exportRows(rows: any[], table: Table, csv: boolean) {
-  const values = rows.map((row) =>
-    Object.fromEntries(table.fields.map((f) => [f.name, row[f.name] ?? null]))
-  )
-  const text = csv
-    ? Papa.unparse(
-        values.map((row) =>
-          Object.fromEntries(
-            Object.entries(row).map(([k, v]) => [
-              k,
-              v != null && typeof v === "object" ? JSON.stringify(v) : v,
-            ])
-          )
-        ),
-        { escapeFormulae: true }
+export function exportRows(table: Table, csv: boolean) {
+  const parts: BlobPart[] = csv ? [] : ["["]
+  let started = false
+  return {
+    append(rows: any[]) {
+      if (!rows.length) return
+      if (started) parts.push(csv ? "\r\n" : ",\n")
+      const values = rows.map((row) =>
+        Object.fromEntries(
+          table.fields.map((f) => [f.name, row[f.name] ?? null])
+        )
       )
-    : JSON.stringify(values, null, 2)
-  saveFile(
-    new Blob([text], { type: csv ? "text/csv" : "application/json" }),
-    table.code + (csv ? ".csv" : ".json")
-  )
+      const text = csv
+        ? Papa.unparse(
+            values.map((row) =>
+              Object.fromEntries(
+                Object.entries(row).map(([k, v]) => [
+                  k,
+                  v != null && typeof v === "object" ? JSON.stringify(v) : v,
+                ])
+              )
+            ),
+            { escapeFormulae: true, header: !started }
+          )
+        : JSON.stringify(values).slice(1, -1)
+      parts.push(new Blob([text]))
+      started = true
+    },
+    save() {
+      if (!csv) parts.push("]")
+      saveFile(
+        new Blob(parts, { type: csv ? "text/csv" : "application/json" }),
+        table.code + (csv ? ".csv" : ".json")
+      )
+    },
+  }
 }

@@ -8,6 +8,7 @@ import {
   resolveMockAction,
   scopedMockCookies,
 } from './mock-actions';
+import { MockRuleService } from './mock-rule.service';
 import { MockServerController } from './mock-server.controller';
 const rule = (change: any = {}) => ({
   id: 'advanced-rule',
@@ -212,7 +213,11 @@ describe('Advanced Mock capabilities', () => {
     const controller = new MockServerController(
       {} as any,
       {
+        runTableScript: MockRuleService.prototype.runTableScript.bind(new MockRuleService({
+          workbenchConfig:{findUnique:async()=>null}
+        } as any)),
         match: async (_id: string, input: any) => ({
+          hitKey:'advanced-rule',
           ...explainMock({ revision: 0, rules, hits: {} }, input).selection,
           options: {},
           trace: [],
@@ -334,7 +339,11 @@ describe('Advanced Mock capabilities', () => {
     const controller = new MockServerController(
       {} as any,
       {
+        runTableScript: MockRuleService.prototype.runTableScript.bind(new MockRuleService({
+          workbenchConfig:{findUnique:async()=>null}
+        } as any)),
         match: async (_id: string, input: any) => ({
+          hitKey:'advanced-rule',
           ...explainMock({ revision: 0, rules, hits: {} }, input).selection,
           options: {},
           trace: [],

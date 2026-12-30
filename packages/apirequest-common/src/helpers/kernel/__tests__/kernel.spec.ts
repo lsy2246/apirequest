@@ -6,14 +6,15 @@ import { RESTRequest } from "../rest/request"
 import { HoppRESTRequest } from "@apirequest/data"
 import { RunQueryOptions } from "~/services/gql-tab-connection.service"
 import { MediaType } from "@apirequest/kernel"
-import { HoppGQLRequest } from "@apirequest/data"
+import { getDefaultGQLRequest, HoppGQLRequest } from "@apirequest/data"
 import { EffectiveHoppRESTRequest } from "~/helpers/utils/EffectiveURL"
 import { RelayResponse } from "@apirequest/kernel"
 
 describe("GraphQL Response Transformation", () => {
   const baseOptions: RunQueryOptions = {
     url: "https://api.example.com/graphql",
-    headers: [],
+    inheritedHeaders: [],
+    request: getDefaultGQLRequest(),
     query: "",
     variables: "",
     operationName: "TestQuery",
@@ -135,7 +136,6 @@ describe("GraphQL Response Transformation", () => {
 
 describe("GraphQL Request Transformation", () => {
   const baseRequest: HoppGQLRequest = {
-    v: 10,
     name: "Test Query",
     url: "https://api.example.com/graphql",
     auth: { authType: "none", authActive: true },
@@ -237,7 +237,7 @@ describe("REST Response Transformation", () => {
     }
 
     const originalRequest: HoppRESTRequest = {
-      v: "15",
+      description: null,
       endpoint: "https://api.example.com",
       name: "Test Request",
       method: "GET",
@@ -245,7 +245,7 @@ describe("REST Response Transformation", () => {
       headers: [],
       preRequestScript: "",
       testScript: "",
-        body: { contentType: null, body: null },
+      body: { contentType: null, body: null },
       requestVariables: [],
       responses: {},
     }
@@ -272,7 +272,7 @@ describe("REST Response Transformation", () => {
     }
 
     const originalRequest: HoppRESTRequest = {
-      v: "15",
+      description: null,
       endpoint: "https://api.example.com",
       name: "Test Request",
       method: "GET",
@@ -280,7 +280,7 @@ describe("REST Response Transformation", () => {
       headers: [],
       preRequestScript: "",
       testScript: "",
-        body: { contentType: null, body: null },
+      body: { contentType: null, body: null },
       requestVariables: [],
       responses: {},
     }
@@ -300,7 +300,7 @@ describe("REST Response Transformation", () => {
 
 describe("REST Request Transformation", () => {
   const baseEffectiveRequest: EffectiveHoppRESTRequest = {
-    v: "15",
+    description: null,
     name: "Test Request",
     method: "GET",
     endpoint: "https://api.example.com",
@@ -339,7 +339,12 @@ describe("REST Request Transformation", () => {
         password: "testpass",
       },
       effectiveFinalHeaders: [
-        { key: "Authorization", value: "Bearer explicit", active: true, description: "" },
+        {
+          key: "Authorization",
+          value: "Bearer explicit",
+          active: true,
+          description: "",
+        },
       ],
     }
 

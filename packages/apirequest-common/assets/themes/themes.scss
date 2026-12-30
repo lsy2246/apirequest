@@ -1,69 +1,69 @@
-@import "./base-themes.scss";
-@import "./editor-themes.scss";
-@import "./accent-themes.scss";
-@import "./tippy-themes.scss";
+@use "./base-themes" as base;
+@use "./editor-themes" as editor;
+@use "./accent-themes" as accent;
+@use "./tippy-themes" as tippy;
 
 :root {
-  @include base-theme;
-  @include dark-theme;
-  @include green-theme;
-  @include dark-editor-theme;
-  @include dark-tippy-theme;
+  @include base.base-theme;
+  @include base.dark-theme;
+  @include accent.green-theme;
+  @include editor.dark-editor-theme;
+  @include tippy.dark-tippy-theme;
 }
 
 :root.light {
-  @include light-theme;
-  @include light-editor-theme;
-  @include light-tippy-theme;
+  @include base.light-theme;
+  @include editor.light-editor-theme;
+  @include tippy.light-tippy-theme;
   color-scheme: light;
 }
 
 :root.dark {
-  @include dark-theme;
-  @include dark-editor-theme;
-  @include dark-tippy-theme;
+  @include base.dark-theme;
+  @include editor.dark-editor-theme;
+  @include tippy.dark-tippy-theme;
   color-scheme: dark;
 }
 
 :root.black {
-  @include black-theme;
-  @include black-editor-theme;
-  @include black-tippy-theme;
+  @include base.black-theme;
+  @include editor.black-editor-theme;
+  @include tippy.black-tippy-theme;
   color-scheme: dark;
 }
 
 :root[data-accent="blue"] {
-  @include blue-theme;
+  @include accent.blue-theme;
 }
 
 :root[data-accent="green"] {
-  @include green-theme;
+  @include accent.green-theme;
 }
 
 :root[data-accent="teal"] {
-  @include teal-theme;
+  @include accent.teal-theme;
 }
 
 :root[data-accent="indigo"] {
-  @include indigo-theme;
+  @include accent.indigo-theme;
 }
 
 :root[data-accent="purple"] {
-  @include purple-theme;
+  @include accent.purple-theme;
 }
 
 :root[data-accent="orange"] {
-  @include orange-theme;
+  @include accent.orange-theme;
 }
 
 :root[data-accent="pink"] {
-  @include pink-theme;
+  @include accent.pink-theme;
 }
 
 :root[data-accent="red"] {
-  @include red-theme;
+  @include accent.red-theme;
 }
 
 :root[data-accent="yellow"] {
-  @include yellow-theme;
+  @include accent.yellow-theme;
 }

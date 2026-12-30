@@ -88,6 +88,7 @@ export type HoppTestRunnerDocument = {
    * The document type
    */
   type: "test-runner"
+  saveContext?: never
 
   /**
    * The test runner configuration
@@ -195,7 +196,8 @@ export type HoppTestRunnerDocument = {
   inheritedProperties?: HoppInheritedProperty
 }
 
-export type ExampleIntent = string | {action:"add"} | {action:"copy"|"remove"; key:string}
+export type ExampleIntent =
+  string | { action: "add" } | { action: "copy" | "remove"; key: string }
 
 export type HoppRequestDocument = {
   // 仅供标签恢复时判断服务端是否变更，不写入接口定义。
@@ -252,8 +254,7 @@ export type HoppRequestDocument = {
    * Options tab preference for the current tab's document
    */
   optionTabPreference?: RESTOptionTabs
-  requestModePreference?:
-    "debug" | "design" | "cases" | "load" | "settings"
+  requestModePreference?: "debug" | "design" | "cases" | "load" | "settings"
 
   /**
    * The inherited properties from the parent collection

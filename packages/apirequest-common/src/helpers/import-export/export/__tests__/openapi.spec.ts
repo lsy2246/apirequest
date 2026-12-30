@@ -3,13 +3,8 @@ import {
   makeRESTRequest,
   getDefaultRESTRequest,
   makeCollection,
-  makeHoppRESTResponseOriginalRequest,
   HoppCollection,
-  HoppRESTRequest,
-  HoppRESTRequestResponse,
 } from "@apirequest/data"
-import * as E from "fp-ts/Either"
-import { OpenAPI } from "openapi-types"
 import SwaggerParser from "@apidevtools/swagger-parser"
 import { hoppCollectionToOpenAPI, hoppCollectionsToOpenAPI } from "../openapi"
 
@@ -405,7 +400,7 @@ describe("hoppCollectionToOpenAPI", () => {
               body: [
                 {
                   key: "file",
-                  value: "",
+                  value: [],
                   active: true,
                   isFile: true,
                 },
@@ -1075,41 +1070,7 @@ describe("hoppCollectionToOpenAPI", () => {
       expect(pathParams[0].name).toBe("id")
     })
   })
-
-
 })
-
-// Round-trip audit: HoppCollection -> OpenAPI 3.1 -> HoppCollection.
-// Tests labelled `LOSSY` document a known and disclosed loss; tests without
-// that label assert exact preservation. New regressions surfaced by the
-// audit land here.
-
-const buildResponse = (
-  overrides: {
-    name?: string
-    code?: number
-    status?: string
-    headers?: Array<{ key: string; value: string }>
-    body?: string
-  } = {}
-): HoppRESTRequestResponse =>
-  ({
-    name: "Success",
-    code: 200,
-    status: "OK",
-    headers: [],
-    body: "",
-    ...overrides,
-    originalRequest: makeHoppRESTResponseOriginalRequest({
-      name: "Test",
-      method: "GET",
-      endpoint: "https://api.example.com/test",
-      params: [],
-      headers: [],
-      body: { contentType: null, body: null },
-      requestVariables: [],
-    }),
-  }) as HoppRESTRequestResponse
 
 const buildColl = (
   overrides: Partial<Parameters<typeof makeCollection>[0]> = {}
@@ -1144,20 +1105,6 @@ const buildReq = (
     description: null,
     ...overrides,
   } as Parameters<typeof makeRESTRequest>[0])
-
-// `HoppCollection["requests"]` is a union of REST and GQL; every fixture below
-// builds REST. These accessors narrow the union so tests can read REST-only
-// fields (`requestVariables`, `responses`, `method`) without per-call casts.
-const restRequestsOf = (c: HoppCollection | undefined): HoppRESTRequest[] =>
-  (c?.requests ?? []) as HoppRESTRequest[]
-
-const firstReq = (c: HoppCollection): HoppRESTRequest | undefined => {
-  const direct = restRequestsOf(c)[0]
-  if (direct) return direct
-  const inFolder = restRequestsOf(c.folders[0])[0]
-  if (inFolder) return inFolder
-  return restRequestsOf(c.folders[0]?.folders[0])[0]
-}
 
 // Validates the exported doc against the OpenAPI 3.1 spec via SwaggerParser.
 // Catches output that's structurally invalid even if our own importer is lenient.
@@ -1325,34 +1272,4 @@ describe("exported doc validates against OpenAPI 3.1 spec", () => {
     const cloned = JSON.parse(JSON.stringify(doc))
     await expect(SwaggerParser.validate(cloned)).resolves.not.toThrow()
   })
-})
-
-// Test fixtures intentionally use permissively-typed OpenAPI documents so we
-// can build minimal docs without satisfying every required field.
-type DocOverrides = {
-  paths: Record<string, unknown>
-  info?: { title?: string; description?: string; version?: string }
-  tags?: Array<{ name: string; description?: string }>
-  [extension: `x-${string}`]: unknown
-}
-
-const buildOpenAPIDoc = (overrides: DocOverrides): OpenAPI.Document =>
-  ({
-    openapi: "3.1.0",
-    info: { title: "Test", version: "1.0.0" },
-    ...overrides,
-  }) as unknown as OpenAPI.Document
-
-type OpStub = {
-  summary: string
-  operationId: string
-  tags: string[]
-  responses: Record<string, { description: string }>
-}
-
-const op = (tags: string[], summary: string): OpStub => ({
-  summary,
-  operationId: summary.replace(/\W+/g, "_"),
-  tags,
-  responses: { "200": { description: "ok" } },
 })

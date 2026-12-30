@@ -55,16 +55,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref } from "vue"
 
-import { useI18n } from "@composables/i18n";
-import { useDownloadResponse } from "@composables/lens-actions";
-import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse";
-import { defineActionHandler } from "~/helpers/actions";
-import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils";
-import { HoppRESTRequestResponse } from "@apirequest/data";
-import IconEraser from "~icons/lucide/eraser";
-import IconMore from "~icons/lucide/more-horizontal";
+import { useI18n } from "@composables/i18n"
+import { useDownloadResponse } from "@composables/lens-actions"
+import { HoppRESTResponse } from "~/helpers/types/HoppRESTResponse"
+import { defineActionHandler } from "~/helpers/actions"
+import { getPlatformSpecialKey as getSpecialKey } from "~/helpers/platformutils"
+import { HoppRESTRequestResponse } from "@apirequest/data"
+import IconEraser from "~icons/lucide/eraser"
+import IconMore from "~icons/lucide/more-horizontal"
 
 const t = useI18n()
 const responseMoreActionsTippy = ref<HTMLElement | null>(null)
@@ -78,7 +78,10 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: "update:response", val: HoppRESTRequestResponse | HoppRESTResponse): void
+  (
+    e: "update:response",
+    val: HoppRESTRequestResponse | HoppRESTResponse | null
+  ): void
 }>()
 
 const pdfsrc = computed(() =>

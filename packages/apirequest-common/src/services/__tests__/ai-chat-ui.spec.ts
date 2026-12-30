@@ -41,7 +41,9 @@ vi.mock("~/platform", () => ({
       getProbableUser: () => null,
       waitProbableLoginToConfirm: async () => {},
     },
-    backend: { getUserPublishedDocs: () => async () => ({ _tag: "Right", right: [] }) },
+    backend: {
+      getUserPublishedDocs: () => async () => ({ _tag: "Right", right: [] }),
+    },
     platformFeatureFlags: {},
   },
 }))
@@ -123,7 +125,6 @@ describe("AI assistant UI", () => {
   let app: App | null
   let el: HTMLElement
   let chat: AIChatService
-  let workspace: WorkspaceService
   let container: TestContainer
   /** Global actions the app's shortcuts fired. */
   let fired: string[]
@@ -131,7 +132,7 @@ describe("AI assistant UI", () => {
   const mount = async () => {
     container = new TestContainer()
     chat = container.bind(AIChatService)
-    workspace = container.bind(WorkspaceService)
+    container.bind(WorkspaceService)
     const Root = defineComponent({
       setup() {
         hookKeybindingsListener()
@@ -603,7 +604,6 @@ describe("AI assistant UI", () => {
   })
 
   describe("context", () => {
-
     /** The context a turn would send for `request` in the active tab. */
     const contextWith = async (
       request: Record<string, unknown>,
@@ -888,7 +888,9 @@ describe("default layout", () => {
 
   /** Whether the layout set the assistant up at all. */
   const mountsAssistant = async () => {
-    const setUp = vi.spyOn(Assistant, "setup").mockImplementation(() => () => h("div"))
+    const setUp = vi
+      .spyOn(Assistant, "setup")
+      .mockImplementation(() => () => h("div"))
     auth.user$ = new BehaviorSubject<unknown>(null)
     const router = createRouter({
       history: createMemoryHistory(),

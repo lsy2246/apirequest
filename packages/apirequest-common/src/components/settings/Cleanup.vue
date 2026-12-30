@@ -421,6 +421,8 @@
         <p v-if="message" role="alert" class="text-red-500">{{ message }}</p>
       </div>
     </Drawer>
+    <p class="mt-2 text-secondaryLight">上述自动清理和规则试算会跳过最近 5 分钟的 Mock 数据及最近 1 小时的其他数据。手动全部清理不受此时间保护。</p>
+    <TableCleanup />
   </section>
 </template>
 
@@ -457,6 +459,7 @@ import { useI18n } from "~/composables/i18n"
 import { workbenchSchedulesAvailable } from "~/helpers/workbench-mcp"
 import WorkbenchSelect from "../workbench/Select.vue"
 import Drawer from "./Drawer.vue"
+import TableCleanup from "./TableCleanup.vue"
 import HistoryContent from "./HistoryContent.vue"
 import HistoryExclusions from "../history/Exclusions.vue"
 import {

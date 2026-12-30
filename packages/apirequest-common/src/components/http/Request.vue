@@ -68,7 +68,6 @@
         />
       </div>
     </div>
-    <DataPicker mode="request" @insert="insertData"/>
     <div v-if="!design" class="mt-2 flex sm:mt-0">
       <HoppButtonPrimary
         id="send"
@@ -107,7 +106,6 @@
 </template>
 
 <script setup lang="ts">
-import DataPicker from "~/components/workbench/DataPicker.vue"
 import { requestForSave } from "~/helpers/tab/request-inheritance"
 import { InitializationService } from "~/services/initialization.service"
 import { useI18n } from "@composables/i18n";
@@ -164,18 +162,6 @@ const props = defineProps<{
 }>()
 const emit = defineEmits(["update:modelValue"])
 const tab = useVModel(props, "modelValue", emit)
-function insertData(value:string,target:string,key:string){
-  const request=activeRequest.value
-  if(target==="url")endpointInput.value+=value
-  else if(target==="param"||target==="header"){
-    const list=target==="param"?request.params:request.headers
-    list.push({key,value,active:true,description:""})
-  }else if(target==="body"){
-    if(request.body.contentType===null)request.body={contentType:"text/plain",body:value}
-    else if("body" in request.body&&typeof request.body.body==="string")request.body.body+=value
-    else throw Error("请先选择文本或 JSON 正文")
-  }
-}
 const activeRequest = computed(() => editingRequest(tab.value.document))
 const design = computed(() => tab.value.document.requestModePreference === "design")
 const formatURL = (request: HoppRESTRequest) => formatRequestQuery(request)

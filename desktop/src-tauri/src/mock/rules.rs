@@ -416,7 +416,7 @@ impl MockService {
                 result["selection"]["step"] = advanced::preview_step(
                     &result["selection"]["step"],
                     &request,
-                    &result["selection"]["params"],
+                    &result["selection"]["params"],crate::tables::mock_memory(&self.workspace)?,
                 )?;
             }
             return Ok(result);
@@ -551,7 +551,7 @@ impl MockService {
                 result["selection"]["step"] = advanced::preview_step(
                     &result["selection"]["step"],
                     &request,
-                    &result["selection"]["params"],
+                    &result["selection"]["params"],crate::tables::mock_memory(&self.workspace)?,
                 )?
             }
             return Ok(result);

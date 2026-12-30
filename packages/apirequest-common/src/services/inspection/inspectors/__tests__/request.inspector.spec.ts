@@ -4,13 +4,28 @@ import { RequestInspectorService } from "../request.inspector"
 import { InspectionService } from "../../index"
 import { getDefaultRESTRequest } from "~/helpers/rest/default"
 import { getDefaultGQLRequest } from "@apirequest/data"
-import { ref } from "vue"
-import { KernelInterceptorService } from "~/services/kernel-interceptor.service"
+import { computed, ref } from "vue"
+import {
+  KernelInterceptorService,
+  type KernelInterceptor,
+} from "~/services/kernel-interceptor.service"
 
 vi.mock("~/modules/i18n", () => ({
   __esModule: true,
   getI18n: () => (x: string) => x,
 }))
+
+function currentInterceptor({
+  capabilities,
+}: Pick<KernelInterceptor, "capabilities">) {
+  return computed<KernelInterceptor>(() => ({
+    id: "test",
+    name: () => "Test",
+    selectable: { type: "selectable" },
+    capabilities,
+    execute: vi.fn(),
+  }))
+}
 
 describe("RequestInspectorService", () => {
   it("registers with the inspection service upon initialization", () => {
@@ -33,7 +48,7 @@ describe("RequestInspectorService", () => {
       const container = new TestContainer()
 
       container.bindMock(KernelInterceptorService, {
-        current: ref({
+        current: currentInterceptor({
           capabilities: {
             auth: new Set(),
             content: new Set(),
@@ -77,7 +92,7 @@ describe("RequestInspectorService", () => {
       const container = new TestContainer()
 
       container.bindMock(KernelInterceptorService, {
-        current: ref({
+        current: currentInterceptor({
           capabilities: {
             auth: new Set(),
             content: new Set(),
@@ -113,19 +128,31 @@ describe("RequestInspectorService", () => {
     it("ignores disabled Cookie headers and unrelated header names", () => {
       const container = new TestContainer()
       container.bindMock(KernelInterceptorService, {
-        current: ref({ capabilities: {
-          auth: new Set(), content: new Set(), advanced: new Set(),
-        } }),
+        current: currentInterceptor({
+          capabilities: {
+            auth: new Set(),
+            content: new Set(),
+            advanced: new Set(),
+          },
+        }),
       })
       const inspector = container.bind(RequestInspectorService)
       const headers = [
         { key: "Cookie", value: "sid=old", active: false, description: "" },
         { key: "X-Cookie-Note", value: "note", active: true, description: "" },
       ]
-      const rest = inspector.getInspections(ref({ ...getDefaultRESTRequest(), headers }))
-      const gql = inspector.getInspections(ref({ ...getDefaultGQLRequest(), headers }))
-      expect(rest.value.some((result) => result.id === "cookie-header")).toBe(false)
-      expect(gql.value.some((result) => result.id === "cookie-header")).toBe(false)
+      const rest = inspector.getInspections(
+        ref({ ...getDefaultRESTRequest(), headers })
+      )
+      const gql = inspector.getInspections(
+        ref({ ...getDefaultGQLRequest(), headers })
+      )
+      expect(rest.value.some((result) => result.id === "cookie-header")).toBe(
+        false
+      )
+      expect(gql.value.some((result) => result.id === "cookie-header")).toBe(
+        false
+      )
     })
   })
 
@@ -134,7 +161,7 @@ describe("RequestInspectorService", () => {
       const container = new TestContainer()
 
       container.bindMock(KernelInterceptorService, {
-        current: ref({
+        current: currentInterceptor({
           capabilities: {
             auth: new Set(),
             content: new Set(),
@@ -167,7 +194,7 @@ describe("RequestInspectorService", () => {
       const container = new TestContainer()
 
       container.bindMock(KernelInterceptorService, {
-        current: ref({
+        current: currentInterceptor({
           capabilities: {
             auth: new Set(),
             content: new Set(),
@@ -198,7 +225,7 @@ describe("RequestInspectorService", () => {
       const container = new TestContainer()
 
       container.bindMock(KernelInterceptorService, {
-        current: ref({
+        current: currentInterceptor({
           capabilities: {
             auth: new Set(),
             content: new Set(),
@@ -211,7 +238,7 @@ describe("RequestInspectorService", () => {
 
       const req = ref({
         ...getDefaultRESTRequest(),
-        body: { contentType: "application/octet-stream", body: null },
+        body: { contentType: "application/octet-stream" as const, body: null },
       })
 
       const result = requestInspector.getInspections(req)
@@ -231,7 +258,7 @@ describe("RequestInspectorService", () => {
       const container = new TestContainer()
 
       container.bindMock(KernelInterceptorService, {
-        current: ref({
+        current: currentInterceptor({
           capabilities: {
             auth: new Set(),
             content: new Set(["binary"]),
@@ -244,7 +271,7 @@ describe("RequestInspectorService", () => {
 
       const req = ref({
         ...getDefaultRESTRequest(),
-        body: { contentType: "application/octet-stream", body: null },
+        body: { contentType: "application/octet-stream" as const, body: null },
       })
 
       const result = requestInspector.getInspections(req)
@@ -263,7 +290,7 @@ describe("RequestInspectorService", () => {
         const container = new TestContainer()
 
         container.bindMock(KernelInterceptorService, {
-          current: ref({
+          current: currentInterceptor({
             capabilities: {
               auth: new Set(),
               content: new Set(),
@@ -294,7 +321,7 @@ describe("RequestInspectorService", () => {
         const container = new TestContainer()
 
         container.bindMock(KernelInterceptorService, {
-          current: ref({
+          current: currentInterceptor({
             capabilities: {
               auth: new Set(),
               content: new Set(),
@@ -321,7 +348,7 @@ describe("RequestInspectorService", () => {
         const container = new TestContainer()
 
         container.bindMock(KernelInterceptorService, {
-          current: ref({
+          current: currentInterceptor({
             capabilities: {
               auth: new Set(),
               content: new Set(),
@@ -350,7 +377,7 @@ describe("RequestInspectorService", () => {
         const container = new TestContainer()
 
         container.bindMock(KernelInterceptorService, {
-          current: ref({
+          current: currentInterceptor({
             capabilities: {
               auth: new Set(),
               content: new Set(),
@@ -364,7 +391,14 @@ describe("RequestInspectorService", () => {
         const req = ref({
           ...getDefaultGQLRequest(),
           url: "https://example.com/graphql",
-          headers: [{ key: "Cookie", value: "session=abc", active: true }],
+          headers: [
+            {
+              key: "Cookie",
+              value: "session=abc",
+              active: true,
+              description: "",
+            },
+          ],
         })
 
         const result = requestInspector.getInspections(req)
@@ -387,7 +421,7 @@ describe("RequestInspectorService", () => {
         const container = new TestContainer()
 
         container.bindMock(KernelInterceptorService, {
-          current: ref({
+          current: currentInterceptor({
             capabilities: {
               auth: new Set(),
               content: new Set(),
@@ -401,7 +435,14 @@ describe("RequestInspectorService", () => {
         const req = ref({
           ...getDefaultGQLRequest(),
           url: "https://example.com/graphql",
-          headers: [{ key: "Cookie", value: "session=abc", active: true }],
+          headers: [
+            {
+              key: "Cookie",
+              value: "session=abc",
+              active: true,
+              description: "",
+            },
+          ],
         })
 
         const result = requestInspector.getInspections(req)
@@ -416,7 +457,7 @@ describe("RequestInspectorService", () => {
       const container = new TestContainer()
 
       container.bindMock(KernelInterceptorService, {
-        current: ref({
+        current: currentInterceptor({
           capabilities: {
             auth: new Set(),
             content: new Set(),

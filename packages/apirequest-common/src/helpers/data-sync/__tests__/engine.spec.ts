@@ -96,7 +96,13 @@ describe("selective bidirectional synchronization", () => {
     mocks.read.mockResolvedValue({ text: null, version: null })
     const preview = await prepareSync(syncState.value)
     await commitSync(syncState.value, preview)
-    expect(mocks.snapshot).toHaveBeenCalledWith(false, true, false, ["environments"])
+    expect(mocks.snapshot).toHaveBeenCalledWith(
+      false,
+      true,
+      false,
+      ["environments"],
+      undefined
+    )
     expect(
       (await decodePackage(mocks.write.mock.calls[0][1])).entries
     ).toHaveLength(1)
@@ -181,4 +187,35 @@ describe("selective bidirectional synchronization", () => {
       "cloud"
     )
   })
+})
+
+it("结构同步不导入或抹去未勾选的云端记录与附件", async () => {
+  const config = state()
+  config.selected = ["tables"]
+  const local: Entry = {
+    ...entry("table:orders"),
+    kind: "table",
+    name: "订单",
+    data: { meta: { name: "订单", code: "orders", fields: [] } },
+  }
+  const remote = {
+    ...local,
+    name: "原始名称",
+    data: {
+      ...local.data,
+      rows: [{ id: "r" }],
+      files: [{ id: "f", base64: "YQ==" }],
+    },
+  }
+  mocks.snapshot.mockResolvedValue([local])
+  mocks.read.mockResolvedValue({
+    text: JSON.stringify(makePackage([remote])),
+    version: '"1"',
+  })
+  const preview = await prepareSync(config)
+  expect(preview.rows[0].remote?.data).not.toHaveProperty("rows")
+  preview.rows[0].choice = "local"
+  await commitSync(config, preview)
+  const written = await decodePackage(mocks.write.mock.calls[0][1])
+  expect(written.entries[0]).toEqual({ ...remote, name: "订单" })
 })

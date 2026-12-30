@@ -1,7 +1,13 @@
-import { Ref } from "vue";
-import { settingsStore, SettingsDef } from "~/newstore/settings";
-import { pluck, distinctUntilChanged } from "rxjs/operators";
-import { useStream, useStreamStatic } from "./stream";
+import { Ref } from "vue"
+import type { KeysMatching } from "~/types/ts-utils"
+import {
+  applySetting,
+  applyNestedSetting,
+  settingsStore,
+  SettingsDef,
+} from "~/newstore/settings"
+import { pluck, distinctUntilChanged } from "rxjs/operators"
+import { useStream, useStreamStatic } from "./stream"
 
 export function useSetting<K extends keyof SettingsDef>(
   settingKey: K
@@ -10,21 +16,13 @@ export function useSetting<K extends keyof SettingsDef>(
     settingsStore.subject$.pipe(pluck(settingKey), distinctUntilChanged()),
     settingsStore.value[settingKey],
     (value: SettingsDef[K]) => {
-      settingsStore.dispatch({
-        dispatcher: "applySetting",
-        payload: {
-          // @ts-expect-error TS is not able to understand the type semantics here
-          settingKey,
-          // @ts-expect-error TS is not able to understand the type semantics here
-          value,
-        },
-      })
+      applySetting(settingKey, value)
     }
   )
 }
 
 export function useNestedSetting<
-  K extends keyof SettingsDef,
+  K extends KeysMatching<SettingsDef, Record<string, unknown>>,
   P extends keyof SettingsDef[K],
 >(settingKey: K, property: P): Ref<SettingsDef[K][P]> {
   return useStream(
@@ -35,17 +33,7 @@ export function useNestedSetting<
     ),
     settingsStore.value[settingKey][property],
     (value: SettingsDef[K][P]) => {
-      settingsStore.dispatch({
-        dispatcher: "applyNestedSetting",
-        payload: {
-          // @ts-expect-error TS is not able to understand the type semantics here
-          settingKey,
-          // @ts-expect-error TS is not able to understand the type semantics here
-          property,
-          // @ts-expect-error TS is not able to understand the type semantics here
-          value,
-        },
-      })
+      applyNestedSetting(settingKey, property, value)
     }
   )
 }
@@ -61,15 +49,7 @@ export function useSettingStatic<K extends keyof SettingsDef>(
     settingsStore.subject$.pipe(pluck(settingKey), distinctUntilChanged()),
     settingsStore.value[settingKey],
     (value: SettingsDef[K]) => {
-      settingsStore.dispatch({
-        dispatcher: "applySetting",
-        payload: {
-          // @ts-expect-error TS is not able to understand the type semantics here
-          settingKey,
-          // @ts-expect-error TS is not able to understand the type semantics here
-          value,
-        },
-      })
+      applySetting(settingKey, value)
     }
   )
 }

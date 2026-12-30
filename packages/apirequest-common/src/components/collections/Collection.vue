@@ -81,7 +81,9 @@
           v-else-if="props.data?.id && remoteFolderErrors.has(props.data.id)"
           type="button"
           class="pr-2 text-tiny text-red-400"
-          @click.stop="void retryRemoteFolder(props.data.id).catch(console.error)"
+          @click.stop="
+            void retryRemoteFolder(props.data.id).catch(console.error)
+          "
         >
           重试
         </button>
@@ -214,8 +216,8 @@
                   />
                   <HoppSmartItem
                     v-if="isDocumentationVisible"
-                    data-testid="collection-open-documentation"
                     ref="documentationAction"
+                    data-testid="collection-open-documentation"
                     :icon="IconBook"
                     :label="t('documentation.title')"
                     :shortcut="['I']"
@@ -383,16 +385,16 @@ type FolderType = "collection" | "folder"
 const t = useI18n()
 const props = withDefaults(
   defineProps<{
-    id: string
+    id?: string
     parentID?: string | null
     data: HoppCollection
     /**
      * Collection component can be used for both collections and folders.
      * folderType is used to determine which one it is.
      */
-    collectionsType: CollectionType
-    folderType: FolderType
-    isOpen: boolean
+    collectionsType?: CollectionType
+    folderType?: FolderType
+    isOpen?: boolean
     isSelected?: boolean | null
     exportLoading?: boolean
     hasNoTeamAccess?: boolean
@@ -446,19 +448,19 @@ const emit = defineEmits<{
   ): void
 }>()
 const tippyActions = ref<HTMLDivElement | null>(null)
-const requestAction = ref<HTMLButtonElement | null>(null)
-const gqlRequestAction = ref<HTMLButtonElement | null>(null)
-const folderAction = ref<HTMLButtonElement | null>(null)
-const edit = ref<HTMLButtonElement | null>(null)
-const duplicateAction = ref<HTMLButtonElement | null>(null)
-const deleteAction = ref<HTMLButtonElement | null>(null)
-const exportAction = ref<HTMLButtonElement | null>(null)
+const requestAction = ref<{ $el: HTMLElement } | null>(null)
+const gqlRequestAction = ref<{ $el: HTMLElement } | null>(null)
+const folderAction = ref<{ $el: HTMLElement } | null>(null)
+const edit = ref<{ $el: HTMLElement } | null>(null)
+const duplicateAction = ref<{ $el: HTMLElement } | null>(null)
+const deleteAction = ref<{ $el: HTMLElement } | null>(null)
+const exportAction = ref<{ $el: HTMLElement } | null>(null)
 const { menuOpen, options, openMenu, closeMenu, toggleMenu } =
   useCollectionRowMenu()
-const propertiesAction = ref<HTMLButtonElement | null>(null)
-const runCollectionAction = ref<HTMLButtonElement | null>(null)
-const sortAction = ref<HTMLButtonElement | null>(null)
-const documentationAction = ref<HTMLButtonElement | null>(null)
+const propertiesAction = ref<{ $el: HTMLElement } | null>(null)
+const runCollectionAction = ref<{ $el: HTMLElement } | null>(null)
+const sortAction = ref<{ $el: HTMLElement } | null>(null)
+const documentationAction = ref<{ $el: HTMLElement } | null>(null)
 const { isDocumentationVisible } = useDocumentationVisibility()
 const { isGqlWorkspaceEnabled } = useGqlWorkspaceVisibility()
 const unloaded = computed(
@@ -529,9 +531,7 @@ const collectionIcon = computed(() => {
   return IconFolder
 })
 const collectionName = computed(() => {
-  if ((props.data as HoppCollection).name)
-    return (props.data as HoppCollection).name
-  return (props.data as HoppCollection).title
+  return props.data.name
 })
 watch(
   () => [props.exportLoading, props.duplicateCollectionLoading],

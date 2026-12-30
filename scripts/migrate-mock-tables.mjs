@@ -4,7 +4,7 @@ import { Script } from "node:vm"
 import { createRequire } from "node:module"
 import { writeFile } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
-import { tableCommand } from "../packages/apirequest-data/src/table-engine.js"
+import { tableCommand } from "../packages/apirequest-data/src/tables/engine.js"
 
 const marker =
   /^\/\/[ \t]*@mock-state(?:[ \t]+([a-zA-Z0-9_-]{1,48}))?[ \t]*(?:\r?\n|$)/
@@ -86,7 +86,16 @@ export function plan(server, runtime = []) {
     for (const step of rule.steps) {
       const src = step.script?.code
       const match = step.action === "script" && marker.exec(src)
-      if (!match) continue
+      if (!match) {
+        if (step.action === "script" && /^\s*\/\/[ \t]*@mock-state\b/.test(src))
+          throw Error(
+            "无法转换 Mock 状态标记，请检查服务 " +
+              server.id +
+              " 规则 " +
+              rule.id
+          )
+        continue
+      }
       const key = match[1] ? "@shared:" + match[1] : rule.id
       const resource = /^(video|material)-/.test(match[1])
       const notices = match[1] === "feishu-notices"
@@ -154,8 +163,6 @@ export function plan(server, runtime = []) {
       tableCommand(state, { op: "insert", data }, now, randomUUID, "migration")
     }
     t.rows = state.rows
-    if (Buffer.byteLength(JSON.stringify(t)) > 16 * 1024 * 1024)
-      throw Error("迁移数据超过表容量")
   }
   if (scripts) config.revision++
   return { config, scripts, tables: [...tables.values()] }
@@ -179,6 +186,11 @@ async function main() {
     await client.query(
       apply ? "BEGIN" : "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
     )
+    const hasTables = (
+      await client.query(
+        `SELECT to_regclass('"DataTable"') IS NOT NULL AS present`
+      )
+    ).rows[0].present
     const servers = (
       await client.query(
         'SELECT id,name,"ruleSet","configVersion" FROM "MockServer" WHERE "workspaceID"=$1 AND "deletedAt" IS NULL AND "ruleSet" IS NOT NULL ORDER BY id' +
@@ -198,9 +210,15 @@ async function main() {
       ).rows
       const migration = plan(server, old)
       if (!migration.scripts) continue
-      if (!skipBackup) backup.push({ server, old, tableIds: migration.tables.map((t) => t.id) })
+      if (!skipBackup)
+        backup.push({
+          server,
+          old,
+          tableIds: migration.tables.map((t) => t.id),
+        })
       updates.push({ server, ...migration })
       console.log({
+        server: server.id,
         scripts: migration.scripts,
         old: old.length,
         tables: migration.tables.length,
@@ -211,12 +229,35 @@ async function main() {
       await client.query("ROLLBACK")
       return
     }
-    if (!skipBackup) await writeFile(process.argv[3], JSON.stringify(backup), {
-      mode: 0o600,
-      flag: "wx",
-      flush: true,
-    })
+    if (!skipBackup)
+      await writeFile(process.argv[3], JSON.stringify(backup), {
+        mode: 0o600,
+        flag: "wx",
+        flush: true,
+      })
     for (const { server, config, tables } of updates) {
+      // 已发布版本可能尚未创建 DataTable。暂存转换结果，在新版数据库迁移中原子安装。
+      if (!hasTables) {
+        const result = await client.query(
+          `INSERT INTO "WorkbenchConfig" (id,"ownerUid",kind,value,"updatedOn")
+          VALUES ($1,$2,'mock-table-upgrade',$3,now()) ON CONFLICT (id) DO UPDATE SET
+          value=excluded.value,"updatedOn"=now() WHERE "WorkbenchConfig".kind='mock-table-upgrade'
+          AND "WorkbenchConfig"."ownerUid"=excluded."ownerUid"`,
+          [
+            "mock-table-upgrade:" + server.id,
+            process.env.WORKSPACE_UID,
+            JSON.stringify({
+              id: server.id,
+              version: server.configVersion,
+              config,
+              tables,
+            }),
+          ]
+        )
+        if (!result.rowCount) throw Error("升级暂存记录冲突")
+        console.log("已暂存，保持停写并执行 prisma migrate deploy", server.id)
+        continue
+      }
       for (const t of tables) {
         await client.query(
           'INSERT INTO "DataTable"(id,owner,code,meta) VALUES($1,$2,$3,$4)',

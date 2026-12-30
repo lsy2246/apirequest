@@ -1,4 +1,4 @@
-import {scriptTables} from './data-tables';
+import {scriptTables} from '../data-tables/service';
 import {tablePort} from '../mock-server/table-bridge';
 import { automationSelection } from './automation-selection';
 import { lockSelections } from './automation-deletion';

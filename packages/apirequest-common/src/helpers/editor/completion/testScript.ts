@@ -1,7 +1,7 @@
-import { Completer, CompletionEntry } from ".";
-import { getTestScriptCompletions } from "~/helpers/tern";
+import { Completer, CompletionEntry } from "."
 
 export const completer: Completer = async (text, completePos) => {
+  const { getTestScriptCompletions } = await import("~/helpers/tern")
   const results = await getTestScriptCompletions(
     text,
     completePos.line,

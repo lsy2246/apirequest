@@ -5,6 +5,7 @@ export const createBaseRequest = (
   overrides: Partial<Parameters<typeof makeRESTRequest>[0]> = {}
 ) => {
   const baseRequest: Parameters<typeof makeRESTRequest>[0] = {
+    description: null,
     method: "GET",
     endpoint: "https://api.example.com/data",
     name: "Test Request",

@@ -1,6 +1,6 @@
 import { v4 as uuidV4 } from "uuid"
 import { scheduleDeadline } from "./case-execution"
-import { capacityDefaults } from "./service-capacity"
+import { capacityDefaults, workbenchLimit } from "./service-capacity"
 export type LoadTestConfig = {
   mode: "requests" | "duration"
   concurrency: number
@@ -61,10 +61,17 @@ export const LOAD_TEST_LIMITS = {
 }
 
 export function setLoadTestLimits(values: Partial<typeof LOAD_TEST_LIMITS>) {
-  for (const key of Object.keys(LOAD_TEST_LIMITS) as (keyof typeof LOAD_TEST_LIMITS)[]) {
+  for (const key of Object.keys(
+    LOAD_TEST_LIMITS
+  ) as (keyof typeof LOAD_TEST_LIMITS)[]) {
     const value = values[key]
-    const optional = key === "attempts" || key === "requests" || key === "durationSeconds"
-    if (value !== undefined && Number.isSafeInteger(value) && (value > 0 || (optional && value === 0)))
+    const optional =
+      key === "attempts" || key === "requests" || key === "durationSeconds"
+    if (
+      value !== undefined &&
+      Number.isSafeInteger(value) &&
+      (value > 0 || (optional && value === 0))
+    )
       LOAD_TEST_LIMITS[key] = value
   }
 }
@@ -81,7 +88,8 @@ export function validateLoadTestConfig(config: LoadTestConfig) {
     if (
       !Number.isSafeInteger(config[key]) ||
       config[key] < 1 ||
-      (key === "durationSeconds" && !Number.isSafeInteger(config[key] * 1000)) ||
+      (key === "durationSeconds" &&
+        !Number.isSafeInteger(config[key] * 1000)) ||
       (LOAD_TEST_LIMITS[key] > 0 && config[key] > LOAD_TEST_LIMITS[key])
     )
       throw new Error(`Invalid load test ${key}`)
@@ -244,7 +252,8 @@ export class LoadTestRunner {
       report.state =
         this.stopping && !this.deadlineReached
           ? "stopped"
-          : report.attempted >= maxAttempts && (config.mode !== "requests" || report.attempted < config.requests)
+          : report.attempted >= maxAttempts &&
+              (config.mode !== "requests" || report.attempted < config.requests)
             ? "limit"
             : "completed"
     } finally {
@@ -319,7 +328,11 @@ export class LoadTestRunner {
           (error) => {
             if (error instanceof LoadTestServiceLimitError)
               finish({ type: "service-limit", status: error.status })
-            else finish({ type: error instanceof LoadTestTimeoutError ? "timeout" : "error" })
+            else
+              finish({
+                type:
+                  error instanceof LoadTestTimeoutError ? "timeout" : "error",
+              })
           }
         )
       } catch {
@@ -330,27 +343,55 @@ export class LoadTestRunner {
 }
 
 // 压测只从已确认的 JSON 正文快照取值，不能通过表数据改变目标网址或认证头。
-export type LoadTableSample = { bodies:string[]; mode:"sequence"|"shuffle"|"partition"; part:number; parts:number }
-export function freezeLoadBodies(input:LoadTableSample){
-  if(!Array.isArray(input?.bodies)||!input.bodies.length||input.bodies.length>500||
-    !["sequence","shuffle","partition"].includes(input.mode)||
-    input.bodies.some(v=>typeof v!=="string")||input.bodies.reduce((n,v)=>n+v.length,0)>1048576)throw Error("压测快照需要 1 到 500 条 JSON 正文，合计不超过 1 MiB")
-  const {part,parts,mode}=input
-  if(!Number.isInteger(part)||!Number.isInteger(parts)||part<1||part>parts||parts>input.bodies.length)throw Error("压测分片超出范围")
-  const bodies=input.bodies.filter((_,i)=>mode!=="partition"||i%parts===part-1)
-  const encoder=new TextEncoder()
-  if(bodies.reduce((n,b)=>n+encoder.encode(b).length,0)>1048576)throw Error("压测正文快照超过 1 MiB")
-  for(const body of bodies)JSON.parse(body)
-  let index=0
-  return ()=>{
-    if(index===0&&mode==="shuffle"){
-      for(let i=bodies.length-1;i>0;i--){
-        const j=Math.floor(Math.random()*(i+1))
-        const tmp=bodies[i];bodies[i]=bodies[j];bodies[j]=tmp
+export type LoadTableSample = {
+  bodies: string[]
+  mode: "sequence" | "shuffle" | "partition"
+  part: number
+  parts: number
+}
+export function freezeLoadBodies(input: LoadTableSample) {
+  const rows = workbenchLimit("loadSampleRows")
+  const mib = workbenchLimit("loadSampleMiB")
+  if (
+    !Array.isArray(input?.bodies) ||
+    !input.bodies.length ||
+    input.bodies.length > rows ||
+    !["sequence", "shuffle", "partition"].includes(input.mode) ||
+    input.bodies.some((v) => typeof v !== "string")
+  )
+    throw Error("压测快照需要 1 到 " + rows + " 条 JSON 正文")
+  const { part, parts, mode } = input
+  if (
+    !Number.isInteger(part) ||
+    !Number.isInteger(parts) ||
+    part < 1 ||
+    part > parts ||
+    parts > input.bodies.length
+  )
+    throw Error("压测分片超出范围")
+  const encoder = new TextEncoder()
+  let size = 0
+  for (const b of input.bodies) {
+    size += encoder.encode(b).length
+    if (size > mib * 1048576)
+      throw Error("全部压测正文快照合计不能超过 " + mib + " MiB")
+  }
+  const bodies = input.bodies.filter(
+    (_, i) => mode !== "partition" || i % parts === part - 1
+  )
+  for (const body of bodies) JSON.parse(body)
+  let index = 0
+  return () => {
+    if (index === 0 && mode === "shuffle") {
+      for (let i = bodies.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        const tmp = bodies[i]
+        bodies[i] = bodies[j]
+        bodies[j] = tmp
       }
     }
-    const body=bodies[index]
-    index=(index+1)%bodies.length
+    const body = bodies[index]
+    index = (index + 1) % bodies.length
     return body
   }
 }

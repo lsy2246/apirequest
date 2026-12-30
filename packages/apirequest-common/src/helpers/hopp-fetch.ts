@@ -50,14 +50,17 @@ export const createHoppFetchHook = (
     ).finally(() => signal?.removeEventListener("abort", cancel))
 
     if (E.isLeft(result)) {
-      const error = result.left
+      const error: unknown = result.left
 
       const errorMessage =
         typeof error === "string"
           ? error
           : typeof error === "object" &&
               error !== null &&
-              "humanMessage" in error
+              "humanMessage" in error &&
+              typeof error.humanMessage === "object" &&
+              error.humanMessage !== null &&
+              "heading" in error.humanMessage
             ? typeof error.humanMessage.heading === "function"
               ? error.humanMessage.heading(() => "Unknown error")
               : "Unknown error"

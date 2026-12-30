@@ -28,10 +28,9 @@
     <div v-if="modelValue" class="item">
       <Attachment />
       <span :title="fileName">{{ fileName }}</span>
-      <small
-        v-if="typeof modelValue !== 'string' && !Array.isArray(modelValue)"
-        >{{ size(modelValue.size) }}</small
-      >
+      <small v-if="typeof modelValue !== 'string'">{{
+        size(modelValue.size)
+      }}</small>
       <button
         type="button"
         :disabled="busy"
@@ -50,7 +49,7 @@ import { ref, computed } from "vue"
 import Upload from "~icons/lucide/upload"
 import Attachment from "~icons/lucide/paperclip"
 import X from "~icons/lucide/x"
-type AttachmentValue = File | string | null | string[]
+type AttachmentValue = File | string | null
 const props = defineProps<{
   modelValue: AttachmentValue
   name: string
@@ -68,11 +67,8 @@ const input = ref<HTMLInputElement>(),
 const fileName = computed(() => {
   const file = props.modelValue
   if (!file) return ""
-  if (typeof file !== "string" && !Array.isArray(file)) return file.name
-  // 旧记录可能引用多个文件，整组保留，只有显式替换或移除时才改变引用。
-  return (Array.isArray(file) ? file : [file])
-    .map((id) => props.files.find((v) => v.id === id)?.name ?? "已保存的附件")
-    .join("、")
+  if (typeof file !== "string") return file.name
+  return props.files.find((v) => v.id === file)?.name ?? "已保存的附件"
 })
 const size = (n: number) =>
   n < 1024
@@ -89,6 +85,10 @@ function add(files: File[]) {
   if (!files.length || props.busy) return
   if (files.length > 1) {
     message.value = "此字段只能选择一个文件"
+    return
+  }
+  if (files.some((f) => f.name.length > 200 || f.type.length > 100)) {
+    message.value = "文件名不能超过 200 个字符，MIME 类型不能超过 100 个字符"
     return
   }
   if (files.some((f) => f.size > props.maxMiB * 1024 * 1024)) {

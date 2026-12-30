@@ -71,7 +71,10 @@
             <input
               :value="draft[key] === 0 ? '' : draft[key]"
               type="number"
-              :min="allowsZeroCapacity(key) ? 0 : 1"
+              :min="
+                key === 'mockMemoryMiB' ? 8 : allowsZeroCapacity(key) ? 0 : 1
+              "
+              :max="key === 'mockMemoryMiB' ? 256 : undefined"
               :placeholder="allowsZeroCapacity(key) ? '不限' : undefined"
               :required="!allowsZeroCapacity(key)"
               @input="updateValue(key, $event)"
@@ -245,6 +248,8 @@ const groups = [
       ["mockSocketMessages", "Mock 回复消息及匹配器数量", "条"],
       ["mockSocketLogCount", "Mock 单连接消息记录", "条"],
       ["automationMaxIterations", "自动化迭代次数", "次"],
+      ["loadSampleRows", "压测数据快照记录上限", "条"],
+      ["loadSampleMiB", "压测数据快照大小", "MiB"],
       ["loadMaxRequests", "压测请求数", "个"],
       ["loadMaxAttempts", "压测总尝试次数", "次"],
       ["executionScriptChars", "Web 执行脚本长度", "字符"],
@@ -254,8 +259,11 @@ const groups = [
   },
   {
     title: "数据表",
-    hint: "适用于当前工作区的所有数据表。只有未被记录和历史版本引用的附件才会被回收。",
+    hint: "仅回收记录、默认值和历史都未引用的附件。查询上限按页计算。表代码和字段名最多 63 个字符，文件名最多 200 个字符，MIME 最多 100 个字符，幂等键最多 200 个字符。Mock 脚本另设 512 KiB 栈和 1 MiB 响应上限。单次数据操作超时适用于 Web 请求和自动化脚本。",
     fields: [
+      ["queryRows", "数据查询每页上限", "条"],
+      ["mockMemoryMiB", "Mock 脚本内存（8–256）", "MiB"],
+      ["tableCallTimeoutMs", "脚本单次数据操作超时", "毫秒"],
       ["recordMiB", "单条记录大小", "MiB"],
       ["fileMiB", "单个附件大小", "MiB"],
       ["importMiB", "导入文件大小", "MiB"],
@@ -411,7 +419,9 @@ async function save() {
     group.fields.some(([key]) => {
       const value = draft.value[key]
       return (
-        !Number.isInteger(value) || value < (allowsZeroCapacity(key) ? 0 : 1)
+        !Number.isSafeInteger(value) ||
+        value < (allowsZeroCapacity(key) ? 0 : 1) ||
+        (key === "mockMemoryMiB" && (value < 8 || value > 256))
       )
     })
   )

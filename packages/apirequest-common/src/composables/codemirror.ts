@@ -1,43 +1,85 @@
-import { keymap, EditorView, ViewPlugin, ViewUpdate, placeholder, tooltips } from "@codemirror/view";
-import { Extension, EditorState, Compartment, EditorSelection, Prec } from "@codemirror/state";
-import { Language, LanguageSupport, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
-import { defaultKeymap, indentLess, insertTab, redo } from "@codemirror/commands";
-import { Completion, CompletionContext, CompletionResult, CompletionSource, autocompletion } from "@codemirror/autocomplete";
-import { AggregateEnvironment, getAggregateEnvsWithCurrentValue } from "~/newstore/environments";
-import { linter } from "@codemirror/lint";
-import { watch, ref, Ref, onMounted, onBeforeUnmount } from "vue";
-import { javascriptLanguage } from "@codemirror/lang-javascript";
-import { xmlLanguage } from "@codemirror/lang-xml";
-import { jsoncLanguage } from "@shopify/lang-jsonc";
-import { GQLLanguage } from "@apirequest/codemirror-lang-graphql";
-import { html } from "@codemirror/legacy-modes/mode/xml";
-import { shell } from "@codemirror/legacy-modes/mode/shell";
-import { yaml } from "@codemirror/legacy-modes/mode/yaml";
-import { rust } from "@codemirror/legacy-modes/mode/rust";
-import { go } from "@codemirror/legacy-modes/mode/go";
-import { clojure } from "@codemirror/legacy-modes/mode/clojure";
-import { http } from "@codemirror/legacy-modes/mode/http";
-import { csharp, java } from "@codemirror/legacy-modes/mode/clike";
-import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
-import { python } from "@codemirror/legacy-modes/mode/python";
-import { r } from "@codemirror/legacy-modes/mode/r";
-import { ruby } from "@codemirror/legacy-modes/mode/ruby";
-import { swift } from "@codemirror/legacy-modes/mode/swift";
-import { isJSONContentType } from "@helpers/utils/contenttypes";
-import { useStreamSubscriber } from "@composables/stream";
-import { Completer } from "@helpers/editor/completion";
-import { LinterDefinition } from "@helpers/editor/linting/linter";
-import { MODULE_PREFIX } from "@apirequest/js-sandbox/scripting";
-import { basicSetup, baseTheme, baseHighlightStyle } from "@helpers/editor/themes/baseTheme";
-import { HoppEnvironmentPlugin } from "@helpers/editor/extensions/HoppEnvironment";
-import xmlFormat from "xml-formatter";
-import { platform } from "~/platform";
-import { invokeAction, registerCodeMirrorView, unregisterCodeMirrorView } from "~/helpers/actions";
-import { useDebounceFn } from "@vueuse/core";
+import {
+  keymap,
+  EditorView,
+  ViewPlugin,
+  ViewUpdate,
+  placeholder,
+  tooltips,
+} from "@codemirror/view"
+import {
+  Extension,
+  EditorState,
+  Compartment,
+  EditorSelection,
+  Prec,
+} from "@codemirror/state"
+import {
+  Language,
+  LanguageSupport,
+  StreamLanguage,
+  syntaxHighlighting,
+} from "@codemirror/language"
+import {
+  defaultKeymap,
+  indentLess,
+  insertTab,
+  redo,
+  undo,
+  toggleComment,
+} from "@codemirror/commands"
+import {
+  Completion,
+  CompletionContext,
+  CompletionResult,
+  CompletionSource,
+  autocompletion,
+} from "@codemirror/autocomplete"
+import {
+  AggregateEnvironment,
+  getAggregateEnvsWithCurrentValue,
+} from "~/newstore/environments"
+import { linter } from "@codemirror/lint"
+import { watch, ref, Ref, onMounted, onBeforeUnmount } from "vue"
+import { javascriptLanguage } from "@codemirror/lang-javascript"
+import { xmlLanguage } from "@codemirror/lang-xml"
+import { jsoncLanguage } from "@shopify/lang-jsonc"
+import { GQLLanguage } from "@apirequest/codemirror-lang-graphql"
+import { html } from "@codemirror/legacy-modes/mode/xml"
+import { shell } from "@codemirror/legacy-modes/mode/shell"
+import { yaml } from "@codemirror/legacy-modes/mode/yaml"
+import { rust } from "@codemirror/legacy-modes/mode/rust"
+import { go } from "@codemirror/legacy-modes/mode/go"
+import { clojure } from "@codemirror/legacy-modes/mode/clojure"
+import { http } from "@codemirror/legacy-modes/mode/http"
+import { csharp, java } from "@codemirror/legacy-modes/mode/clike"
+import { powerShell } from "@codemirror/legacy-modes/mode/powershell"
+import { python } from "@codemirror/legacy-modes/mode/python"
+import { r } from "@codemirror/legacy-modes/mode/r"
+import { ruby } from "@codemirror/legacy-modes/mode/ruby"
+import { swift } from "@codemirror/legacy-modes/mode/swift"
+import { isJSONContentType } from "@helpers/utils/contenttypes"
+import { useStreamSubscriber } from "@composables/stream"
+import { Completer } from "@helpers/editor/completion"
+import { LinterDefinition } from "@helpers/editor/linting/linter"
+import { MODULE_PREFIX } from "@apirequest/js-sandbox/scripting"
+import {
+  basicSetup,
+  baseTheme,
+  baseHighlightStyle,
+} from "@helpers/editor/themes/baseTheme"
+import { HoppEnvironmentPlugin } from "@helpers/editor/extensions/HoppEnvironment"
+import xmlFormat from "xml-formatter"
+import { platform } from "~/platform"
+import {
+  invokeAction,
+  registerCodeMirrorView,
+  unregisterCodeMirrorView,
+} from "~/helpers/actions"
+import { useDebounceFn } from "@vueuse/core"
 // TODO: Migrate from legacy mode
 
-import * as E from "fp-ts/Either";
-import { HoppPredefinedVariablesPlugin } from "~/helpers/editor/extensions/HoppPredefinedVariables";
+import * as E from "fp-ts/Either"
+import { HoppPredefinedVariablesPlugin } from "~/helpers/editor/extensions/HoppPredefinedVariables"
 
 type ExtendedEditorConfig = {
   mode: string
@@ -589,7 +631,12 @@ export function useCodemirror(
     })
 
     // Register the view for global access
-    registerCodeMirrorView(view.value.dom, view.value)
+    const editor = view.value
+    registerCodeMirrorView(editor.dom, {
+      undo: () => undo(editor),
+      redo: () => redo(editor),
+      toggleComment: () => toggleComment(editor),
+    })
 
     options.onInit?.(view.value)
   }

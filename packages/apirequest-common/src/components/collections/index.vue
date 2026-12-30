@@ -10,22 +10,6 @@
     @dragover.prevent="!navigationCollections && (draggingToRoot = true)"
     @dragend="draggingToRoot = false"
   >
-    <div
-      v-if="collectionsType.type === 'team-collections'"
-      class="sticky z-10 flex flex-shrink-0 flex-col overflow-x-auto bg-primary border-b border-dividerLight"
-      :class="{ 'rounded-t': saveRequest }"
-      :style="
-        saveRequest ? 'top: calc(-1 * var(--line-height-body))' : 'top: 0'
-      "
-    >
-      <input
-        v-model="filterTexts"
-        type="search"
-        autocomplete="off"
-        class="flex w-full bg-transparent px-4 py-2 h-8"
-        :placeholder="t('action.search')"
-      />
-    </div>
     <CollectionsMyCollections
       v-model:filter-text="filterTexts"
       :collections-type="collectionsType"
@@ -53,7 +37,9 @@
       @display-modal-add="displayModalAdd(true)"
       @duplicate-collection="duplicateCollection"
       @open-documentation="openDocumentation"
-      @open-request-documentation="withRequestDetails(openRequestDocumentation)($event)"
+      @open-request-documentation="
+        withRequestDetails(openRequestDocumentation)($event)
+      "
       @duplicate-request="withRequestDetails(duplicateRequest)($event)"
       @duplicate-response="withRequestDetails(duplicateResponse)($event)"
       @edit-properties="editProperties"
@@ -153,12 +139,8 @@
       v-model="collectionPropertiesModalActiveTab"
       :show="showModalEditProperties"
       :editing-properties="editingProperties"
-      :show-details="
-        collectionsType.type === 'team-collections' && hasTeamWriteAccess
-      "
-      :has-team-write-access="
-        hasTeamWriteAccess || collectionsType.type === 'my-collections'
-      "
+      :show-details="false"
+      :has-team-write-access="true"
       @hide-modal="displayModalEditProperties(false)"
       @set-collection-properties="setCollectionProperties"
     />
@@ -172,15 +154,8 @@
       :request-index="editingRequestIndex"
       :request-i-d="editingRequestID"
       :request="editingRequest"
-      :is-team-collection="editingCollectionIsTeam"
-      :team-i-d="
-        collectionsType.type === 'team-collections'
-          ? collectionsType.selectedTeam?.teamID
-          : undefined
-      "
-      :has-team-write-access="
-        hasTeamWriteAccess || collectionsType.type === 'my-collections'
-      "
+      :is-team-collection="false"
+      :has-team-write-access="true"
       @hide-modal="displayModalDocumentation(false)"
     />
 
@@ -190,12 +165,14 @@
       :collection-runner-data="collectionRunnerData"
       @hide-modal="showCollectionsRunnerModal = false"
     />
-
   </div>
 </template>
 
 <script setup lang="ts">
-import { openCollectionTab, type CollectionSelection } from "~/helpers/collection/open-tab"
+import {
+  openCollectionTab,
+  type CollectionSelection,
+} from "~/helpers/collection/open-tab"
 import { useI18n } from "@composables/i18n"
 import { useToast } from "@composables/toast"
 import {
@@ -207,7 +184,14 @@ import {
   rememberRemoteRequestFolder,
 } from "~/helpers/remote-collections"
 import { InitializationService } from "~/services/initialization.service"
-import { generateUniqueRefId, getDefaultRESTRequest, HoppCollection, HoppGQLRequest, HoppRESTRequest, makeCollection } from "@apirequest/data"
+import {
+  generateUniqueRefId,
+  getDefaultRESTRequest,
+  HoppCollection,
+  HoppGQLRequest,
+  HoppRESTRequest,
+  makeCollection,
+} from "@apirequest/data"
 import { getDefaultGQLRequest } from "@apirequest/data"
 import { useService } from "dioc/vue"
 import { stripJsonSerializedModulePrefix } from "@apirequest/js-sandbox/scripting"
@@ -217,25 +201,60 @@ import * as O from "fp-ts/Option"
 import { flow } from "fp-ts/function"
 import yaml from "js-yaml"
 import { cloneDeep, isEqual } from "lodash-es"
-import { PropType, computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import {
+  PropType,
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+} from "vue"
 import { useReadonlyStream } from "~/composables/stream"
 import { defineActionHandler, invokeAction } from "~/helpers/actions"
 import { deletionImpact } from "~/helpers/request-cases/deletion"
 import { handleTokenValidation } from "~/helpers/handleTokenValidation"
-import { getFoldersByPath, resolveSaveContextOnCollectionReorder, updateInheritedPropertiesForAffectedRequests, updateSaveContextForAffectedRequests } from "~/helpers/collection/collection"
-import { getRequestsByPath, resolveSaveContextOnRequestReorder } from "~/helpers/collection/request"
+import {
+  getFoldersByPath,
+  resolveSaveContextOnCollectionReorder,
+  updateInheritedPropertiesForAffectedRequests,
+  moveFolderSaveContexts,
+} from "~/helpers/collection/collection"
+import {
+  getRequestsByPath,
+  resolveSaveContextOnRequestReorder,
+} from "~/helpers/collection/request"
 import { stripRefIdReplacer } from "~/helpers/import-export/export"
 import { hoppCollectionToOpenAPI } from "~/helpers/import-export/export/openapi"
 import { HoppInheritedProperty } from "~/helpers/types/HoppInheritedProperties"
 import { Picked } from "~/helpers/types/HoppPicked"
-import { addRESTCollection, addRESTFolder, cascadeParentCollectionForProperties, duplicateRESTCollection, editRESTCollection, editRESTFolder, editRESTRequest, moveRESTFolder, moveRESTRequest, navigateToFolderWithIndexPath, removeRESTCollection, removeRESTFolder, removeRESTRequest, restCollectionStore, restCollections$, saveRESTRequestAs, updateRESTCollectionOrder, updateRESTRequestOrder, sortRESTCollection, sortRESTFolder } from "~/newstore/collections"
-import { useLocalState } from "~/newstore/localstate"
+import {
+  addRESTCollection,
+  addRESTFolder,
+  cascadeParentCollectionForProperties,
+  duplicateRESTCollection,
+  editRESTCollection,
+  editRESTFolder,
+  editRESTRequest,
+  moveRESTFolder,
+  moveRESTRequest,
+  navigateToFolderWithIndexPath,
+  removeRESTCollection,
+  removeRESTFolder,
+  removeRESTRequest,
+  restCollectionStore,
+  restCollections$,
+  saveRESTRequestAs,
+  updateRESTCollectionOrder,
+  updateRESTRequestOrder,
+  sortRESTCollection,
+  sortRESTFolder,
+} from "~/newstore/collections"
 import { currentReorderingStatus$ } from "~/newstore/reordering"
 import { platform } from "~/platform"
 import { PersistedOAuthConfig } from "~/services/oauth/oauth.service"
 import { PersistenceService } from "~/services/persistence"
 import { WorkspaceTabsService } from "~/services/tab/workspace-tabs"
-import { WorkspaceService } from "~/services/workspace.service"
 import { RESTOptionTabs } from "../http/RequestOptions.vue"
 import { Collection as NodeCollection } from "./MyCollections.vue"
 import { EditingProperties } from "./Properties.vue"
@@ -243,7 +262,12 @@ import type { CollectionRunnerData } from "../http/test/RunnerModal.vue"
 import { SecretEnvironmentService } from "~/services/secret-environment.service"
 import { CurrentValueService } from "~/services/current-environment-value.service"
 import { CurrentSortValuesService } from "~/services/current-sort.service"
-import { flushLocalStoresForCollectionTree, populateLocalStoresFromVariables, stripCollectionTreeForStore, stripClientLocalValuesForWire } from "~/helpers/clientLocalVariables"
+import {
+  flushLocalStoresForCollectionTree,
+  populateLocalStoresFromVariables,
+  stripCollectionTreeForStore,
+  stripClientLocalValuesForWire,
+} from "~/helpers/clientLocalVariables"
 
 const CollectionsDocumentation = defineAsyncComponent(
   () => import("./documentation/index.vue")
@@ -276,13 +300,12 @@ type CollectionType = {
   type: "my-collections"
   selectedTeam: undefined
 }
-const collectionsType = ref<CollectionType>({
+const collectionsType: CollectionType = {
   type: "my-collections",
   selectedTeam: undefined,
-})
+}
 // Collection Data
 const editingCollection = ref<HoppCollection | null>(null)
-const editingCollectionIsTeam = ref<boolean>(false)
 const editingCollectionName = ref<string | null>(null)
 const editingCollectionIndex = ref<number | null>(null)
 const editingCollectionID = ref<string | null>(null)
@@ -299,18 +322,28 @@ const editingRequestID = ref<string | null>(null)
 // the modal closes.
 const showExportModal = ref(false)
 const exportTargetCollection = ref<HoppCollection | null>(null)
-const withRequestDetails = <T extends { request: HoppRESTRequest | HoppGQLRequest }>(handler: (payload: T) => unknown) =>
+const withRequestDetails =
+  <T extends { request: HoppRESTRequest | HoppGQLRequest }>(
+    handler: (payload: T) => unknown
+  ) =>
   async (payload: T) => {
     try {
       const request = await ensureRemoteRequest(payload.request)
       const location = remoteRequestLocation(request)
       await handler({
-        ...payload, request,
-        ...(location && "folderPath" in payload ? { folderPath: location.folderPath } : {}),
-        ...(location && "requestIndex" in payload ? { requestIndex: String(location.requestIndex) } : {}),
+        ...payload,
+        request,
+        ...(location && "folderPath" in payload
+          ? { folderPath: location.folderPath }
+          : {}),
+        ...(location && "requestIndex" in payload
+          ? { requestIndex: String(location.requestIndex) }
+          : {}),
       } as T)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("error.something_went_wrong"))
+      toast.error(
+        error instanceof Error ? error.message : t("error.something_went_wrong")
+      )
     }
   }
 const editingProperties = ref<EditingProperties>({
@@ -334,16 +367,11 @@ const navigationCollections = computed(() =>
 const initialization = useService(InitializationService)
 // Dragging
 const draggingToRoot = ref(false)
-const collectionMoveLoading = ref<string[]>([])
-const requestMoveLoading = ref<string[]>([])
 //collection variables current value and secret value
 const secretEnvironmentService = useService(SecretEnvironmentService)
 const currentEnvironmentValueService = useService(CurrentValueService)
 // Sorting service to get and set sort options for collections and folders
 const currentSortValuesService = useService(CurrentSortValuesService)
-// TeamList-Adapter
-const workspaceService = useService(WorkspaceService)
-const REMEMBERED_TEAM_ID = useLocalState("REMEMBERED_TEAM_ID")
 const persistenceService = useService(PersistenceService)
 const collectionPropertiesModalActiveTab = ref<RESTOptionTabs>("headers")
 onMounted(async () => {
@@ -379,56 +407,19 @@ onMounted(async () => {
     showModalEditProperties.value = true
   }
 })
-const switchToMyCollections = () => {
-  collectionsType.value.type = "my-collections"
-  collectionsType.value.selectedTeam = undefined
-}
-const workspace = workspaceService.currentWorkspace
-// Used to switch collection type and team when user switch workspace in the global workspace switcher
-watch(
-  workspace,
-  (newWorkspace) => {
-    {
-      switchToMyCollections()
-    }
-  },
-  {
-    immediate: true,
-  }
-)
-// Switch to my-collections and reset the team collection when user logout
-watch(
-  () => currentUser.value,
-  (user) => {
-    if (!user) {
-      switchToMyCollections()
-    }
-  }
-)
 const currentReorderingStatus = useReadonlyStream(currentReorderingStatus$, {
   type: "collection",
   id: "",
   parentID: "",
 })
-const hasTeamWriteAccess = computed(() => {
-  {
-    return false
-  }
-})
 const isSelected = ({
   collectionIndex,
   folderPath,
   requestIndex,
-  collectionID,
-  folderID,
-  requestID,
 }: {
   collectionIndex?: number | undefined
   folderPath?: string | undefined
   requestIndex?: number | undefined
-  collectionID?: string | undefined
-  folderID?: string | undefined
-  requestID?: string | undefined
 }) => {
   if (collectionIndex !== undefined) {
     return (
@@ -449,30 +440,10 @@ const isSelected = ({
       props.picked.pickedType === "my-folder" &&
       props.picked.folderPath === folderPath
     )
-  } else if (collectionID !== undefined) {
-    return (
-      props.picked &&
-      props.picked.pickedType === "teams-collection" &&
-      props.picked.collectionID === collectionID
-    )
-  } else if (requestID !== undefined) {
-    return (
-      props.picked &&
-      props.picked.pickedType === "teams-request" &&
-      props.picked.requestID === requestID
-    )
-  } else if (folderID !== undefined) {
-    return (
-      props.picked &&
-      props.picked.pickedType === "teams-folder" &&
-      props.picked.folderID === folderID
-    )
   }
 }
 const modalLoadingState = ref(false)
 const exportLoading = ref(false)
-const duplicateRequestLoading = ref(false)
-const duplicateCollectionLoading = ref(false)
 const showModalAdd = ref(false)
 const showModalAddRequest = ref(false)
 const showModalAddFolder = ref(false)
@@ -509,10 +480,7 @@ const displayModalEditRequest = (show: boolean) => {
   showModalEditRequest.value = show
   if (!show) resetSelectedData()
 }
-const displayModalImportExport = async (
-  show: boolean,
-  collectionType?: string
-) => {
+const displayModalImportExport = async (show: boolean) => {
   {
     const isValidToken = await handleTokenValidation()
     if (!isValidToken) return
@@ -742,12 +710,8 @@ const editFolder = (payload: {
 }) => {
   const { folderPath, folder } = payload
   editingFolder.value = folder
-  if (collectionsType.value.type === "my-collections" && folderPath) {
-    editingFolderPath.value = folderPath
-    editingFolderName.value = (folder as HoppCollection).name
-  } else {
-    editingFolderName.value = (folder as HoppCollection).title
-  }
+  editingFolderPath.value = folderPath ?? null
+  editingFolderName.value = folder.name
   displayModalEditFolder(true)
 }
 const updateEditingFolder = async (newName: string) => {
@@ -773,7 +737,10 @@ const duplicateCollection = async ({
   {
     const isValidToken = await handleTokenValidation()
     if (!isValidToken) return
-    const collection = navigateToFolderWithIndexPath(myCollections.value, pathOrID.split("/").map(Number))
+    const collection = navigateToFolderWithIndexPath(
+      myCollections.value,
+      pathOrID.split("/").map(Number)
+    )
     if (collection) await ensureRemoteCollection(collection)
     duplicateRESTCollection(pathOrID, collectionSyncID)
   }
@@ -786,7 +753,7 @@ const editRequest = (payload: {
   const { folderPath, requestIndex, request } = payload
   editingRequest.value = request
   editingRequestName.value = request.name ?? ""
-  if (collectionsType.value.type === "my-collections" && folderPath) {
+  if (folderPath) {
     editingFolderPath.value = folderPath
     editingRequestIndex.value = parseInt(requestIndex)
   } else {
@@ -849,9 +816,17 @@ const duplicateRequest = async (payload: {
 const confirmMessage = ref("")
 let previewSequence = 0
 let deletionID: string | undefined
-async function previewRemoval(kind: "collection" | "request", path: string, requestIndex?: number) {
-  const folder = navigateToFolderWithIndexPath(restCollectionStore.value.state, path.split("/").map(Number))
-  const item = requestIndex === undefined ? folder : folder?.requests[requestIndex]
+async function previewRemoval(
+  kind: "collection" | "request",
+  path: string,
+  requestIndex?: number
+) {
+  const folder = navigateToFolderWithIndexPath(
+    restCollectionStore.value.state,
+    path.split("/").map(Number)
+  )
+  const item =
+    requestIndex === undefined ? folder : folder?.requests[requestIndex]
   if (!item) return
   const id = item.id || item._ref_id
   const sequence = ++previewSequence
@@ -864,7 +839,10 @@ async function previewRemoval(kind: "collection" | "request", path: string, requ
     const impact = await deletionImpact({ kind, id })
     if (sequence !== previewSequence) return
     if (impact.cases || impact.plans)
-      confirmMessage.value = confirmModalTitle.value + " " + t("workbench_schedule.delete_impact", { ...impact })
+      confirmMessage.value =
+        confirmModalTitle.value +
+        " " +
+        t("workbench_schedule.delete_impact", { ...impact })
   } catch {
     if (sequence !== previewSequence) return
     displayConfirmModal(false)
@@ -874,11 +852,16 @@ async function previewRemoval(kind: "collection" | "request", path: string, requ
   }
 }
 
-async function removeTarget(kind: "collection" | "request", item: {id?: string; _ref_id?: string} | null | undefined, remove: () => void) {
+async function removeTarget(
+  kind: "collection" | "request",
+  item: { id?: string; _ref_id?: string } | null | undefined,
+  remove: () => void
+) {
   const id = item?.id || item?._ref_id
   if (!item || id !== deletionID) throw new Error("Deletion target changed")
   if (platform.localDesktop && id) {
-    const { useWorkbenchRequestCases } = await import("~/composables/workbenchRequestCases")
+    const { useWorkbenchRequestCases } =
+      await import("~/composables/workbenchRequestCases")
     await useWorkbenchRequestCases().removeLocalTarget({ kind, id })
   } else remove()
 }
@@ -914,7 +897,6 @@ const onRemoveCollection = async () => {
       lastIndex: collectionIndex,
       newIndex: -1,
       folderPath: "", // root folder
-      length: myCollections.value.length,
     })
     toast.success(t("state.deleted"))
     displayConfirmModal(false)
@@ -955,7 +937,6 @@ const onRemoveFolder = async () => {
       lastIndex: pathToLastIndex(folderPath),
       newIndex: -1,
       folderPath: parentFolder,
-      length: getFoldersByPath(myCollections.value, parentFolder).length,
     })
     toast.success(t("state.deleted"))
     displayConfirmModal(false)
@@ -969,14 +950,15 @@ const removeRequest = (payload: {
   requestIndex: string
 }) => {
   const { folderPath, requestIndex } = payload
-  if (collectionsType.value.type === "my-collections" && folderPath) {
+  if (folderPath) {
     editingFolderPath.value = folderPath
     editingRequestIndex.value = parseInt(requestIndex)
   } else {
     editingRequestID.value = requestIndex
   }
   confirmModalTitle.value = `${t("confirm.remove_request")}`
-  if (folderPath) void previewRemoval("request", folderPath, parseInt(requestIndex))
+  if (folderPath)
+    void previewRemoval("request", folderPath, parseInt(requestIndex))
 }
 const onRemoveRequest = async () => {
   {
@@ -1035,13 +1017,17 @@ const selectPicked = (payload: Picked | null) => {
   emit("select", payload)
 }
 let openingRequest = 0
-onBeforeUnmount(() => { openingRequest++ })
+onBeforeUnmount(() => {
+  openingRequest++
+})
 const openCollectionRequest = async (selection: CollectionSelection) => {
   const sequence = ++openingRequest
   try {
     const request = await ensureRemoteRequest(
       selection.request,
-      navigationCollections.value ? () => initialization.waitForWorkspace() : undefined
+      navigationCollections.value
+        ? () => initialization.waitForWorkspace()
+        : undefined
     )
     if (sequence !== openingRequest) return
     const location = remoteRequestLocation(request)
@@ -1051,10 +1037,13 @@ const openCollectionRequest = async (selection: CollectionSelection) => {
       folderPath: location?.folderPath ?? selection.folderPath,
       requestIndex: String(location?.requestIndex ?? selection.requestIndex),
     })
-    if (!props.saveRequest && request.id) rememberRemoteRequestFolder(request.id)
+    if (!props.saveRequest && request.id)
+      rememberRemoteRequestFolder(request.id)
   } catch (error) {
     if (sequence === openingRequest)
-      toast.error(error instanceof Error ? error.message : t("error.something_went_wrong"))
+      toast.error(
+        error instanceof Error ? error.message : t("error.something_went_wrong")
+      )
   }
 }
 // 目录和设计共用同一个请求标签，保留当前未保存的编辑。
@@ -1069,9 +1058,12 @@ function duplicateResponse(payload: ExampleSelection) {
   return selectResponse(payload, "copy")
 }
 function addExample(payload: CollectionSelection) {
-  return selectResponse({...payload, responseName:""}, "add")
+  return selectResponse({ ...payload, responseName: "" }, "add")
 }
-async function selectResponse(payload: ExampleSelection, action?: "add"|"copy"|"remove") {
+async function selectResponse(
+  payload: ExampleSelection,
+  action?: "add" | "copy" | "remove"
+) {
   const { request, responseName } = payload
   openCollectionTab(tabs, payload)
   const active = tabs.currentActiveTab.value
@@ -1082,14 +1074,17 @@ async function selectResponse(payload: ExampleSelection, action?: "add"|"copy"|"
   if (doc.type !== "request" && doc.type !== "gql-request") return
   doc.requestModePreference = "design"
   if (action === "add") {
-    doc.exampleIntent = {action}
+    doc.exampleIntent = { action }
     return
   }
   const sample = request.responses[responseName]
   const key = sample?.exampleID
-    ? Object.keys(doc.request.responses).find(k => doc.request.responses[k].exampleID === sample.exampleID)
+    ? Object.keys(doc.request.responses).find(
+        (k) => doc.request.responses[k].exampleID === sample.exampleID
+      )
     : responseName
-  if (key && Object.hasOwn(doc.request.responses, key)) doc.exampleIntent = action ? {action,key} : key
+  if (key && Object.hasOwn(doc.request.responses, key))
+    doc.exampleIntent = action ? { action, key } : key
 }
 /**
  * Used to get the index of the request from the path
@@ -1111,13 +1106,23 @@ const dropRequest = async (payload: {
   destinationParentPath?: string
   requestRefID?: string
 }) => {
-  const { folderPath, requestIndex, destinationCollectionIndex, requestRefID } = payload
+  const { folderPath, requestIndex, destinationCollectionIndex, requestRefID } =
+    payload
   if (!requestIndex || !destinationCollectionIndex || !folderPath) return
   if (!(await handleTokenValidation())) return
   const index = pathToLastIndex(requestIndex)
-  const source = navigateToFolderWithIndexPath(myCollections.value, folderPath.split("/").map(Number))
+  const source = navigateToFolderWithIndexPath(
+    myCollections.value,
+    folderPath.split("/").map(Number)
+  )
   const request = source?.requests[index]
-  if (!request || (requestRefID && requestRefID !== request._ref_id && requestRefID !== request.id)) return
+  if (
+    !request ||
+    (requestRefID &&
+      requestRefID !== request._ref_id &&
+      requestRefID !== request.id)
+  )
+    return
   moveRESTRequest(folderPath, index, destinationCollectionIndex)
   toast.success(t("request.moved"))
   draggingToRoot.value = false
@@ -1182,12 +1187,7 @@ const dropCollection = async (payload: {
   destinationParentPath?: string
   currentParentIndex?: string
 }) => {
-  const {
-    collectionIndexDragged,
-    destinationCollectionIndex,
-    destinationParentPath,
-    currentParentIndex,
-  } = payload
+  const { collectionIndexDragged, destinationCollectionIndex } = payload
   if (!collectionIndexDragged || !destinationCollectionIndex) return
   if (collectionIndexDragged === destinationCollectionIndex) return
   {
@@ -1208,27 +1208,15 @@ const dropCollection = async (payload: {
     ) {
       return
     }
-    const parentFolder = collectionIndexDragged
-      .split("/")
-      .slice(0, -1)
-      .join("/") // remove last folder to get parent folder
-    const totalFoldersOfDestinationCollection =
-      getFoldersByPath(myCollections.value, destinationCollectionIndex).length -
-      (parentFolder === destinationCollectionIndex ? 1 : 0)
+    const targetIndex = getFoldersByPath(
+      myCollections.value,
+      destinationCollectionIndex
+    ).length
     moveRESTFolder(collectionIndexDragged, destinationCollectionIndex)
-    resolveSaveContextOnCollectionReorder(
-      {
-        lastIndex: pathToLastIndex(collectionIndexDragged),
-        newIndex: -1,
-        folderPath: parentFolder,
-        length: getFoldersByPath(myCollections.value, parentFolder).length,
-      },
-      "drop"
-    )
-    const newCollectionPath = `${destinationCollectionIndex}/${totalFoldersOfDestinationCollection}`
-    updateSaveContextForAffectedRequests(
+    const newCollectionPath = moveFolderSaveContexts(
       collectionIndexDragged,
-      newCollectionPath
+      destinationCollectionIndex,
+      targetIndex
     )
     updateInheritedPropertiesForAffectedRequests(newCollectionPath, "rest")
     draggingToRoot.value = false
@@ -1254,7 +1242,6 @@ const isAlreadyInRoot = (id: string | null) => {
 const dropToRoot = async ({ dataTransfer }: DragEvent) => {
   if (dataTransfer) {
     const collectionIndexDragged = dataTransfer.getData("collectionIndex")
-    const parentIndex = dataTransfer.getData("parentIndex")
     if (!collectionIndexDragged) return
     {
       const isValidToken = await handleTokenValidation()
@@ -1265,15 +1252,12 @@ const dropToRoot = async ({ dataTransfer }: DragEvent) => {
       } else {
         moveRESTFolder(collectionIndexDragged, null)
         toast.success(`${t("collection.moved")}`)
-        const rootLength = myCollections.value.length
-        updateSaveContextForAffectedRequests(
+        const moved = moveFolderSaveContexts(
           collectionIndexDragged,
-          `${rootLength - 1}`
+          "",
+          myCollections.value.length - 1
         )
-        updateInheritedPropertiesForAffectedRequests(
-          `${rootLength - 1}`,
-          "rest"
-        )
+        updateInheritedPropertiesForAffectedRequests(moved, "rest")
       }
       draggingToRoot.value = false
     }
@@ -1396,12 +1380,13 @@ const updateCollectionOrder = async (payload: {
         dragedCollectionIndex,
         destinationCollectionIndex
       )
+      const folderPath = dragedCollectionIndex.split("/").slice(0, -1).join("/")
       resolveSaveContextOnCollectionReorder({
         lastIndex: pathToLastIndex(dragedCollectionIndex),
-        newIndex: pathToLastIndex(
-          destinationCollectionIndex ? destinationCollectionIndex : ""
-        ),
-        folderPath: dragedCollectionIndex.split("/").slice(0, -1).join("/"),
+        newIndex: destinationCollectionIndex
+          ? pathToLastIndex(destinationCollectionIndex)
+          : getFoldersByPath(myCollections.value, folderPath).length,
+        folderPath,
       })
       toast.success(`${t("collection.order_changed")}`)
     }
@@ -1599,11 +1584,12 @@ const editProperties = async (payload: {
   const pathIndexes = collectionIndex.split("/").map(Number)
   const inheritedShareCaseVariables = pathIndexes
     .slice(0, -1)
-    .some((_, index) =>
-      navigateToFolderWithIndexPath(
-        restCollectionStore.value.state,
-        pathIndexes.slice(0, index + 1)
-      )?.shareCaseVariables === true
+    .some(
+      (_, index) =>
+        navigateToFolderWithIndexPath(
+          restCollectionStore.value.state,
+          pathIndexes.slice(0, index + 1)
+        )?.shareCaseVariables === true
     )
   {
     const isValidToken = await handleTokenValidation()
@@ -1745,8 +1731,6 @@ const openDocumentation = ({
 }) => {
   editingCollectionPath.value = pathOrID
   editingCollection.value = collection
-  editingCollectionIsTeam.value =
-    collectionsType.value.type === "team-collections"
   editingCollectionID.value =
     (collection as HoppCollection).id ??
     (collection as HoppCollection)._ref_id ??
@@ -1767,8 +1751,6 @@ const openRequestDocumentation = ({
   editingRequestIndex.value = parseInt(requestIndex)
   editingRequestID.value = requestIndex
   editingCollectionID.value = folderPath.split("/").at(-1) ?? null
-  editingCollectionIsTeam.value =
-    collectionsType.value.type === "team-collections"
   displayModalDocumentation(true)
 }
 const resolveConfirmModal = async (title: string | null) => {

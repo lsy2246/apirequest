@@ -1,19 +1,19 @@
-import { ServiceClassInstance } from "dioc";
-import { Ref } from "vue";
-import { HoppModule } from "~/modules";
-import { AnalyticsPlatformDef } from "./analytics";
-import { AuthPlatformDef, LocalIdentity } from "./auth";
-import { ExperimentsPlatformDef } from "./experiments";
-import { InspectorsPlatformDef } from "./inspectors";
-import { KernelInterceptorsPlatformDef } from "./kernel-interceptors";
-import { LimitsPlatformDef } from "./limits";
-import { SpotlightPlatformDef } from "./spotlight";
-import { UIPlatformDef } from "./ui";
-import { BackendPlatformDef, LocalMockBackend } from "./backend";
-import { OrganizationPlatformDef } from "./organization";
-import { KernelIO } from "./kernel-io";
-import { InstancePlatformDef } from "./instance";
-import { SyncPlatformDef } from "./sync";
+import { ServiceClassInstance } from "dioc"
+import { Ref } from "vue"
+import { HoppModule } from "~/modules"
+import { AnalyticsPlatformDef } from "./analytics"
+import { AuthPlatformDef, LocalIdentity } from "./auth"
+import { ExperimentsPlatformDef } from "./experiments"
+import { InspectorsPlatformDef } from "./inspectors"
+import { KernelInterceptorsPlatformDef } from "./kernel-interceptors"
+import { LimitsPlatformDef } from "./limits"
+import { SpotlightPlatformDef } from "./spotlight"
+import { UIPlatformDef } from "./ui"
+import { BackendPlatformDef } from "./backend"
+import { OrganizationPlatformDef } from "./organization"
+import { KernelIO } from "./kernel-io"
+import { InstancePlatformDef } from "./instance"
+import { SyncPlatformDef } from "./sync"
 
 type SharedPlatformDef = {
   ui?: UIPlatformDef
@@ -57,7 +57,7 @@ type SharedPlatformDef = {
 
 export type PlatformDef = SharedPlatformDef &
   (
-    | { localDesktop: true; backend: LocalMockBackend; auth: LocalIdentity }
+    | { localDesktop: true; auth: LocalIdentity }
     | {
         localDesktop?: false
         backend: BackendPlatformDef

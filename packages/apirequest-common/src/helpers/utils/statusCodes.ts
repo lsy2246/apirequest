@@ -104,7 +104,7 @@ export function getStatusCodeReasonPhrase(
 //  code • status
 export const getFullStatusCodePhrase = () => {
   return Object.keys(statusCodes).map((code) => {
-    return `${code} • ${statusCodes[code]}`
+    return `${code} • ${statusCodes[Number(code)]}`
   })
 }
 

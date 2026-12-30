@@ -155,8 +155,8 @@
                 />
                 <HoppSmartItem
                   v-if="!hasNoTeamAccess"
-                  data-testid="request-copy-curl"
                   ref="shareAction"
+                  data-testid="request-copy-curl"
                   :icon="IconShare2"
                   :label="
                     platform.localDesktop
@@ -210,14 +210,14 @@
       ></div>
       <div class="flex flex-col w-full pl-3">
         <CollectionsExampleResponse
-          v-for="{key, value, index} in sortedExamples"
+          v-for="{ key, value, index } in sortedExamples"
           :key="key"
           :response-name="key"
           :response="value"
           :save-context="{
             requestID: requestID,
             exampleID: index,
-            parentID: parentID,
+            parentID: parentID ?? '',
             collectionsType: collectionsType,
             saveRequest: saveRequest,
           }"
@@ -268,7 +268,6 @@ const t = useI18n()
 const props = defineProps({
   request: {
     type: Object as PropType<HoppRESTRequest | HoppGQLRequest>,
-    default: () => ({}),
     required: true,
   },
   partialFolder: { type: Boolean, default: false },
@@ -280,12 +279,12 @@ const props = defineProps({
   parentID: {
     type: String as PropType<string | null>,
     default: null,
-    required: true,
+    required: false,
   },
   collectionsType: {
     type: String as PropType<CollectionType>,
     default: "my-collections",
-    required: true,
+    required: false,
   },
   duplicateRequestLoading: {
     type: Boolean,
@@ -347,12 +346,12 @@ const emit = defineEmits<{
   (event: "toggle-children"): void
 }>()
 
-const tippyActions = ref<HTMLButtonElement | null>(null)
-const deleteAction = ref<HTMLButtonElement | null>(null)
+const tippyActions = ref<HTMLDivElement | null>(null)
+const deleteAction = ref<{ $el: HTMLElement } | null>(null)
 const { menuOpen, options, openMenu, closeMenu, toggleMenu } =
   useCollectionRowMenu()
-const duplicate = ref<HTMLButtonElement | null>(null)
-const shareAction = ref<HTMLButtonElement | null>(null)
+const duplicate = ref<{ $el: HTMLElement } | null>(null)
+const shareAction = ref<{ $el: HTMLElement } | null>(null)
 
 const isGQL = computed(() => isGQLRequest(props.request))
 
@@ -361,10 +360,14 @@ const ordering = ref(false)
 const orderingLastItem = ref(false)
 
 // 目录按设计顺序展示，原集合的重命名、删除操作仍使用原始下标。
-const sortedExamples = computed(() => Object.entries(props.request.responses ?? {})
-  .map(([key,value], index) => ({key,value,index:String(index)}))
-  .filter(row => row.key !== LATEST_RESPONSE_NAME)
-  .sort((a,b) => (a.value.position ?? Infinity) - (b.value.position ?? Infinity)))
+const sortedExamples = computed(() =>
+  Object.entries(props.request.responses ?? {})
+    .map(([key, value], index) => ({ key, value, index: String(index) }))
+    .filter((row) => row.key !== LATEST_RESPONSE_NAME)
+    .sort(
+      (a, b) => (a.value.position ?? Infinity) - (b.value.position ?? Infinity)
+    )
+)
 const isResponseVisible = ref(false)
 
 const currentReorderingStatus = useReadonlyStream(currentReorderingStatus$, {

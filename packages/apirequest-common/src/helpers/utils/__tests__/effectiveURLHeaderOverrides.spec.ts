@@ -7,7 +7,7 @@ import {
   getEffectiveRESTRequest,
 } from "../EffectiveURL"
 
-const env = { name: "本地请求头测试", variables: [] }
+const env = { id: "test", name: "本地请求头测试", variables: [] }
 
 describe("请求头编辑与发送保持一致", () => {
   test.each(["Authorization", "authorization", "AUTHORIZATION"])(

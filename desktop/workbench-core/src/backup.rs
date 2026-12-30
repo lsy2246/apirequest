@@ -103,6 +103,14 @@ pub fn restore_backup(root: &Path, source: &Path) -> Result<()> {
                AND key='workbench-retention-policy'",
             [],
         )?;
+        restored.execute(
+            "UPDATE store_values SET value=json_set(value,'$.values.enabled',json('false'),
+             '$.values.overrides',json((SELECT json_group_object(key,json(CASE WHEN type='null'
+               THEN 'null' ELSE json_set(value,'$.enabled',json('false')) END))
+               FROM json_each(store_values.value,'$.values.overrides'))))
+             WHERE scope='local' AND namespace='data-catalog' AND key='retention'",
+            [],
+        )?;
         drop(restored);
         OpenOptions::new().write(true).open(path)?.sync_all()?;
         let mut file = OpenOptions::new()

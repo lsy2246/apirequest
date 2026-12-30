@@ -23,6 +23,7 @@
       @hide-modal="displayModalEdit(false)"
     />
     <EnvironmentsAdd
+      v-if="showModalNew"
       :show="showModalNew"
       :name="editingVariableName"
       :value="editingVariableValue"
@@ -44,7 +45,10 @@ import { useReadonlyStream } from "@composables/stream"
 import { Environment, GlobalEnvironment } from "@apirequest/data"
 import { cloneDeep } from "lodash-es"
 import { computed, ref, defineAsyncComponent } from "vue"
-const EnvironmentsMyDetails = defineAsyncComponent(() => import("./my/Details.vue"))
+const EnvironmentsAdd = defineAsyncComponent(() => import("./Add.vue"))
+const EnvironmentsMyDetails = defineAsyncComponent(
+  () => import("./my/Details.vue")
+)
 import { useI18n } from "~/composables/i18n"
 import { useToast } from "~/composables/toast"
 import { defineActionHandler } from "~/helpers/actions"
@@ -120,16 +124,13 @@ defineActionHandler("modals.environment.delete-selected", () => {
 })
 const additionalVars = ref<Environment["variables"]>([])
 const envVars = () => [...globalEnv.value.variables, ...additionalVars.value]
-defineActionHandler(
-  "modals.global.environment.update",
-  ({ variables }) => {
-    if (variables) {
-      additionalVars.value = variables
-    }
-    editEnvironment("Global")
-    editingVariableName.value = "Global"
+defineActionHandler("modals.global.environment.update", ({ variables }) => {
+  if (variables) {
+    additionalVars.value = variables
   }
-)
+  editEnvironment("Global")
+  editingVariableName.value = "Global"
+})
 defineActionHandler("modals.environment.add", ({ envName, variableName }) => {
   editingVariableName.value = envName
   editingVariableValue.value = variableName ?? ""

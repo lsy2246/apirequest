@@ -83,14 +83,21 @@ export class WorkbenchBrowserInterceptor extends BrowserKernelInterceptorService
     signal: AbortSignal
   ) {
     try {
-      const target = request.url.trim() && URL.canParse(request.url, window.location.href)
-        ? new URL(request.url, window.location.href)
-        : undefined
+      const target =
+        request.url.trim() && URL.canParse(request.url, window.location.href)
+          ? new URL(request.url, window.location.href)
+          : undefined
       if (!target || !["http:", "https:"].includes(target.protocol))
-        return E.left<RelayError>({ kind: "network", message: "Invalid target URL" })
+        return E.left<RelayError>({
+          kind: "network",
+          message: "Invalid target URL",
+        })
       await this.settings.whenReady()
       signal.throwIfAborted()
-      const effective = this.settings.completeRequest({ ...request, url: target.href })
+      const effective = this.settings.completeRequest({
+        ...request,
+        url: target.href,
+      })
       effective.meta = {
         ...effective.meta,
         ...request.meta,
@@ -117,24 +124,31 @@ async function sendLocal(
   try {
     const requestBody = JSON.stringify(await serializeRelayRequest(request))
     const relay = () =>
-      workbenchFetch(`${import.meta.env.VITE_BACKEND_API_URL}/auth/local-relay`, {
-        method: "POST",
-        credentials: "omit",
-        headers: {
-          "content-type": "application/json",
-          "x-workbench-local": "1",
-          accept: RELAY_CONTENT_TYPE,
-        },
-        body: requestBody,
-        signal,
-        redirect: "error",
-      })
+      workbenchFetch(
+        `${import.meta.env.VITE_BACKEND_API_URL}/auth/local-relay`,
+        {
+          method: "POST",
+          credentials: "omit",
+          headers: {
+            "content-type": "application/json",
+            "x-workbench-local": "1",
+            accept: RELAY_CONTENT_TYPE,
+          },
+          body: requestBody,
+          signal,
+          redirect: "error",
+        }
+      )
     const res = await relay()
     const error = res.ok ? null : await res.json().catch(() => null)
     if (!res.ok) {
       if (res.status === 504)
         return E.left({ kind: "timeout", message: "Target request timed out" })
-      const message = serviceLimitMessage(res.status, error, res.headers.get("Retry-After"))
+      const message = serviceLimitMessage(
+        res.status,
+        error,
+        res.headers.get("Retry-After")
+      )
       if (res.status === 413 || res.status === 429 || res.status === 503) {
         return E.left({
           kind: "network",

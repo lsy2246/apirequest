@@ -26,18 +26,6 @@
         request.endpoint
       }}</span>
     </div>
-    <div v-if="!['GET','HEAD'].includes(request.method)" class="flex flex-wrap items-center gap-3">
-      <button type="button" class="text-accent" @click="loadTables">从表选择 JSON 正文</button>
-      <template v-if="sources.length">
-        <select v-model="source" aria-label="压测数据表" @change="column=''"><option value="">原请求正文</option><option v-for="s in sources" :key="s.code" :value="s.code">{{s.name}}</option></select>
-        <template v-if="source">
-          <select v-model="column" aria-label="正文字段"><option value="">选择字段</option><option v-for="f in sourceFields" :key="f.name">{{f.name}}</option></select>
-          <select v-model="sampleMode" aria-label="取值方式"><option value="sequence">顺序循环</option><option value="shuffle">随机无放回</option><option value="partition">分片循环</option></select>
-          <template v-if="sampleMode==='partition'">第<input v-model.number="part" type="number" min="1" class="w-14"/>片，共<input v-model.number="parts" type="number" min="1" class="w-14"/>片</template>
-          <span>确认后使用所选字段替换整个 JSON 正文，最多 500 条，不回写。</span>
-        </template>
-      </template>
-    </div>
     <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
       <label class="flex min-w-0 flex-col gap-2">
         <span>{{ t("workbench.load_mode") }}</span>
@@ -195,13 +183,19 @@
 <script setup lang="ts">
 import { v4 as uuidV4 } from "uuid"
 import { getMethodLabelColor } from "~/helpers/rest/labelColoring"
-import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue"
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+} from "vue"
 import { useWorkbenchUpdateBlocker } from "~/helpers/workbench-update"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import { readServiceCapacity } from "~/helpers/service-capacity"
 import { useService } from "dioc/vue"
-import type {Table} from "~/helpers/data-tables"
-import type { LoadTableSample, HoppRESTRequest } from "@apirequest/data"
+import type { HoppRESTRequest } from "@apirequest/data"
 import { cloneDeep } from "lodash-es"
 import { useI18n } from "~/composables/i18n"
 import {
@@ -236,15 +230,17 @@ const props = defineProps<{
 }>()
 const t = useI18n()
 onMounted(() => {
-  void readServiceCapacity().then(({ values }) => {
-    setLoadTestLimits({
-      concurrency: values.loadMaxConcurrency,
-      requests: values.loadMaxRequests,
-      durationSeconds: values.loadMaxDurationSeconds,
-      timeoutMs: values.loadMaxTimeoutMs,
-      attempts: values.loadMaxAttempts,
+  void readServiceCapacity()
+    .then(({ values }) => {
+      setLoadTestLimits({
+        concurrency: values.loadMaxConcurrency,
+        requests: values.loadMaxRequests,
+        durationSeconds: values.loadMaxDurationSeconds,
+        timeoutMs: values.loadMaxTimeoutMs,
+        attempts: values.loadMaxAttempts,
+      })
     })
-  }).catch(() => {})
+    .catch(() => {})
 })
 const interceptor = useService(KernelInterceptorService)
 const { add } = useWorkbenchReports()
@@ -261,20 +257,14 @@ const preparing = ref(false)
 useWorkbenchUpdateBlocker(() => running.value || preparing.value)
 const confirming = ref(false)
 const confirmedTarget = ref("")
-const sources=ref<Table[]>([]),source=ref(""),column=ref(""),sampleMode=ref<LoadTableSample["mode"]>("sequence"),part=ref(1),parts=ref(1)
-const sourceFields=computed(()=>sources.value.find(t=>t.code===source.value)?.fields.filter(f=>f.type==="json"))
-let frozen:LoadTableSample|undefined
-async function loadTables(){
-  try{
-    const {tablesAPI}=await import("~/helpers/data-tables")
-    sources.value=(await tablesAPI({op:"tables"})).filter((t:Table)=>t.fields.some(f=>f.type==="json"))
-    source.value="";column.value=""
-    error.value=sources.value.length?"":"没有包含 JSON 字段的数据表"
-  }catch(e){error.value=(e as Error).message}
-}
 const report = shallowRef<LoadTestReport>()
 const runner = shallowRef<LoadTestRunner>()
-const relay = shallowRef<Awaited<ReturnType<typeof import("~/helpers/relay-request").serializeRelayRequest>>>()
+const relay =
+  shallowRef<
+    Awaited<
+      ReturnType<typeof import("~/helpers/relay-request").serializeRelayRequest>
+    >
+  >()
 const life = new AbortController()
 let backendID: string | undefined
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
@@ -282,8 +272,13 @@ let refreshTimer: ReturnType<typeof setTimeout> | undefined
 async function refreshBackend() {
   if (!alive || !backendID) return
   try {
-    const detail = await workbenchMcpAPI<{ status: string; load?: LoadTestReport }>(
-      `execution/load/${encodeURIComponent(backendID)}`, undefined, life.signal
+    const detail = await workbenchMcpAPI<{
+      status: string
+      load?: LoadTestReport
+    }>(
+      `execution/load/${encodeURIComponent(backendID)}`,
+      undefined,
+      life.signal
     )
     if (life.signal.aborted) return
     if (detail.load) report.value = detail.load
@@ -300,7 +295,10 @@ async function refreshBackend() {
 async function stop() {
   if (!backendID) return runner.value?.stop()
   try {
-    await workbenchMcpAPI(`execution/load/${encodeURIComponent(backendID)}/stop`, {})
+    await workbenchMcpAPI(
+      `execution/load/${encodeURIComponent(backendID)}/stop`,
+      {}
+    )
   } catch (failure) {
     error.value = (failure as Error).message
   }
@@ -326,42 +324,38 @@ const prepare = async () => {
     validateLoadTestConfig(confirmedConfig)
     // 确认和执行使用同一次准备的请求，避免确认期间的编辑改变压测目标。
     runName = props.request.name
-    frozen=undefined
-    let suffix=""
-    if(source.value){
-      const table=source.value,key=column.value,mode=sampleMode.value
-      if(!key)throw Error("请选择压测正文字段")
-      const {tablesAPI}=await import("~/helpers/data-tables")
-      const {total,items}=await tablesAPI({op:"find",table,limit:500,select:[key],desc:false})
-      if(total>500||!total||items.some((r:any)=>r[key]==null))throw Error("请选择 1 至 500 条且正文非空的数据")
-      frozen={bodies:items.map((r:any)=>JSON.stringify(r[key])),mode,part:mode==="partition"?part.value:1,parts:mode==="partition"?parts.value:1}
-      suffix=" · "+table+"."+key+"（"+total+" 条）"
-    }
     const prepared = await prepareLoadTest(
       cloneDeep(props.request),
       props.inherited,
-      interceptor,undefined,frozen
+      interceptor
     )
     if (!alive) return
     runner.value = prepared.runner
     relay.value = prepared.relay
-    confirmedTarget.value = prepared.target+suffix
+    confirmedTarget.value = prepared.target
     confirming.value = true
   } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : t("workbench.invalid_load_config")
+    error.value =
+      failure instanceof Error
+        ? failure.message
+        : t("workbench.invalid_load_config")
   } finally {
     preparing.value = false
   }
 }
 const start = async () => {
   confirming.value = false
-  if ((!runner.value && !relay.value) || !confirmedConfig || running.value) return
+  if ((!runner.value && !relay.value) || !confirmedConfig || running.value)
+    return
   running.value = true
   error.value = ""
   if (import.meta.env.VITE_WORKBENCH_WEB && relay.value) {
     try {
       const job = await workbenchMcpAPI<{ id: string }>("execution/load", {
-        id: uuidV4(), name: runName, request: relay.value, config: confirmedConfig, sample:frozen,
+        id: uuidV4(),
+        name: runName,
+        request: relay.value,
+        config: confirmedConfig,
       })
       backendID = job.id
       sessionStorage.setItem("workbench-active-load-test", backendID)

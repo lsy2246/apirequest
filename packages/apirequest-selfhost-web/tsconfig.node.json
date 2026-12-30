@@ -8,6 +8,7 @@
   },
   "include": [
     "vite.config.ts",
+    "build-chunks.ts",
     "meta.ts",
     "../apirequest-common/locales/cn.json",
     "../apirequest-common/src/helpers/workbench-navigation-items.ts"
