@@ -23,6 +23,8 @@ The web client uses the backend URL configured in the environment. The command-l
 
 ### LAN backend releases
 
+See [工作台前端更新与旧资源保留](docs/workbench-updates.md) for the pre-switch asset staging command, upgrade checks and rollback.
+
 Build the workspace first. For a release that ships `backend/dist/src` with a shared third-party dependency installation, stage the workspace packages into a fresh backend directory before archiving it.
 
 ```sh

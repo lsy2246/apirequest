@@ -1,11 +1,12 @@
 import { capacityLimit } from 'src/capacity/capacity.service';
+import { tablePort, tableFacade, type TableCall } from './table-bridge';
 import { WorkerPool } from 'src/capacity/worker-pool';
 import { IncomingMock, Step, parseMockRules } from './mock-engine';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 
 const scriptWorker = String.raw`
-const { parentPort, workerData } = require('node:worker_threads');
+const { parentPort, workerData, MessageChannel, receiveMessageOnPort } = require('node:worker_threads');
 const engine = require(workerData.module).getQuickJS();
 parentPort.on('message', async ({ input, port }) => {
   let runtime, context, result;
@@ -15,9 +16,33 @@ parentPort.on('message', async ({ input, port }) => {
     const deadline=Date.now()+input.timeout;
     runtime.setInterruptHandler(()=>Date.now()>=deadline);
     context=runtime.newContext();
-    const evaluation=context.evalCode('JSON.stringify((function(request){"use strict";\n'+input.code+'\n})('+JSON.stringify(input.request)+'))');
-    const value=context.unwrapResult(evaluation);
-    try {const text=context.getString(value);if(text.length>1048576)throw new Error('Response exceeds 1 MiB');result = JSON.parse(text);}finally{value.dispose();}
+    const bridge=context.newFunction('perform',handle=>{
+      if(!input.data) return context.newString('{"error":"预览或当前执行环境未授权数据访问"}');
+      const command=context.getString(handle);
+      const buffer=new SharedArrayBuffer(4);
+      const status=new Int32Array(buffer);
+      const {port1,port2}=new MessageChannel();
+      try{
+        port.postMessage({tableCall:{command,buffer,reply:port2}},[port2]);
+        if(Atomics.wait(status,0,0,Math.max(0,deadline-Date.now()))==='timed-out')throw new Error('数据操作超时');
+        return context.newString(receiveMessageOnPort(port1).message);
+      }finally{port1.close()}
+    });
+    context.setProp(context.global,'perform',bridge);bridge.dispose();
+    // 仅执行沙盒自己的微任务，不提供宿主的网络、磁盘或数据库对象。
+    const source='(async function(request,scope){"use strict";\n'+input.facade+'\nreturn (async function(){\n'+input.code+'\n}).call(undefined)})('+JSON.stringify(input.request)+','+JSON.stringify(input.scope)+').then(v=>JSON.stringify(v))';
+    const promise=context.unwrapResult(context.evalCode(source));
+    try{
+      const jobs=runtime.executePendingJobs();
+      if(jobs.error){jobs.error.dispose();throw Error('Mock script failed')}
+      const state=context.getPromiseState(promise);
+      if(state.type==='pending')throw Error('Unresolved Mock promise');
+      if(state.type==='rejected'){
+        const reason=context.dump(state.error);state.error.dispose();throw Error(reason?.message??String(reason))
+      }
+      const value=state.value;
+      try {const text=context.getString(value);if(text.length>1048576)throw new Error('Response exceeds 1 MiB');result = JSON.parse(text);}finally{value.dispose();}
+    }finally{promise.dispose()}
   } catch(error) {
     port.postMessage({ error: 'Mock script: ' + String(error.message ?? error) });
     return;
@@ -41,6 +66,8 @@ export async function runMockScript(
   request: IncomingMock,
   params: Record<string, string>,
   timeoutMs = Math.min(capacityLimit('mockDefaultScriptMs'), capacityLimit('mockScriptTimeoutMs')),
+  call?: TableCall,
+  scope = "",
 ): Promise<unknown> {
   if (activeScripts >= capacityLimit('mockScriptConcurrency')) {
     if (scriptQueue.length >= capacityLimit('mockScriptQueue'))
@@ -54,8 +81,8 @@ export async function runMockScript(
   );
   try {
     return await mockScriptPool.run(
-      { code, request: { ...request, params }, timeout: timeoutMs },
-      controller.signal,
+      { code, request: { ...request, params }, timeout: timeoutMs, data:!!call, facade:tableFacade, scope },
+      controller.signal, call ? tablePort(call) : undefined,
     );
   } finally {
     clearTimeout(timer);
@@ -128,6 +155,8 @@ export async function resolveMockAction(
   step: Step,
   request: IncomingMock,
   params: Record<string, string>,
+  call?: TableCall,
+  scope = "",
 ): Promise<Step> {
   if (step.action !== 'script' && step.action !== 'callback') return step;
   const result =
@@ -136,7 +165,7 @@ export async function resolveMockAction(
           step.script!.code,
           request,
           params,
-          step.script!.timeoutMs,
+          step.script!.timeoutMs,call,scope,
         )
       : await callbackMock(step, request, params);
   if (!result || typeof result !== 'object' || Array.isArray(result))
@@ -156,6 +185,8 @@ export async function resolveMockAction(
           ...step,
           action: 'http',
           statusCode: response.statusCode ?? 200,
+          // 脚本仅决定等待时长，仍由统一响应校验执行延时上限检查。
+          delayMs: step.action === "script" ? response.delayMs ?? step.delayMs : step.delayMs,
           headers: response.headers ?? {},
           cookies: response.cookies ?? step.cookies ?? [],
           body:

@@ -46,6 +46,7 @@ function mcp() {
       listPublications: jest.fn().mockResolvedValue([]),
       savePublication: jest.fn().mockResolvedValue({ id: 'publication' }),
     } as any,
+    {} as any, {} as any, {} as any,
   );
   return {
     read: async (req: any) => controller.publications(req),

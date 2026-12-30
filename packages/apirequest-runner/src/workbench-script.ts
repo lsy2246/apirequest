@@ -4,6 +4,7 @@ import type {
   SandboxTestResult,
   TestResult,
 } from "@apirequest/js-sandbox"
+import {combineScriptsWithIIFE} from "@apirequest/js-sandbox/scripting"
 import { runPreRequestScript, runTestScript } from "@apirequest/js-sandbox/node"
 import * as E from "fp-ts/Either"
 import { createHoppFetchHook } from "./utils/hopp-fetch"
@@ -15,11 +16,13 @@ export type WorkbenchScriptInput =
 export async function executeWorkbenchScript(input: WorkbenchScriptInput, signal: AbortSignal) {
   signal.throwIfAborted()
   const hoppFetchHook = createHoppFetchHook(signal)
+  // 直接执行的脚本也要捕获 await 后的异常，避免沙盒误报成功并提交暂存数据。
+  const script = combineScriptsWithIIFE([input.script])
   if (input.stage === "before") {
-    return runPreRequestScript(input.script, { ...input, hoppFetchHook })()
+    return runPreRequestScript(script, { ...input, hoppFetchHook })()
   }
 
-  const result = await runTestScript(input.script, { ...input, hoppFetchHook })()
+  const result = await runTestScript(script, { ...input, hoppFetchHook })()
   return E.map((value: TestResult): SandboxTestResult => ({
     envs: value.envs,
     tests: value.tests.length === 1 && value.tests[0].descriptor === "root"
@@ -41,7 +44,6 @@ export type WorkbenchRequestInput = {
 
 export async function prepareWorkbenchRequest(input: WorkbenchRequestInput, signal: AbortSignal) {
   const { HoppGQLRequest, HoppRESTRequest, makeCollection } = await import("@apirequest/data")
-  const { combineScriptsWithIIFE } = await import("@apirequest/js-sandbox/scripting")
   const { isGQLStubRequest, preProcessGQLRequest } = await import("./utils/gql-request")
   const { getEffectiveRESTRequest } = await import("./utils/pre-request")
   const { createRequest } = await import("./utils/request")

@@ -236,7 +236,7 @@
                     pendingCount > visibleProposals.length || nextCursor
                       ? 'workbench_mcp.approve_loaded'
                       : 'workbench_mcp.approve_all',
-                    { count: visibleProposals.length }
+                    { count: visibleItemCount }
                   )
             "
             :disabled="busy || listLoading || !!listError"
@@ -304,16 +304,21 @@
                 class="h-4 w-4 shrink-0 text-secondaryLight transition group-open:rotate-90"
               />
               <div class="min-w-0 flex-1">
-                <h3 class="font-medium text-secondaryDark">
-                  {{
-                    t(`workbench_mcp.operations.${proposal.change.operation}`)
-                  }}
-                  ·
-                  {{ t(`workbench_mcp.entities.${proposal.change.entity}`) }}
+                <h3 v-if="proposal.batchSize && proposal.status === 'pending'" class="font-medium text-secondaryDark">
+                  {{ t("workbench_mcp.batch_review", { count: proposal.batchSize }) }}
                 </h3>
-                <p class="truncate text-tiny text-secondaryLight">
-                  {{ proposal.change.reason }}
-                </p>
+                <template v-else>
+                  <h3 class="font-medium text-secondaryDark">
+                    {{
+                      t(`workbench_mcp.operations.${proposal.change.operation}`)
+                    }}
+                    ·
+                    {{ t(`workbench_mcp.entities.${proposal.change.entity}`) }}
+                  </h3>
+                  <p class="truncate text-tiny text-secondaryLight">
+                    {{ proposal.change.reason }}
+                  </p>
+                </template>
                 <p v-if="proposal.tokenName" class="truncate text-tiny text-secondaryLight">
                   {{ t("workbench_mcp.token_source", { name: proposal.tokenName }) }}
                 </p>
@@ -353,54 +358,65 @@
                 :title="t('state.loading')"
               />
               <template v-else>
-                <p class="whitespace-pre-wrap break-words">
-                  {{ proposalDetail.change.reason }}
-                </p>
-                <p class="mt-1 break-all text-tiny text-secondaryLight">
-                  {{ proposal.id }}
-                </p>
-                <p
-                  v-if="
-                    proposal.change.entity === 'documentation' &&
-                    proposal.change.operation !== 'delete'
-                  "
-                  class="mt-3 text-amber-600"
+                <section
+                  v-for="(entry,index) in proposalDetail.batch ?? [proposalDetail]"
+                  :key="entry.id"
+                  class="mb-3 border-b border-dividerLight pb-3"
                 >
-                  {{ t("workbench_mcp.publish_notice") }}
-                </p>
-                <p
-                  v-if="proposal.change.operation === 'delete'"
-                  class="mt-3 text-red-500"
-                >
-                  {{ t("workbench_mcp.delete_notice") }}
-                </p>
-                <p
-                  v-if="proposalDetail.changedFields?.length"
-                  class="mt-3 break-all text-tiny text-secondaryLight"
-                >
-                  {{ t("workbench_mcp.changed_fields") }} ·
-                  {{ proposalDetail.changedFields.join(", ") }}
-                </p>
-                <div class="mt-3 grid gap-3 lg:grid-cols-2">
-                  <div class="min-w-0">
-                    <h4 class="mb-2 text-secondaryLight">
-                      {{ t("workbench_mcp.before") }}
-                    </h4>
-                    <pre
-                      class="max-h-48 overflow-auto rounded bg-primaryLight p-3 text-tiny"
-                      >{{
-                        JSON.stringify(proposalDetail.before, null, 2)
-                      }}</pre>
+                  <h4 v-if="proposalDetail.batch" class="mb-2 font-medium">
+                    {{ index + 1 }} · {{ t(`workbench_mcp.operations.${entry.change.operation}`) }}
+                    · {{ t(`workbench_mcp.entities.${entry.change.entity}`) }}
+                    · {{ t(`workbench_mcp.statuses.${entry.status}`) }}
+                  </h4>
+                  <p class="whitespace-pre-wrap break-words">
+                    {{ entry.change.reason }}
+                  </p>
+                  <p class="mt-1 break-all text-tiny text-secondaryLight">
+                    {{ entry.change.id || entry.id }}
+                  </p>
+                  <p
+                    v-if="
+                      entry.change.entity === 'documentation' &&
+                      entry.change.operation !== 'delete'
+                    "
+                    class="mt-3 text-amber-600"
+                  >
+                    {{ t("workbench_mcp.publish_notice") }}
+                  </p>
+                  <p
+                    v-if="entry.change.operation === 'delete'"
+                    class="mt-3 text-red-500"
+                  >
+                    {{ t("workbench_mcp.delete_notice") }}
+                  </p>
+                  <p
+                    v-if="entry.changedFields?.length"
+                    class="mt-3 break-all text-tiny text-secondaryLight"
+                  >
+                    {{ t("workbench_mcp.changed_fields") }} ·
+                    {{ entry.changedFields.join(", ") }}
+                  </p>
+                  <div class="mt-3 grid gap-3 lg:grid-cols-2">
+                    <div class="min-w-0">
+                      <h4 class="mb-2 text-secondaryLight">
+                        {{ t("workbench_mcp.before") }}
+                      </h4>
+                      <pre
+                        class="max-h-48 overflow-auto rounded bg-primaryLight p-3 text-tiny"
+                        >{{
+                          JSON.stringify(entry.before, null, 2)
+                        }}</pre>
+                    </div>
+                    <div class="min-w-0">
+                      <h4 class="mb-2 text-secondaryLight">
+                        {{ t("workbench_mcp.after") }}
+                      </h4>
+                      <pre
+                        class="max-h-48 overflow-auto rounded bg-primaryLight p-3 text-tiny"
+                        >{{ JSON.stringify(entry.after, null, 2) }}</pre>
+                    </div>
                   </div>
-                  <div class="min-w-0">
-                    <h4 class="mb-2 text-secondaryLight">
-                      {{ t("workbench_mcp.after") }}
-                    </h4>
-                    <pre
-                      class="max-h-48 overflow-auto rounded bg-primaryLight p-3 text-tiny"
-                      >{{ JSON.stringify(proposalDetail.after, null, 2) }}</pre>
-                  </div>
-                </div>
+                </section>
                 <p class="mt-2 text-tiny text-secondaryLight">{{ new Date(proposalDetail.createdAt).toLocaleString() }} · {{ proposalDetail.tokenId }}
                   <span v-if="proposalDetail.durationMs != null"> · {{ proposalDetail.durationMs }} ms</span>
                 </p>
@@ -609,6 +625,7 @@ import {
 import WorkbenchPage from "~/components/workbench/Page.vue"
 import WorkbenchState from "~/components/workbench/State.vue"
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
+import { useWorkbenchUpdateBlocker } from "~/helpers/workbench-update"
 import { useRoute } from "vue-router"
 import { useI18n } from "~/composables/i18n"
 import { platform } from "~/platform"
@@ -671,6 +688,7 @@ const accessLabel = (access: McpPermission["access"]) => t(`workbench_mcp.permis
 const capabilities = ["read", "write", "execute"] as const
 type Capability = (typeof capabilities)[number]
 const showTokenForm = ref(false)
+useWorkbenchUpdateBlocker(() => busy.value || promptDirty.value || savingPrompt.value || showTokenForm.value)
 const editingToken = ref<McpTokenSummary>()
 const tokenName = ref("")
 const grants = ref<Partial<Record<string, McpPermission["access"]>>>({})
@@ -792,6 +810,9 @@ if (initialState?.proposals) {
 }
 const currentList = computed(() => proposalLists[view.value === "changes" ? "changes" : "pending"])
 const visibleProposals = computed(() => currentList.value.items)
+const visibleItemCount = computed(() =>
+  visibleProposals.value.reduce((sum, entry) => sum + (entry.batchSize ?? 1), 0)
+)
 const nextCursor = computed(() => currentList.value.nextCursor)
 const listLoading = computed(() => currentList.value.loading)
 const listError = computed(() => currentList.value.error)
@@ -1157,7 +1178,11 @@ const decide = async (id: string, approve: boolean) => {
   batchResult.value = undefined
   error.value = ""
   try {
-    await submitDecision(id, approve)
+    const result = await submitDecision(id, approve)
+    if (approve && result.batch) {
+      const applied = result.batch.filter(item => item.status === "applied").length
+      batchResult.value = { applied, unconfirmed: result.batch.length - applied }
+    }
     await refresh()
   } catch (e) {
     await refresh()
@@ -1177,7 +1202,8 @@ const approveAll = async () => {
   busy.value = true
   error.value = ""
   batchResult.value = undefined
-  batchProgress.value = { done: 0, total: queue.length }
+  const total = visibleItemCount.value
+  batchProgress.value = { done: 0, total }
   let applied = 0
 
   try {
@@ -1185,16 +1211,16 @@ const approveAll = async () => {
       if (!alive) return
       try {
         const result = await submitDecision(proposal.id, true)
-        if (result.status === "applied") applied++
+        applied += (result.batch ?? [result]).filter(item => item.status === "applied").length
       } catch {
         // 继续处理后面的提案。状态刷新后仍可逐条查看失败原因。
       }
-      batchProgress.value.done++
+      batchProgress.value.done += proposal.batchSize ?? 1
     }
     if (!alive) return
     await refresh()
     if (alive)
-      batchResult.value = { applied, unconfirmed: queue.length - applied }
+      batchResult.value = { applied, unconfirmed: total - applied }
   } finally {
     batchProgress.value = undefined
     busy.value = false

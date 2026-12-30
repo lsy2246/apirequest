@@ -1,3 +1,4 @@
+import { workbenchFetch } from "./workbench-update"
 import type { AutomationConfig } from "@apirequest/data"
 import type { RemoteCollectionIndex } from "./remote-collections"
 import type { RequestCaseSummary } from "./request-cases/automation"
@@ -5,6 +6,7 @@ import { serviceLimitMessage } from "./service-limit-error"
 import { platform } from "~/platform"
 
 export type McpProposalSummary = {
+  batchSize?: number
   id: string
   status: string
   createdAt: number
@@ -21,6 +23,7 @@ export type McpProposalSummary = {
 }
 
 export type McpProposal = McpProposalSummary & {
+  batch?: McpProposal[]
   change: McpProposalSummary["change"] & {
     id?: string
     data?: unknown
@@ -102,7 +105,7 @@ export async function workbenchMcpAPI<T>(
   }
   const base = import.meta.env.VITE_BACKEND_API_URL.replace(/\/$/, "")
   const payload = body === undefined ? undefined : JSON.stringify(body)
-  const response = await fetch(`${base}/workbench-mcp/${path}`, {
+  const response = await workbenchFetch(`${base}/workbench-mcp/${path}`, {
     credentials: "omit",
     cache: "no-store",
     signal,

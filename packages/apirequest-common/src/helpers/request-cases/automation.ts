@@ -63,11 +63,40 @@ export function collectionCaseChoices<T extends RequestCaseSummary>(
   return result
 }
 
+// 原始请求使用仅在选择器内有效的键，保存和执行时只传真实接口 ID，不生成虚拟测试用例。
+export const rawRequestKey = (id: string) => "\u0000request:" + id
+
+export function rawRequestChoices(
+  collections: HoppCollection[],
+  cases: Readonly<Record<string, readonly RequestCaseSummary[]>>,
+  loaded?: ReadonlySet<string>
+) {
+  const result: { requestID: string; refID: string; collectionID: string; entry: { id: string } }[] = []
+  function visit(folder: HoppCollection) {
+    folder.folders.forEach(visit)
+    for (const request of folder.requests) {
+      const id = request.id || request._ref_id
+      // 未展开的目录或局部搜索结果不能证明接口没有用例。
+      if (!id || isGQLRequest(request) || (loaded && !loaded.has(id))) continue
+      if (!casesForRequest(request, cases).length)
+        result.push({
+          requestID: id,
+          refID: request._ref_id ?? id,
+          collectionID: folder.id ?? folder._ref_id ?? "",
+          entry: { id: rawRequestKey(id) },
+        })
+    }
+  }
+  collections.forEach(visit)
+  return result
+}
+
 export type AutomationCaseNode = {
   key: string
   kind: "folder" | "request" | "case"
   name: string
   method?: string
+  raw?: boolean
   timeoutMs?: number
   caseIDs: string[]
   children: AutomationCaseNode[]
@@ -75,7 +104,8 @@ export type AutomationCaseNode = {
 
 export function automationCaseTree(
   collections: HoppCollection[],
-  cases: Readonly<Record<string, readonly RequestCaseSummary[]>>
+  cases: Readonly<Record<string, readonly RequestCaseSummary[]>>,
+  rawRequests?: ReadonlySet<string>
 ): AutomationCaseNode[] {
   const folder = (
     collection: HoppCollection,
@@ -97,13 +127,15 @@ export function automationCaseTree(
               caseIDs: [entry.id],
               children: [],
             }))
+        const raw = !children.length && !isGQLRequest(request) && rawRequests?.has(id)
         return {
           key: `request:${id}`,
+          raw,
           kind: "request",
           name: request.name,
           method: isGQLRequest(request) ? "GQL" : request.method,
           children,
-          caseIDs: children.flatMap((child) => child.caseIDs),
+          caseIDs: raw ? [rawRequestKey(id)] : children.flatMap((child) => child.caseIDs),
         }
       }),
     ]

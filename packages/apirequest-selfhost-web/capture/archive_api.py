@@ -30,12 +30,17 @@ class CaptureArchiveAPI:
                 if item.get('importing'):
                     continue
                 item['active'] = item['id'] in self.active_ids()
+                if not item['active']:
+                    item.setdefault('closedAt', int((folder / 'session.json').stat().st_mtime * 1000))
                 yield item
             except (OSError, ValueError):
                 continue
 
     def active_ids(self):
-        return {archive.id for archive in ([self.capture.archive] if self.capture.archive else []) + self.capture.retired if not archive.closed}
+        session = getattr(self.capture, 'session', self.capture)
+        task = getattr(session, 'replay_task', None)
+        replay = {getattr(session, 'replay_session', None)} if task and not task.done() else set()
+        return replay | {archive.id for archive in ([self.capture.archive] if self.capture.archive else []) + self.capture.retired if not archive.closed}
 
     def session(self, id):
         if not valid_id(id):
@@ -244,9 +249,12 @@ class CaptureArchiveAPI:
                     manifest['name'] = name
                     Archive.write_json(folder / 'session.json', manifest)
                 return {}
-            if manifest['id'] in self.active_ids():
+            if manifest.get('importing') or manifest['id'] in self.active_ids():
                 raise ValueError('busy')
             if action == 'archive_delete':
+                if 'expected' in body and json.loads(body['expected']) != [
+                        manifest[k] for k in ('date', 'count', 'bytes', 'name')]:
+                    raise ValueError('revision_conflict')
                 shutil.rmtree(folder)
             else:
                 entry = dict(body['entry'], replayable=False, paused=None)

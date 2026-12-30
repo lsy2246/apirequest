@@ -65,6 +65,18 @@ describe('background worker pause checkpoints', () => {
     const worker = (Worker as unknown as jest.Mock).mock.results[0].value;
     worker.emit('message', 'ready');
     const port = worker.postMessage.mock.calls[0][0].port.peer;
+    // 请求解析数据引用时，工作线程先结束只读会话，再发送本次请求的执行进度。
+    const reply = { postMessage: jest.fn(), close: jest.fn() };
+    port.emit('message', {
+      tableCall: {
+        command: JSON.stringify({ key: 'read-session', finish: false }),
+        buffer: new SharedArrayBuffer(4),
+        reply,
+      },
+    });
+    await Promise.resolve();
+    expect(reply.postMessage).toHaveBeenCalledWith(JSON.stringify({ value: true }));
+    expect(progress).not.toHaveBeenCalled();
     port.emit('message', {
       progress: {
         completed: 1,

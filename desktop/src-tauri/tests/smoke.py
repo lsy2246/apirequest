@@ -105,10 +105,17 @@ def exercise_mcp(root, target, stopped):
             return json.load(response)
 
     def tool(name, args):
-        response = rpc("tools/call", {"name": name, "arguments": args})["result"]
+        batch = name not in ("workbench_help", "workbench_actions", "workbench_state")
+        response = rpc("tools/call", {"name": name, "arguments": {"items": [args]} if batch else args})["result"]
         if response["isError"]:
             raise RuntimeError(response["content"][0]["text"])
-        return json.loads(response["content"][0]["text"])
+        data = json.loads(response["content"][0]["text"])
+        if not batch:
+            return data
+        item, = data["results"]
+        if not item["success"]:
+            raise RuntimeError(item["error"])
+        return item["data"]
 
     for wrong_headers, status in (({"Content-Type": "application/json"}, 401), ({**headers, "Origin": "https://foreign.invalid"}, 403)):
         try:

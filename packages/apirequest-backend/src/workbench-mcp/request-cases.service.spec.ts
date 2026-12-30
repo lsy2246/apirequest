@@ -46,9 +46,19 @@ describe('server request cases', () => {
     expect(catalog.cases).toEqual({});
     expect(prisma.userRequestSummary.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { userUid: 'owner', id: { in: ['request-1'] }, gql: false },
+        where: { userUid: 'owner', gql: false },
       }),
     );
+  });
+
+  it('查询接口名时返回无用例接口，区分没有用例和部分用例', async () => {
+    prisma.$queryRaw.mockResolvedValueOnce([{ requestID: 'request-1', revision: 0, entry: null }]);
+    const result = await service.catalog('owner', [], { type: 'search', query: 'Request' });
+    expect(result.coverage?.requestIDs).toEqual(['request-1']);
+    expect(result.cases).toEqual({});
+    prisma.$queryRaw.mockResolvedValueOnce([{ requestID: 'request-1', revision: 1, summary: null, hasCases: true }]);
+    const partial = await service.catalog('owner', ['request-1'], { type: 'selection', caseIDs: ['gone'] });
+    expect(partial.coverage?.requestIDs).toEqual([]);
   });
 
   it('covers nested folders in a single recursive catalog read', async () => {
@@ -184,6 +194,18 @@ describe('saved plan case selections', () => {
       }),
     ).rejects.toThrow('Selected case no longer exists');
     expect(prisma.workbenchConfig.create).not.toHaveBeenCalled();
+  });
+
+  it('混合模式可仅保存原始请求，拒绝把已有用例的接口当作空接口执行', async () => {
+    const { service, cases, prisma } = fixture();
+    prisma.userRequest.findMany.mockResolvedValue([{ id: 'request-1', collectionID: 'folder', workbenchCases: null }]);
+    cases.batchSnapshot.mockResolvedValue({ cases: {}, revisions: {} });
+    const config = { ...selection, casesOnly: false, selectedCaseIDs: [] };
+    await service.save('owner', { ...plan, config, caseRevisions: { 'request-1': 0 } });
+    const saved = JSON.parse(prisma.workbenchConfig.create.mock.calls[0][0].data.value).config;
+    expect(saved.followSelection).toEqual({ folderIDs: ['folder'], requestIDs: ['request-1'] });
+    cases.batchSnapshot.mockResolvedValue({ cases: { 'request-1': [entry] }, revisions: { 'request-1': 1 } });
+    await expect(service.save('owner', { ...plan, config })).rejects.toThrow('Request cases changed');
   });
 
   it('requires the current revision before saving the case IDs', async () => {

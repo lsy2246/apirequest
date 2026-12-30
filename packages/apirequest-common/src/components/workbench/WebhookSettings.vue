@@ -17,19 +17,22 @@
       <p v-if="!channels.length && !draft" class="mt-5 text-secondaryLight">
         {{ t("automation_webhook.no_channels") }}
       </p>
-      <div class="mt-5 space-y-3" data-testid="notification-channel-list">
+      <div
+        class="mt-5 divide-y divide-dividerLight"
+        data-testid="notification-channel-list"
+      >
         <div
           v-for="channel in channels"
           :key="channel.id"
-          class="rounded-lg border border-divider p-4"
+          class="py-3"
           :data-channel-id="channel.id"
         >
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="min-w-0">
+          <div class="channel-row">
+            <div class="channel-name">
               <strong class="break-words text-secondaryDark">{{
                 channel.name
               }}</strong
-              ><span class="ml-3 text-xs text-secondaryLight">{{
+              ><span class="text-xs text-secondaryLight">{{
                 channel.format === "feishu"
                   ? t("automation_webhook.feishu")
                   : "Webhook"
@@ -86,107 +89,108 @@
           </div>
         </div>
       </div>
-      <form
+      <SettingsDrawer
         v-if="draft"
-        class="mt-5 max-w-2xl space-y-4 rounded-lg border border-divider p-4"
-        @submit.prevent="save"
+        :busy="busy"
+        :dirty="dirty"
+        :title="
+          t(
+            draft.id
+              ? 'automation_webhook.edit_channel'
+              : 'automation_webhook.add_channel'
+          )
+        "
+        @close="draft = undefined"
       >
-        <h4 class="font-semibold text-secondaryDark">
-          {{
-            t(
-              draft.id
-                ? "automation_webhook.edit_channel"
-                : "automation_webhook.add_channel"
-            )
-          }}
-        </h4>
-        <fieldset :disabled="busy" class="space-y-4">
-          <label class="block space-y-2"
-            ><span>{{ t("automation_webhook.channel_name") }}</span
-            ><input
-              v-model.trim="draft.name"
-              class="input w-full"
-              required
-          /></label>
-          <label class="block space-y-2"
-            ><span>{{ t("automation_webhook.format") }}</span
-            ><WorkbenchSelect
-              v-model="draft.format"
-              :label="t('automation_webhook.format')"
-              :options="[
-                { value: 'json', label: 'Webhook' },
-                { value: 'feishu', label: t('automation_webhook.feishu') },
-              ]"
-          /></label>
-          <label class="block space-y-2"
-            ><span>{{ t("automation_webhook.url") }}</span
-            ><input
-              v-model.trim="draft.url"
-              type="url"
-              class="input w-full"
-              :placeholder="
-                draft.format === 'feishu'
-                  ? 'https://open.feishu.cn/open-apis/bot/v2/hook/…'
-                  : 'https://example.com/webhook'
-              "
-              required
-          /></label>
-          <p class="text-xs text-secondaryLight">
-            {{
-              t(
-                draft.format === "feishu"
-                  ? "automation_webhook.format_feishu"
-                  : "automation_webhook.format_json"
-              )
-            }}
-          </p>
-          <label class="block space-y-2"
-            ><span>{{ t("automation_webhook.secret") }}</span
-            ><input
-              v-model="draft.secret"
-              type="password"
-              class="input w-full"
-              autocomplete="new-password"
-              :placeholder="
-                draft.hasSecret
-                  ? t('automation_webhook.secret_saved')
-                  : t('automation_webhook.optional')
-              "
-          /></label>
-          <p class="text-xs text-secondaryLight">
-            {{
-              t(
-                draft.format === "feishu"
-                  ? "automation_webhook.feishu_secret_help"
-                  : "automation_webhook.secret_help"
-              )
-            }}
-          </p>
-          <WorkbenchToggle
-            v-if="draft.hasSecret"
-            v-model="draft.removeSecret"
-            >{{ t("automation_webhook.remove_secret") }}</WorkbenchToggle
-          >
-          <WorkbenchToggle v-model="draft.enabled">{{
-            t("automation_webhook.channel_enabled")
-          }}</WorkbenchToggle>
-        </fieldset>
-        <div class="flex gap-3">
-          <HoppButtonPrimary
-            type="submit"
-            :label="t('action.save')"
-            :loading="busy"
-            :disabled="busy"
-          /><HoppButtonSecondary
-            type="button"
-            :label="t('action.cancel')"
-            :disabled="busy"
-            @click="draft = undefined"
-          />
-        </div>
-      </form>
+        <form class="mt-5 space-y-4" @submit.prevent="save">
+          <fieldset :disabled="busy" class="space-y-4">
+            <label class="block space-y-2"
+              ><span>{{ t("automation_webhook.channel_name") }}</span
+              ><input v-model.trim="draft.name" class="input w-full" required
+            /></label>
+            <label class="block space-y-2"
+              ><span>{{ t("automation_webhook.format") }}</span
+              ><WorkbenchSelect
+                v-model="draft.format"
+                :label="t('automation_webhook.format')"
+                :options="[
+                  { value: 'json', label: 'Webhook' },
+                  { value: 'feishu', label: t('automation_webhook.feishu') },
+                ]"
+            /></label>
+            <label class="block space-y-2"
+              ><span>{{ t("automation_webhook.url") }}</span
+              ><input
+                v-model.trim="draft.url"
+                type="url"
+                class="input w-full"
+                :placeholder="
+                  draft.format === 'feishu'
+                    ? 'https://open.feishu.cn/open-apis/bot/v2/hook/…'
+                    : 'https://example.com/webhook'
+                "
+                required
+            /></label>
+            <p class="text-xs text-secondaryLight">
+              {{
+                t(
+                  draft.format === "feishu"
+                    ? "automation_webhook.format_feishu"
+                    : "automation_webhook.format_json"
+                )
+              }}
+            </p>
+            <label class="block space-y-2"
+              ><span>{{ t("automation_webhook.secret") }}</span
+              ><input
+                v-model="draft.secret"
+                type="password"
+                class="input w-full"
+                autocomplete="new-password"
+                :placeholder="
+                  draft.hasSecret
+                    ? t('automation_webhook.secret_saved')
+                    : t('automation_webhook.optional')
+                "
+            /></label>
+            <p class="text-xs text-secondaryLight">
+              {{
+                t(
+                  draft.format === "feishu"
+                    ? "automation_webhook.feishu_secret_help"
+                    : "automation_webhook.secret_help"
+                )
+              }}
+            </p>
+            <WorkbenchToggle
+              v-if="draft.hasSecret"
+              v-model="draft.removeSecret"
+              >{{ t("automation_webhook.remove_secret") }}</WorkbenchToggle
+            >
+            <WorkbenchToggle v-model="draft.enabled">{{
+              t("automation_webhook.channel_enabled")
+            }}</WorkbenchToggle>
+          </fieldset>
+          <div class="flex gap-3">
+            <HoppButtonPrimary
+              type="submit"
+              :label="t('action.save')"
+              :loading="busy"
+              :disabled="busy"
+            /><HoppButtonSecondary
+              type="button"
+              :label="t('action.cancel')"
+              :disabled="busy"
+              @click="draft = undefined"
+            />
+          </div>
+          <p v-if="error" role="alert" class="text-red-500">{{ error }}</p>
+        </form>
+      </SettingsDrawer>
     </template>
-    <p v-if="error" role="alert" class="mt-4 text-red-500">{{ error }}</p>
+    <p v-if="error && !draft" role="alert" class="mt-4 text-red-500">
+      {{ error }}
+    </p>
     <HoppButtonSecondary
       v-if="loadFailed"
       :label="t('action.retry')"
@@ -198,7 +202,8 @@
   </section>
 </template>
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from "vue"
+import SettingsDrawer from "../settings/Drawer.vue"
+import { computed, onBeforeUnmount, ref } from "vue"
 import { useI18n } from "~/composables/i18n"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 import type { NotificationChannel } from "~/helpers/notification-channels"
@@ -222,6 +227,11 @@ const draft = ref<{
   removeSecret: boolean
   enabled: boolean
 }>()
+const initial = ref("")
+const dirty = computed(
+  () => !!draft.value && JSON.stringify(draft.value) !== initial.value
+)
+defineExpose({ dirty, ready: computed(() => !loading.value) })
 const controller = new AbortController(),
   endpoint = "automation/notification-channels"
 async function load() {
@@ -254,6 +264,7 @@ function edit(channel?: NotificationChannel) {
     secret: "",
     removeSecret: false,
   }
+  initial.value = JSON.stringify(draft.value)
 }
 async function operation(task: () => Promise<void>) {
   if (busy.value) return
@@ -325,3 +336,22 @@ async function test(channel: NotificationChannel) {
 void load()
 onBeforeUnmount(() => controller.abort())
 </script>
+<style scoped>
+.channel-row,
+.channel-name {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+}
+.channel-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.channel-name {
+  grid-template-columns: minmax(0, 2fr) minmax(85px, 1fr);
+}
+@media (max-width: 800px) {
+  .channel-row {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

@@ -14,7 +14,7 @@ import { WorkspaceIndexService } from './workspace-index.service';
 import { Prisma } from 'src/generated/prisma/client';
 
 type Summary = Pick<RequestCase, 'id' | 'name' | 'timeoutMs'>;
-type CatalogRow = { requestID: string; summary: unknown; revision: number };
+type CatalogRow = { requestID: string; summary: unknown; revision: number; hasCases?: boolean };
 type CatalogIndex = Awaited<ReturnType<WorkspaceIndexService['index']>>;
 
 @Injectable()
@@ -103,16 +103,16 @@ export class WorkbenchRequestCasesService {
       if (scope.type === 'selection') {
         const ids =
           scope.caseIDs === undefined ? undefined : this.ids(scope.caseIDs);
-        if (!selected.length || ids?.length === 0) rows = [];
-        else if (!ids) {
+        if (!selected.length) rows = [];
+        else if (!ids?.length) {
           rows = await this.prisma.workbenchRequestCases.findMany({
             where: { ownerUid, requestID: { in: selected } },
             select: { requestID: true, summary: true, revision: true },
           });
           coverage = { folderIDs: [], requestIDs: selected };
-        } else
+        } else {
           rows = await this.prisma.$queryRaw<CatalogRow[]>`
-          SELECT cases."requestID", cases."revision", (
+          SELECT cases."requestID", cases."revision", jsonb_array_length(cases."summary") > 0 AS "hasCases", (
             SELECT jsonb_agg(item.entry ORDER BY item.position)
             FROM jsonb_array_elements(cases."summary") WITH ORDINALITY AS item(entry, position)
             WHERE item.entry->>'id' IN (${Prisma.join(ids)})
@@ -120,6 +120,10 @@ export class WorkbenchRequestCasesService {
           FROM "WorkbenchRequestCases" cases
           WHERE cases."ownerUid" = ${ownerUid} AND cases."requestID" IN (${Prisma.join(selected)})
         `;
+          // 只返回已选用例时，不能把过滤后为空的接口误认成没有用例。
+          const populated = new Set(rows.filter(row => row.hasCases || (Array.isArray(row.summary) && row.summary.length)).map(row => row.requestID));
+          coverage = { folderIDs: [], requestIDs: selected.filter(id => !populated.has(id)) };
+        }
       } else if (
         scope.type === 'folder' &&
         typeof scope.collectionID === 'string' &&
@@ -157,13 +161,13 @@ export class WorkbenchRequestCasesService {
       ) {
         const pattern = `%${scope.query.trim().replace(/[\\%_]/g, '\\$&')}%`;
         const matches = await this.prisma.$queryRaw<
-          { requestID: string; revision: number; entry: Summary }[]
+          { requestID: string; revision: number; entry: Summary | null }[]
         >`
-          SELECT cases."requestID", cases."revision", item.entry
-          FROM "WorkbenchRequestCases" cases
-          JOIN "UserRequestSummary" summary ON summary."id" = cases."requestID" AND summary."userUid" = cases."ownerUid"
-          CROSS JOIN LATERAL jsonb_array_elements(cases."summary") WITH ORDINALITY AS item(entry, position)
-          WHERE cases."ownerUid" = ${ownerUid} AND NOT summary."gql"
+          SELECT summary."id" AS "requestID", COALESCE(cases."revision", 0) AS "revision", item.entry
+          FROM "UserRequestSummary" summary
+          LEFT JOIN "WorkbenchRequestCases" cases ON summary."id" = cases."requestID" AND summary."userUid" = cases."ownerUid"
+          LEFT JOIN LATERAL jsonb_array_elements(cases."summary") WITH ORDINALITY AS item(entry, position) ON TRUE
+          WHERE summary."userUid" = ${ownerUid} AND NOT summary."gql"
             AND (item.entry->>'name' ILIKE ${pattern} OR summary."title" ILIKE ${pattern})
           ORDER BY summary."orderIndex", cases."requestID", item.position
         `;
@@ -171,7 +175,14 @@ export class WorkbenchRequestCasesService {
           string,
           { requestID: string; summary: Summary[]; revision: number }
         >();
+        const rowsFromEmpty: CatalogRow[] = [];
+        coverage = { folderIDs: [], requestIDs: [] };
         for (const { requestID, revision, entry } of matches) {
+          if (!entry) {
+            coverage.requestIDs.push(requestID);
+            if (revision) rowsFromEmpty.push({ requestID, revision, summary: [] });
+            continue;
+          }
           const current = grouped.get(requestID) ?? {
             requestID,
             summary: [],
@@ -180,7 +191,7 @@ export class WorkbenchRequestCasesService {
           current.summary.push(entry);
           grouped.set(requestID, current);
         }
-        rows = [...grouped.values()];
+        rows = [...grouped.values(), ...rowsFromEmpty];
       } else throw new BadRequestException('Invalid catalog scope');
     }
     const cases: Record<string, Summary[]> = {};
@@ -189,11 +200,11 @@ export class WorkbenchRequestCasesService {
       if (Array.isArray(summary) && summary.length)
         cases[row.requestID] = summary;
     }
-    const ids = [...new Set([...Object.keys(cases), ...selected])];
+    const ids = [...new Set([...Object.keys(cases), ...selected, ...(coverage?.requestIDs ?? [])])];
     const [index, requests] = await Promise.all([
       catalogIndex ?? this.workspaceIndex.index(ownerUid, true),
       this.prisma.userRequestSummary.findMany({
-        where: { userUid: ownerUid, id: { in: ids }, gql: false },
+        where: { userUid: ownerUid, ...(rawScope === undefined ? {} : { id: { in: ids } }), gql: false },
         orderBy: [{ orderIndex: 'asc' }, { id: 'asc' }],
       }),
     ]);

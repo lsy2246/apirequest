@@ -1,4 +1,4 @@
-import { mcpReport, parseMcpResourceChange } from '@apirequest/data';
+import { isBatchTool, mcpReport, parseMcpResourceChange } from '@apirequest/data';
 import { createHash } from 'node:crypto';
 import { MCP_GUIDE, WorkbenchMcpService } from './mcp.service';
 import { LOCAL_WORKSPACE_UID } from 'src/auth/local-workspace/policy';
@@ -48,6 +48,15 @@ const cases = [
   },
 ];
 
+// 单项场景也通过真实数组协议，只在测试断言前拆出该项。
+async function one(service: WorkbenchMcpService, name: string, args: unknown, auth: {uid:string;epoch:string}) {
+  if (!isBatchTool(name)) return service.tool(name, args, auth);
+  const reply = await service.tool(name, {items:[args]}, auth) as any;
+  const item = reply.results[0];
+  if (!item.success && !item.data) throw new Error(item.error);
+  return item.data;
+}
+
 function fixture(required?: boolean) {
   const rows = new Map<string, any>();
   rows.set(tokenSetID, {
@@ -72,9 +81,12 @@ function fixture(required?: boolean) {
       value: JSON.stringify({ required }),
     });
   const prisma = {
+    $transaction: (writes: Promise<unknown>[]) => Promise.all(writes),
     workbenchConfig: {
       findFirst: jest.fn(async ({ where }) => rows.get(where.id) ?? null),
-      findMany: jest.fn(async (): Promise<any[]> => []),
+      findMany: jest.fn(async (args?: any): Promise<any[]> =>
+        (args?.where?.id?.in ?? []).map((id: string) => rows.get(id)).filter(Boolean).reverse(),
+      ),
       aggregate: jest.fn(async () => ({
         _count: 0,
         _min: { proposalExpiresAt: null as Date | null },
@@ -136,7 +148,7 @@ function fixture(required?: boolean) {
 describe('workspace MCP instructions', () => {
   it('applies the owner prompt to every token without changing approval or permissions', async () => {
     const { service } = fixture();
-    const help = (id = epoch) => service.tool('workbench_help', {}, { uid, epoch: id }) as Promise<any>;
+    const help = (id = epoch) => one(service, 'workbench_help', {}, { uid, epoch: id }) as Promise<any>;
     const original = await help();
     expect(original.instructions).toContain('cannot approve');
     const second = await service.createToken(uid, {
@@ -163,7 +175,7 @@ describe('workspace MCP instructions', () => {
     for (const input of [{ enabled: 'false', text: 'x' }, { enabled: true, text: 1 },
       { enabled: true, text: 'x', tokenId: epoch }])
       await expect(service.setCustomPrompt(uid, input)).rejects.toThrow('Invalid MCP prompt');
-    await expect(service.tool('custom-prompt', { enabled: true, text: 'x' }, { uid, epoch })).rejects.toThrow();
+    await expect(one(service, 'custom-prompt', { enabled: true, text: 'x' }, { uid, epoch })).rejects.toThrow();
     expect((await service.state(uid)).customPrompt).toEqual({ enabled: false, text: '' });
   });
 });
@@ -322,9 +334,9 @@ describe('expanded resource tools', () => {
     };
     domain.list.mockResolvedValue({ items: [data], nextOffset: null });
     domain.get.mockResolvedValue(data);
-    expect(await service.tool('workbench_list', { entity: 'request' }, auth))
+    expect(await one(service, 'workbench_list', { entity: 'request' }, auth))
       .toEqual({ items: [data], nextOffset: null });
-    expect(await service.tool('workbench_get', { entity: 'request', id: 'req' }, auth))
+    expect(await one(service, 'workbench_get', { entity: 'request', id: 'req' }, auth))
       .toMatchObject({ data });
   });
   it('keeps every recorded step and its nested details', () => {
@@ -338,7 +350,7 @@ describe('expanded resource tools', () => {
   it('uses the resource registry for reads and lists', async () => {
     const { service, resources, domain } = fixture();
     resources.list.mockResolvedValue({ items: [{ id: 'capture-record' }], nextOffset: null });
-    await expect(service.tool('workbench_list', { entity: 'capture_record', scope: 'capture-session', limit: 10 }, auth)).resolves.toEqual({ items: [{ id: 'capture-record' }], nextOffset: null });
+    await expect(one(service, 'workbench_list', { entity: 'capture_record', scope: 'capture-session', limit: 10 }, auth)).resolves.toEqual({ items: [{ id: 'capture-record' }], nextOffset: null });
     expect(resources.list).toHaveBeenCalledWith('capture_record', uid, 10, 0, 'capture-session');
     expect(domain.list).not.toHaveBeenCalled();
   });
@@ -346,12 +358,12 @@ describe('expanded resource tools', () => {
   it('requires approval for expanded resource changes when the switch is enabled', async () => {
     const { service, resources } = fixture(true);
     const input = { entity: 'capture_settings', id: 'workspace', operation: 'update', data: { systemProxy: true }, reason: 'Prepare workspace proxy mode', idempotencyKey: 'capture-settings-test' };
-    const pending = await service.tool('workbench_propose_change', input, auth) as { id: string; status: string };
+    const pending = await one(service, 'workbench_propose_change', input, auth) as { id: string; status: string };
     expect(pending.status).toBe('pending');
     expect(resources.apply).not.toHaveBeenCalled();
     await expect(service.decide(pending.id, true, { uid } as any)).resolves.toMatchObject({ status: 'applied' });
     expect(resources.apply).toHaveBeenCalledTimes(1);
-    await expect(service.tool('workbench_propose_change', input, auth)).resolves.toMatchObject({ status: 'applied' });
+    await expect(one(service, 'workbench_propose_change', input, auth)).resolves.toMatchObject({ status: 'applied' });
     expect(resources.apply).toHaveBeenCalledTimes(1);
   });
 
@@ -368,17 +380,17 @@ describe('expanded resource tools', () => {
       reason: 'Create a static mock',
       idempotencyKey: 'direct-expanded-mock',
     };
-    const result = await service.tool('workbench_propose_change', input, auth);
+    const result = await one(service, 'workbench_propose_change', input, auth);
     expect(result).toMatchObject({ status: 'applied', automatic: true, result: { id: 'mock-created' } });
     expect(result).toMatchObject({ change: input, after: input.data });
-    await expect(service.tool('workbench_propose_change', input, auth)).resolves.toEqual(result);
+    await expect(one(service, 'workbench_propose_change', input, auth)).resolves.toEqual(result);
     expect(resources.apply).toHaveBeenCalledTimes(1);
   });
 
   it('preserves variables, overrides and assertion values in authorized case reads', async () => {
     const { service, resources } = fixture();
     resources.get.mockResolvedValueOnce({ id: 'request-1', cases: [{ id: 'case-1', name: 'Positive case', variables: { session: 'private' }, overrides: { password: 'stored-secret' }, assertions: [{ id: 'assertion-1', target: 'json', expected: 'signed-response' }] }] } as any);
-    const result = await service.tool('workbench_get', { entity: 'request_cases', id: 'request-1' }, auth);
+    const result = await one(service, 'workbench_get', { entity: 'request_cases', id: 'request-1' }, auth);
     expect(result).toMatchObject({ data: { id: 'request-1', cases: [{ id: 'case-1', name: 'Positive case' }] } });
     expect(result).toMatchObject({ data: { cases: [{
       variables: { session: 'private' }, overrides: { password: 'stored-secret' },
@@ -432,7 +444,7 @@ describe('scoped tokens', () => {
     await expect(service.copyToken(uid, first.token.id)).resolves.toEqual({ mcpServers: first.mcpServers });
     await expect(service.copyToken(uid, first.token.id)).resolves.toEqual({ mcpServers: first.mcpServers });
     expect(await service.state(uid)).toMatchObject({ tokens: [first.token, second.token] });
-    await expect(service.tool('workbench_change_status', { proposalID: firstProposal.id }, secondAuth))
+    await expect(one(service, 'workbench_change_status', { proposalID: firstProposal.id }, secondAuth))
       .rejects.toThrow('Proposal not found');
 
     await service.deleteToken(uid, first.token.id);
@@ -462,16 +474,16 @@ describe('scoped tokens', () => {
     expect(prisma.workbenchConfig.findMany).not.toHaveBeenCalled();
     await expect(service.authorize(tokenSecret(created))).resolves.toEqual({ ...auth, permissions });
     await expect(service.copyToken(uid, auth.epoch)).resolves.toEqual({ mcpServers: created.mcpServers });
-    await expect(service.tool('workbench_help', {}, auth)).resolves.toMatchObject({ permissions });
+    await expect(one(service, 'workbench_help', {}, auth)).resolves.toMatchObject({ permissions });
     await expect(submit('edit-permission-3')).rejects.toThrow('does not have write access');
-    await expect(service.tool('workbench_change_status', { proposalID: first.id }, auth))
+    await expect(one(service, 'workbench_change_status', { proposalID: first.id }, auth))
       .resolves.toMatchObject({ status: 'pending' });
     await expect(service.decide(first.id, true, { uid } as any)).resolves.toMatchObject({ status: 'applied' });
 
     await service.updateTokenPermissions(uid, auth.epoch, {
       permissions: [{ resource: 'mock', access: 'read' }],
     });
-    await expect(service.tool('workbench_change_status', { proposalID: second.id }, auth))
+    await expect(one(service, 'workbench_change_status', { proposalID: second.id }, auth))
       .rejects.toThrow('Proposal not found');
     await expect(service.proposal(uid, second.id)).resolves.toMatchObject({ status: 'pending' });
     await expect(service.decide(second.id, false, { uid } as any)).resolves.toMatchObject({ status: 'rejected' });
@@ -507,11 +519,11 @@ describe('scoped tokens', () => {
       permissions: [{ resource: 'mock', access: 'read' }, { resource: 'request_cases', access: 'write' }],
     });
     const auth = await service.authorize(tokenSecret(result));
-    await expect(service.tool('workbench_help', {}, auth)).resolves.toMatchObject({
+    await expect(one(service, 'workbench_help', {}, auth)).resolves.toMatchObject({
       entities: ['mock', 'request_cases'],
       permissions: result.token.permissions,
     });
-    await expect(service.tool('workbench_list', { entity: 'history' }, auth))
+    await expect(one(service, 'workbench_list', { entity: 'history' }, auth))
       .rejects.toThrow('does not have read access');
     await expect(service.propose({
       entity: 'mock', operation: 'create', data: { name: 'Unauthorized' },
@@ -544,11 +556,11 @@ describe('workbench execution grants', () => {
   const input = { action:'automation.run', params:{planId:'example'}, idempotencyKey:'one-run-001' };
   it('keeps write-only tokens from discovering or invoking commands', async () => {
     const {service,executor} = fixture(false);
-    const actions = await service.tool('workbench_actions',{prefix:'automation.'},auth) as {action:string}[];
+    const actions = await one(service, 'workbench_actions',{prefix:'automation.'},auth) as {action:string}[];
     expect(actions.map(item=>item.action)).toContain('automation.create');
     expect(actions.map(item=>item.action)).not.toContain('automation.run');
-    await expect(service.tool('workbench_execute',input,auth)).rejects.toThrow('unauthorized');
-    await expect(service.tool('workbench_task',{taskId:'job-one'},auth)).rejects.toThrow('unauthorized');
+    await expect(one(service, 'workbench_execute',input,auth)).rejects.toThrow('unauthorized');
+    await expect(one(service, 'workbench_task',{taskId:'job-one'},auth)).rejects.toThrow('unauthorized');
     expect(executor.execute).not.toHaveBeenCalled();
   });
 
@@ -556,21 +568,21 @@ describe('workbench execution grants', () => {
     const {service,executor} = fixture(false);
     await service.updateTokenPermissions(uid,epoch,{permissions:[{resource:'automation',access:'execute'}]});
     const args = {...input,params:{planId:'example',execution:{headers:{Authorization:'test-value'}}}};
-    const result = await service.tool('workbench_execute',args,auth);
+    const result = await one(service, 'workbench_execute',args,auth);
     expect(result).toMatchObject({status:'applied',automatic:true,tokenId:epoch,durationMs:expect.any(Number),
       result:{taskId:'job-one'},change:{operation:'execute',data:{params:args.params}}});
-    await expect(service.tool('workbench_execute',args,auth)).resolves.toEqual(result);
+    await expect(one(service, 'workbench_execute',args,auth)).resolves.toEqual(result);
     expect(executor.execute).toHaveBeenCalledTimes(1);
     await expect(service.ownerTask(uid,(result as {id:string}).id,true)).resolves.toMatchObject({action:'automation.stop',params:{id:'job-one'}});
-    await expect(service.tool('workbench_execute',input,auth)).rejects.toThrow('another change');
-    await expect(service.tool('workbench_execute',{action:'automation.delete',params:{id:'abc'}},auth)).rejects.toThrow('unauthorized');
-    await expect(service.tool('workbench_task',{taskId:'job-one'},auth)).resolves.toMatchObject({action:'automation.status'});
+    await expect(one(service, 'workbench_execute',input,auth)).rejects.toThrow('another change');
+    await expect(one(service, 'workbench_execute',{action:'automation.delete',params:{id:'abc'}},auth)).rejects.toThrow('unauthorized');
+    await expect(one(service, 'workbench_task',{taskId:'job-one'},auth)).resolves.toMatchObject({action:'automation.status'});
   });
 
   it('does not execute pending actions or allow a stale execution permission',async()=>{
     const {service,executor}=fixture(true);
     await service.updateTokenPermissions(uid,epoch,{permissions:[{resource:'automation',access:'full'}]});
-    const result=await service.tool('workbench_execute',input,auth) as {id:string;status:string};
+    const result=await one(service, 'workbench_execute',input,auth) as {id:string;status:string};
     expect(result.status).toBe('pending');
     await service.updateTokenPermissions(uid,epoch,{permissions:[{resource:'automation',access:'read'}]});
     await expect(service.decide(result.id,true,{uid} as any)).rejects.toThrow('unauthorized');
@@ -579,15 +591,290 @@ describe('workbench execution grants', () => {
   it('binds aliases to one action and rejects invalid inputs and cross-module writes',async()=>{
     const {service,executor}=fixture(false);
     await service.updateTokenPermissions(uid,epoch,{permissions:[{resource:'workspace',access:'full'}]});
-    await expect(service.tool('workbench_state',{action:'workspace.switch'},auth)).rejects.toThrow();
-    await expect(service.tool('workbench_execute',{action:'request.send'},auth)).rejects.toThrow('unauthorized');
-    await expect(service.tool('workbench_execute',{action:'tab.update',params:{data:{}}},auth)).rejects.toThrow('unauthorized');
-    await expect(service.tool('workbench_execute',{action:'workspace.navigate',params:{url:'oops'}},auth)).rejects.toThrow();
-    await expect(service.tool('workbench_execute',{action:'tokens.create'},auth)).rejects.toThrow();
+    await expect(one(service, 'workbench_state',{action:'workspace.switch'},auth)).rejects.toThrow();
+    await expect(one(service, 'workbench_execute',{action:'request.send'},auth)).rejects.toThrow('unauthorized');
+    await expect(one(service, 'workbench_execute',{action:'tab.update',params:{data:{}}},auth)).rejects.toThrow('unauthorized');
+    await expect(one(service, 'workbench_execute',{action:'workspace.navigate',params:{url:'oops'}},auth)).rejects.toThrow();
+    await expect(one(service, 'workbench_execute',{action:'tokens.create'},auth)).rejects.toThrow();
     expect(executor.execute).not.toHaveBeenCalled();
-    await expect(service.tool('workbench_state', { workspace: 'ai' }, auth)).rejects.toThrow();
-    await expect(service.tool('workbench_execute', { action: 'workspace.switch' }, auth)).rejects.toThrow();
-    await service.tool('workbench_state', {}, auth);
+    await expect(one(service, 'workbench_state', { workspace: 'ai' }, auth)).rejects.toThrow();
+    await expect(one(service, 'workbench_execute', { action: 'workspace.switch' }, auth)).rejects.toThrow();
+    await one(service, 'workbench_state', {}, auth);
     expect(executor.execute).toHaveBeenCalledWith(uid, expect.objectContaining({action:'workspace.get'}), true);
+  });
+});
+
+describe('MCP array protocol', () => {
+  const auth = { uid, epoch };
+  const create = (title: string) => ({
+    entity: 'collection',
+    operation: 'create',
+    data: { title },
+    reason: 'batch',
+    idempotencyKey: 'create-' + title,
+  });
+  it('rejects legacy calls and preserves order across failed reads and nested actions', async () => {
+    const { service, domain } = fixture();
+    for (const name of [
+      'workbench_get',
+      'workbench_list',
+      'workbench_execute',
+      'workbench_propose_change',
+      'workbench_change_status',
+      'workbench_cancel',
+      'workbench_task',
+    ]) {
+      await expect(
+        service.tool(name, { entity: 'request' }, auth),
+      ).rejects.toThrow('items');
+      await expect(service.tool(name, { items: [] }, auth)).rejects.toThrow(
+        'items',
+      );
+    }
+    domain.get.mockImplementation(async (_kind, id) => ({ id }));
+    const input = {
+      items: [
+        { entity: 'request', id: 'a' },
+        null,
+        { entity: 'websocket', id: 'b' },
+      ],
+    };
+    await expect(
+      service.tool('workbench_get', input, auth),
+    ).resolves.toMatchObject({
+      results: [
+        { success: true, data: { data: { id: 'a' } } },
+        { success: false },
+        { success: true, data: { data: { id: 'b' } } },
+      ],
+    });
+    await expect(
+      service.tool(
+        'workbench_execute',
+        {
+          items: [
+            { action: 'request.get', params: { id: 'a' } },
+            { action: 'tokens.create' },
+          ],
+        },
+        auth,
+      ),
+    ).resolves.toMatchObject({
+      results: [
+        { success: true, data: { data: { id: 'a' } } },
+        { success: false },
+      ],
+    });
+  });
+  it('queues one owner decision, keeps item receipts and continues after a failure', async () => {
+    const { service, domain } = fixture(true);
+    const items = [
+      create('a'),
+      { ...create('bad'), entity: 'capture_record' },
+      create('b'),
+      create('c'),
+    ];
+    const { results } = (await service.tool(
+      'workbench_propose_change',
+      { items },
+      auth,
+    )) as any;
+    expect(results.map((row) => row.success)).toEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
+    const ids = [results[0].data.id, results[2].data.id, results[3].data.id];
+    expect(results[0].data.approvalId).toBe(ids[2]);
+    expect(domain.execute).not.toHaveBeenCalled();
+    await expect(service.decide(ids[0], true, { uid } as any)).rejects.toThrow(
+      'batch',
+    );
+    const preview = (await service.proposal(uid, ids[2])) as any;
+    expect(preview.batch.map((row) => row.id)).toEqual(ids);
+    domain.execute
+      .mockResolvedValueOnce({ id: 'a', deleted: false })
+      .mockRejectedValueOnce(new Error('failed b'));
+    const decision = (await service.decide(ids[2], true, {
+      uid,
+    } as any)) as any;
+    expect(decision.batch.map((row) => row.status)).toEqual([
+      'applied',
+      'failed',
+      'applied',
+    ]);
+    expect(domain.execute).toHaveBeenCalledTimes(3);
+    const statuses = (await service.tool(
+      'workbench_change_status',
+      { items: ids.map((proposalID) => ({ proposalID })) },
+      auth,
+    )) as any;
+    expect(statuses.results.map((row) => row.success)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    await service.tool('workbench_propose_change', { items }, auth);
+    expect(domain.execute).toHaveBeenCalledTimes(3);
+    const retry = await one(
+      service,
+      'workbench_propose_change',
+      { ...items[2], idempotencyKey: 'retry-failed-b' },
+      auth,
+    );
+    await service.decide(retry.id, true, { uid } as any);
+    expect(domain.execute).toHaveBeenCalledTimes(4);
+  });
+  it('checks each permission and rejects only new unique pending items together', async () => {
+    const { service, domain } = fixture(true);
+    await service.updateTokenPermissions(uid, epoch, {
+      permissions: [{ resource: 'collection', access: 'write' }],
+    });
+    const items = [
+      create('a'),
+      { ...create('bad'), entity: 'request' },
+      create('b'),
+      create('a'),
+    ];
+    const { results } = (await service.tool(
+      'workbench_propose_change',
+      { items },
+      auth,
+    )) as any;
+    expect(results[1]).toMatchObject({
+      success: false,
+      error: expect.stringContaining('write access'),
+    });
+    expect(results[3]).toEqual(results[0]);
+    const first = results[0].data;
+    const last = results[2].data;
+    expect(first.approvalId).toBe(last.id);
+    expect(first.expiresAt).toBe(last.expiresAt);
+    const decision = (await service.decide(last.id, false, {
+      uid,
+    } as any)) as any;
+    expect(decision.batch).toMatchObject([
+      { id: first.id, status: 'rejected' },
+      { id: last.id, status: 'rejected' },
+    ]);
+    expect(domain.execute).not.toHaveBeenCalled();
+    await expect(service.decide(last.id, true, { uid } as any)).rejects.toThrow(
+      'no longer pending',
+    );
+  });
+
+  it('isolates invalid task queries and cancellations and approves valid stops once', async () => {
+    const { service, executor } = fixture(true);
+    await service.updateTokenPermissions(uid, epoch, {
+      permissions: [{ resource: 'automation', access: 'full' }],
+    });
+    const items = [{ taskId: 'job-a' }, {}, { taskId: 'job-b' }];
+    const queries = (await service.tool(
+      'workbench_task',
+      { items },
+      auth,
+    )) as any;
+    expect(queries.results).toMatchObject([
+      {
+        success: true,
+        data: { action: 'automation.status', params: { id: 'job-a' } },
+      },
+      { success: false },
+      {
+        success: true,
+        data: { action: 'automation.status', params: { id: 'job-b' } },
+      },
+    ]);
+    executor.execute.mockClear();
+    const { results } = (await service.tool(
+      'workbench_cancel',
+      { items },
+      auth,
+    )) as any;
+    expect(results[1].success).toBe(false);
+    expect(results[0].data.approvalId).toBe(results[2].data.id);
+    expect(executor.execute).not.toHaveBeenCalled();
+    await service.decide(results[2].data.id, true, { uid } as any);
+    expect(executor.execute.mock.calls.map(([, call]) => call)).toMatchObject([
+      { action: 'automation.stop', params: { id: 'job-a' } },
+      { action: 'automation.stop', params: { id: 'job-b' } },
+    ]);
+  });
+
+  it('keeps a stale change in conflict and applies the remaining changes', async () => {
+    const { service, domain } = fixture(true);
+    const update = { ...create('first'), operation: 'update', id: 'existing' };
+    const { results } = (await service.tool(
+      'workbench_propose_change',
+      { items: [update, create('second')] },
+      auth,
+    )) as any;
+    domain.before.mockResolvedValueOnce({
+      id: 'existing',
+      title: 'Changed after review',
+    });
+    const decision = (await service.decide(results[1].data.id, true, {
+      uid,
+    } as any)) as any;
+    expect(decision.batch).toMatchObject([
+      { status: 'conflict' },
+      { status: 'applied' },
+    ]);
+    expect(domain.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('bounds simultaneous reads and preserves input order when later reads finish first', async () => {
+    const { service, domain } = fixture();
+    let active = 0;
+    let peak = 0;
+    let releaseFirst: () => void;
+    const first = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    domain.get.mockImplementation(async (_kind, id) => {
+      peak = Math.max(peak, ++active);
+      if (id === '0') await first;
+      if (id === '4') releaseFirst();
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      return { id };
+    });
+    const items = Array.from({ length: 7 }, (_, i) => ({
+      entity: 'request',
+      id: String(i),
+    }));
+    const { results } = (await service.tool(
+      'workbench_get',
+      { items },
+      auth,
+    )) as any;
+    expect(peak).toBe(4);
+    expect(results.map((row) => row.data.data.id)).toEqual(
+      items.map((item) => item.id),
+    );
+  });
+
+  it('runs a mixed action list in order and isolates invalid actions', async () => {
+    const { service, domain } = fixture(false);
+    const items = [
+      { action: 'request.create', params: { data: { title: 'one' } } },
+      { action: 'tokens.create' },
+      { action: 'collection.create', params: { data: { title: 'two' } } },
+    ];
+    const result = (await service.tool(
+      'workbench_execute',
+      { items },
+      auth,
+    )) as any;
+    expect(result.results.map((row) => row.success)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect(domain.execute.mock.calls.map(([change]) => change.entity)).toEqual([
+      'request',
+      'collection',
+    ]);
   });
 });

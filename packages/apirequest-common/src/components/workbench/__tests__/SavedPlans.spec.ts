@@ -430,7 +430,8 @@ it("shows deletion progress immediately and preserves the plan on failure", asyn
   rejectDelete(new Error("network failed"))
   await Promise.resolve()
   await nextTick()
-  expect(target.textContent).toContain("workbench_schedule.dimension_gateway")
+  expect(target.querySelector("h3")?.textContent).toContain(plan.name)
+  expect(target.textContent).not.toContain("workbench_schedule.dimension_gateway")
   expect(target.textContent).toContain("network failed")
 })
 

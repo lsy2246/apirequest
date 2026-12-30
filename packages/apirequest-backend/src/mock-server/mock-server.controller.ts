@@ -178,11 +178,10 @@ export class MockServerController {
       }
       if (selection) {
         try {
-          selection.step = await resolveMockAction(
-            selection.step,
-            incoming,
-            selection.params,
-          );
+          selection.step = selection.step.action==="script"
+            ? await this.mockRuleService.runTableScript(mockServerId, mockServer.workspaceID, selection, incoming)
+            : await resolveMockAction(selection.step, incoming, selection.params);
+          res.locals.mockMatch.delayMs = selection.step.delayMs ?? mockServer.delayInMs;
         } catch (error) {
           const message =
             error instanceof Error ? error.message : String(error);

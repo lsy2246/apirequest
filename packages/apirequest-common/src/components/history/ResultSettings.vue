@@ -2,7 +2,7 @@
   <div class="shrink-0">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <HoppButtonSecondary
-        :label="t('history_results.cleanup')"
+        :label="title ?? t('history_results.cleanup')"
         :disabled="!policy"
         outline
         @click="showCleanup = true"
@@ -49,55 +49,7 @@
                 <option value="90" />
               </datalist>
             </div>
-            <label class="flex flex-col gap-2">
-              <span class="font-medium">{{
-                t("history_results.excluded_requests")
-              }}</span>
-              <input
-                v-model="search"
-                type="search"
-                class="rounded border border-divider bg-primary px-3 h-9"
-                :placeholder="t('action.search')"
-              />
-            </label>
-            <div class="max-h-36 overflow-y-auto rounded border border-divider">
-              <label
-                v-for="item in matchingRequests"
-                :key="item.key"
-                class="flex items-center gap-2 border-b border-dividerLight px-2 py-1.5 last:border-0"
-              >
-                <input
-                  type="checkbox"
-                  class="accent-accent"
-                  :checked="item.ids.some((id) => excluded.includes(id))"
-                  @change="
-                    toggleExclusion(
-                      item.ids,
-                      ($event.target as HTMLInputElement).checked
-                    )
-                  "
-                />
-                <span class="truncate" :title="item.name">{{ item.name }}</span>
-              </label>
-              <p
-                v-if="matchingRequests.length === 0"
-                class="px-2 py-2 text-secondaryLight"
-              >
-                {{ t("state.nothing_found") }}
-              </p>
-            </div>
-            <p
-              v-if="policy.lastCleanup && policy.lastCleanupAt"
-              class="text-secondaryLight"
-            >
-              {{
-                t("history_results.last_cleanup", {
-                  time: new Date(policy.lastCleanupAt).toLocaleString(),
-                  count: policy.lastCleanup.count,
-                  size: formatBytes(policy.lastCleanup.bytes),
-                })
-              }}
-            </p>
+            <HistoryExclusions v-model="excluded" />
             <div>
               <HoppButtonPrimary
                 :label="t('action.save')"
@@ -181,10 +133,8 @@
 import { serviceLimits } from "~/helpers/service-limits"
 import WorkbenchToggle from "~/components/workbench/Toggle.vue"
 import { computed, onMounted, ref, watch } from "vue"
-import type { HoppCollection } from "@apirequest/data"
+import HistoryExclusions from "./Exclusions.vue"
 import { useI18n } from "~/composables/i18n"
-
-import { useWorkbenchCollections } from "~/composables/workbenchCollections"
 
 import {
   formatBytes,
@@ -194,8 +144,9 @@ import {
   type HistoryResultPolicy,
 } from "~/helpers/workbench-history-results"
 
+defineProps<{ title?: string }>()
+const emit = defineEmits<{ (e: "changed"): void }>()
 const t = useI18n()
-const { entries } = useWorkbenchCollections()
 
 const policy = ref<HistoryResultPolicy>()
 const busy = ref(false)
@@ -205,7 +156,6 @@ const showCleanup = ref(false)
 const autoCleanup = ref(false)
 const retentionDays = ref(30)
 const excluded = ref<string[]>([])
-const search = ref("")
 const days = ref(30)
 const kind = ref<HistoryResultKind | "">("")
 const kinds: HistoryResultKind[] = ["json", "text", "image", "video", "file"]
@@ -222,40 +172,10 @@ const policyDirty = computed(() => {
   )
 })
 
-const matchingRequests = computed(() => {
-  const requests = new Map<
-    string,
-    { key: string; name: string; ids: string[] }
-  >()
-  const add = (folder: HoppCollection, path: string) => {
-    for (const request of folder.requests) {
-      const key = request.id ?? request._ref_id
-      if (!key) continue
-      requests.set(key, {
-        key,
-        name: `${path} / ${request.name}`,
-        ids: [
-          ...new Set(
-            [request.id, request._ref_id].filter((id): id is string => !!id)
-          ),
-        ],
-      })
-    }
-  }
-  for (const { collection, title } of entries.value) add(collection, title)
-  return [...requests.values()].filter(({ name }) =>
-    name.toLowerCase().includes(search.value.trim().toLowerCase())
-  )
-})
-
 const validDays = (value: number) =>
-  Number.isInteger(value) && value >= 1 && value <= serviceLimits.value.historyRetentionDays
-
-function toggleExclusion(ids: string[], checked: boolean) {
-  const next = new Set(excluded.value)
-  ids.forEach((id) => (checked ? next.add(id) : next.delete(id)))
-  excluded.value = [...next]
-}
+  Number.isInteger(value) &&
+  value >= 1 &&
+  value <= serviceLimits.value.historyRetentionDays
 
 function syncPolicy(value: HistoryResultPolicy) {
   policy.value = value
@@ -338,6 +258,7 @@ function executeCleanup() {
       json("POST", { ...criteria(), expected })
     )
     preview.value = undefined
+    emit("changed")
     policy.value = await historyResultAPI<HistoryResultPolicy>("policy")
   }, "cleanup")
 }

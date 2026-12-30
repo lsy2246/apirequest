@@ -18,6 +18,18 @@
         :aria-busy="saving"
         @submit.prevent="save()"
       >
+        <label class="block min-w-0 space-y-1 md:col-span-2">
+          <span>{{ t("workbench_schedule.plan_name") }}</span>
+          <input
+            v-model="planName"
+            name="planName"
+            class="input w-full"
+            type="text"
+            required
+            pattern=".*\S.*"
+            :disabled="saving"
+          />
+        </label>
         <div class="min-w-0" :aria-busy="catalogLoading">
           <p v-if="catalogLoading && !catalogReady" role="status" class="text-sm text-secondaryLight">
             {{ t("automation_cases.title") }} · {{ t("state.loading") }}
@@ -30,7 +42,8 @@
           </p>
           <AutomationCaseSelector
             v-if="catalogReady"
-            :model-value="selectedCaseIDs"
+            :model-value="selectedKeys"
+            :raw-requests="rawRequestIDs"
             :collections="selectorCollections"
             :cases="availableCases"
             :remote="!nativeCases"
@@ -74,17 +87,6 @@
           class="min-w-0 space-y-4"
           :aria-busy="planLoading"
         >
-          <label class="block space-y-1">
-            <span>{{ t("workbench_schedule.dimension") }}</span>
-            <WorkbenchSelect
-              v-model="config.dimension"
-              :label="t('workbench_schedule.dimension')"
-              :options="dimensionOptions"
-            />
-            <span class="block text-xs text-secondaryLight">{{
-              t("workbench_schedule.dimension_help")
-            }}</span>
-          </label>
           <label class="block space-y-1">
             <span>{{ t("workbench_schedule.environment") }}</span>
             <WorkbenchSelect
@@ -175,7 +177,7 @@
                 {{ t("automation_webhook.details_help") }}
               </p>
               <router-link
-                to="/settings"
+                to="/settings?tab=notifications"
                 class="inline-block text-xs text-accent"
                 >{{ t("automation_webhook.configure") }}</router-link
               >
@@ -285,6 +287,8 @@ import NotificationChannelPicker from "./NotificationChannelPicker.vue"
 import { useWorkbenchRequestCases } from "~/composables/workbenchRequestCases"
 import {
   collectionCaseChoices,
+  rawRequestChoices,
+  rawRequestKey,
   snapshotCases,
   type AutomationCaseGroup,
   type RequestCaseSummary,
@@ -489,8 +493,9 @@ async function selectCaseGroup(group: AutomationCaseGroup) {
     if (!coverage || (group.kind === "request" && !result.index.requests.some(({ id }) => id === group.id)))
       throw new Error(t("workbench_schedule.request_missing"))
     applyCatalog(result, scope)
-    const selected = new Set(selectedCaseIDs.value)
+    const selected = new Set(selectedKeys.value)
     for (const requestID of coverage.requestIDs) {
+      if (rawRequestIDs.value.has(requestID)) selected.add(rawRequestKey(requestID))
       for (const entry of catalogCases.value[requestID] ?? []) selected.add(entry.id)
     }
     updateSelection([...selected])
@@ -545,16 +550,10 @@ watch(
   { flush: "sync" }
 )
 function editorConfig(plan?: SavedWorkbenchPlan) {
-  return {
-    ...getAutomationConfig(plan?.config),
-    dimension: plan?.config?.dimension ?? ("model" as const),
-  }
+  return getAutomationConfig(plan?.config)
 }
 const config = ref(editorConfig(props.plan))
 const initialConfig = editorConfig(props.plan)
-const dimensionOptions = (
-  ["model", "pricing", "gateway", "sichen"] as const
-).map((value) => ({ value, label: t(`workbench_schedule.dimension_${value}`) }))
 function setWebhook(key: "enabled" | "includeErrorDetails", value: boolean) {
   config.value.webhook = {
     enabled: false,
@@ -592,18 +591,40 @@ const availableCases = computed(() => {
 const allChoices = computed(() =>
   collectionCaseChoices(selectorCollections.value, availableCases.value)
 )
+const rawChoices = computed(() =>
+  rawRequestChoices(selectorCollections.value, availableCases.value,
+    nativeCases || catalogComplete.value ? undefined : loadedRequests.value)
+)
+const rawRequestIDs = computed(() => new Set(rawChoices.value.map(c => c.requestID)))
+// 回读时仅把已确认无用例且属于计划的接口标记为原始请求，避免把未加载的用例当作直接执行。
+const editedRaw = ref<string[]>()
+const selectedRaw = computed(() => {
+  if (editedRaw.value) return editedRaw.value
+  const saved = plan.value?.config
+  if (saved?.casesOnly !== false) return []
+  return (saved.selectedRequestIDs ?? []).filter(id => rawRequestIDs.value.has(id))
+})
 const selectedCaseIDs = ref<string[]>(props.plan?.config?.selectedCaseIDs ?? [])
+const selectedKeys = computed(() => [
+  ...selectedCaseIDs.value, ...selectedRaw.value.map(rawRequestKey),
+])
 const missingSelectedCases = computed(() => {
   if (planLoading.value || catalogLoading.value || catalogError.value) return []
   const available = new Set(allChoices.value.map(({ entry }) => entry.id))
-  return selectedCaseIDs.value.filter((id) => !available.has(id))
+  return [
+    ...selectedCaseIDs.value.filter(id => !available.has(id)),
+    ...selectedRaw.value.filter(id => !rawRequestIDs.value.has(id)),
+  ]
 })
 let initializedSelection = !!props.plan?.config?.selectedCaseIDs
 let selectionEdited = false
 function updateSelection(ids: string[]) {
   selectionEdited = true
   initializedSelection = true
-  selectedCaseIDs.value = ids
+  const keys = new Set(ids)
+  editedRaw.value = rawChoices.value.filter(c => keys.has(c.entry.id)).map(c => c.requestID)
+  const raw = new Set(editedRaw.value.map(rawRequestKey))
+  selectedCaseIDs.value = ids.filter(id => !raw.has(id))
 }
 watch(
   [allChoices, catalogLoading, planLoading],
@@ -637,11 +658,10 @@ watch(
   },
   { immediate: true }
 )
-const selectedChoices = computed(() =>
-  allChoices.value.filter(({ entry }) =>
-    selectedCaseIDs.value.includes(entry.id)
-  )
-)
+const selectedChoices = computed(() => {
+  const keys = new Set(selectedKeys.value)
+  return [...allChoices.value, ...rawChoices.value].filter(({ entry }) => keys.has(entry.id))
+})
 const selectedTarget = computed(() => {
   const first = selectedChoices.value[0]
   if (!first) return undefined
@@ -653,6 +673,38 @@ const selectedTarget = computed(() => {
     collectionID: first.collectionID,
     kind: requests.size === 1 ? ("request" as const) : ("group" as const),
   }
+})
+// 目录异步载入时只更新默认名，保留手动输入及已有计划名称。
+const editedName = ref<string>()
+const planName = computed({
+  get() {
+    if (editedName.value !== undefined) return editedName.value
+    if (plan.value) return plan.value.name
+    const target = selectedTarget.value
+    if (!target) return ""
+    const ids = new Set(selectedChoices.value.map(choice => choice.requestID))
+    let suggestion = ""
+    // 使用目录树中的真实名称，避免按斜杠拆分带路径字符的接口名。
+    function visit(group: HoppCollection): number {
+      let count = 0
+      for (const request of group.requests) {
+        if (!ids.has(request.id || request._ref_id || "")) continue
+        if (target?.kind === "request") suggestion = request.name
+        count++
+      }
+      for (const child of group.folders) count += visit(child)
+      if (!suggestion && count === ids.size) suggestion = group.name
+      return count
+    }
+    for (const group of selectorCollections.value) {
+      if (visit(group) && !suggestion) return group.name
+      if (suggestion) return suggestion
+    }
+    return ""
+  },
+  set(value: string) {
+    editedName.value = value
+  },
 })
 const minutes = ref(rule.value?.type === "interval" ? rule.value.minutes : 30)
 const time = ref(rule.value && rule.value.type !== "interval" ? rule.value.time : "09:00")
@@ -830,7 +882,8 @@ const save = async () => {
     selectingCaseGroup.value ||
     missingSelectedCases.value.length ||
     !target ||
-    !form.value?.reportValidity()
+    !form.value?.reportValidity() ||
+    !planName.value.trim()
   )
     return false
   try {
@@ -872,7 +925,8 @@ const save = async () => {
       selectedRequestIDs: [
         ...new Set(selectedChoices.value.map((choice) => choice.requestID)),
       ],
-      casesOnly: true,
+      // 编辑范围时才切换到混合模式；只修改时间或通知不能扩大旧计划的跟随范围。
+      casesOnly: plan.value && !selectionEdited ? (plan.value.config?.casesOnly ?? true) : false,
       keepVariableValues: false,
     })
     if (!parsed.success) {
@@ -897,6 +951,7 @@ const save = async () => {
           ? `configs/automation/${encodeURIComponent(plan.value.id)}`
           : "configs/automation",
         {
+          name: planName.value.trim(),
           collectionID: target.collectionID,
           requestID: target.kind === "request" ? target.id : null,
           environmentID: environmentID.value || undefined,
@@ -909,6 +964,7 @@ const save = async () => {
           ? `automation/schedules/${encodeURIComponent(plan.value.id)}`
           : "automation/schedules",
         {
+          name: planName.value.trim(),
           ...(target?.kind === "request" ? { requestID: target.id } : {}),
           ...(target?.kind === "group" ? { collectionID: target.id } : {}),
           environmentID: environmentID.value || null,

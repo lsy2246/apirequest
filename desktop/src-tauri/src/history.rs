@@ -44,6 +44,16 @@ pub enum HistoryAction {
     Clear {
         protocol: String,
     },
+    RetentionStats {
+        kind: String,
+    },
+    RetentionItems {
+        kind: String,
+    },
+    RetentionRemove {
+        kind: String,
+        items: Vec<Value>,
+    },
     Policy,
     SetPolicy {
         policy: HistoryPolicyPatch,
@@ -77,6 +87,11 @@ fn execute(
     app: &AppHandle,
 ) -> apirequest_workbench::Result<Value> {
     Ok(match action {
+        HistoryAction::RetentionStats { kind } => database.retention_stats(&kind)?,
+        HistoryAction::RetentionItems { kind } => Value::Array(database.retention_items(&kind)?),
+        HistoryAction::RetentionRemove { kind, items } => {
+            json!(database.retention_remove(&kind, &items, now())?)
+        }
         HistoryAction::List { protocol, take } => {
             serde_json::to_value(database.list_history(&protocol, take)?)?
         }

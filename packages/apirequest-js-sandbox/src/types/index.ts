@@ -355,6 +355,8 @@ export type HoppFetchHook = ((
   input: RequestInfo | URL,
   init?: RequestInit
 ) => Promise<Response>) & {
+  tableCall?: (command:string)=>string
+  tableFinish?: (commit:boolean)=>void
   executionSignal?: AbortSignal
   executionDeadline?: number
 }

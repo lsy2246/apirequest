@@ -1,8 +1,10 @@
+import {bindWorkerTables} from './table-worker';
 import { parentPort } from 'node:worker_threads';
 import { runWorkbenchAutomation, setRunnerCapacity } from '@apirequest/runner';
 
 parentPort.on('message', ({ input, port }) => {
   // 工作线程使用独立的模块实例，按本轮快照应用超时和摘录设置。
+  bindWorkerTables(port);
   setRunnerCapacity(input.capacity);
   let paused = false;
   let resume: (() => void) | undefined;

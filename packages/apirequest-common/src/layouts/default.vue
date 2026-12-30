@@ -127,7 +127,17 @@ import { SpotlightService } from "~/services/spotlight";
 import { UIExtensionService } from "~/services/ui-extension.service";
 
 const router = useRouter()
-const retainedPages = new Set(["/", "/history", "/ai-access", "/automation", "/mock", "/capture", "/documentation"])
+const retainedPages = new Set([
+  "/",
+  "/history",
+  "/ai-access",
+  "/automation",
+  "/data",
+  "/mock",
+  "/capture",
+  "/documentation",
+  "/settings",
+])
 const environmentManagerTarget = shallowRef<HTMLElement | null>(null)
 provide(environmentManagerTargetKey, environmentManagerTarget)
 // 顶栏移除后，实例公告仍由布局持有，避免丢失独立于导航的通知。
@@ -140,6 +150,23 @@ const localState = computed(() => platform.auth.localSessionState?.value)
 const localConnectionBlocked = computed(
   () =>
     localState.value === "initializing" || localState.value === "unavailable"
+)
+
+watch(
+  localConnectionBlocked,
+  (blocked, _, cleanup) => {
+    if (blocked || !isLocalWorkbench()) return
+    let closed = false
+    let stop: (() => void) | undefined
+    cleanup(() => {
+      closed = true
+      stop?.()
+    })
+    void import("~/helpers/retention").then(({ startRetention }) => {
+      if (!closed) stop = startRetention()
+    })
+  },
+  { immediate: true }
 )
 
 const showSearch = ref(false)

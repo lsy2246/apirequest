@@ -12,14 +12,15 @@ export const runtimeSelect = {
   state: true,
 } as const;
 type Row = { kind: string; key: string; hits: bigint; state: string | null };
-const hash = (key: string) => createHash('sha256').update(key).digest('hex');
+export const hash = (key: string) => createHash('sha256').update(key).digest('hex');
 
 export function progress(rows: Row[]): Progress {
   const hits = Object.create(null),
     states = Object.create(null);
   for (const row of rows) {
     if (row.kind === 'state') states[row.key] = row.state;
-    else hits[row.key] = Number(row.hits);
+    // 内部共享行不计入用户命中统计，也不把 JSON 传给场景列表。
+    else if (!row.key.startsWith('@shared:')) hits[row.key] = Number(row.hits);
   }
   return { hits, states };
 }
@@ -177,12 +178,13 @@ export async function advanceShared(
             hits: 0,
             state: selected.rule.scenario.nextState,
           });
+        // 命中行还可保存脚本资源。普通计数只累加 hits，不能用空值覆盖前一次写入。
         const rows = await tx.$queryRaw<Row[]>`
         INSERT INTO "MockRuntime" ("mockServerID",kind,"keyHash",key,hits,state)
         SELECT ${id},kind,digest,key,hits,state FROM jsonb_to_recordset(${JSON.stringify(data)}::jsonb)
           AS d(kind text,digest text,key text,hits bigint,state text)
         ON CONFLICT ("mockServerID",kind,"keyHash") DO UPDATE
-          SET hits="MockRuntime".hits+EXCLUDED.hits,state=EXCLUDED.state
+          SET hits="MockRuntime".hits+EXCLUDED.hits,state=COALESCE(EXCLUDED.state,"MockRuntime".state)
         RETURNING kind,key,state,hits`;
         selected.hit = Number(rows.find((r) => r.kind === 'hit')!.hits);
       }

@@ -147,7 +147,8 @@ fn cleanup_candidates(
         "SELECT r.history_id, COALESCE(SUM(f.bytes), 0)
          FROM history_results r JOIN history h ON h.id=r.history_id
          LEFT JOIN history_files f ON f.history_id=r.history_id
-         WHERE r.cleaned_at IS NULL AND r.saved_at<?1 AND (?2 IS NULL OR r.kind=?2)
+         WHERE h.starred=0 AND NOT EXISTS (SELECT 1 FROM history_writes WHERE history_id=h.id)
+         AND r.cleaned_at IS NULL AND r.saved_at<?1 AND (?2 IS NULL OR r.kind=?2)
          AND NOT EXISTS (SELECT 1 FROM history_cleanup_exclusions x WHERE x.request_id=h.request_id)
          GROUP BY r.history_id ORDER BY r.history_id",
     )?;
@@ -198,7 +199,114 @@ fn history_entry(row: &rusqlite::Row<'_>) -> Result<HistoryEntry> {
     })
 }
 
+fn retention_rows(db: &Connection, kind: &str, selection: Option<String>) -> Result<Vec<Value>> {
+    let sql=match kind {
+        "mock" => "SELECT key, CAST(substr(key,1,16) AS INTEGER), length(CAST(value AS BLOB)),
+            substr(namespace,14), json_extract(value,'$.requestPath'), CAST(json_extract(value,'$.responseStatus') AS TEXT), NULL, 0, key
+            FROM store_values WHERE scope='local' AND namespace GLOB 'mock-traffic-?*'
+            AND (?1 IS NULL OR key IN (SELECT value FROM json_each(?1)))",
+        "history"|"responses" => "SELECT h.id,
+            CASE WHEN ?2 THEN r.saved_at ELSE h.executed_at END,
+            COALESCE((SELECT sum(bytes) FROM history_files f WHERE f.history_id=h.id),0)
+             + CASE WHEN ?2 THEN 0 ELSE length(CAST(h.entry AS BLOB)) END,
+            NULL, json_extract(h.entry,'$.request.endpoint'),h.protocol,r.kind,
+            h.starred OR EXISTS (SELECT 1 FROM history_writes WHERE history_id=h.id)
+            OR EXISTS (SELECT 1 FROM history_cleanup_exclusions x WHERE x.request_id IN
+            (h.request_id,json_extract(h.entry,'$.request.id'),json_extract(h.entry,'$.request._ref_id'))),
+            printf('%s/%s',r.saved_at,r.cleaned_at)
+            FROM history h LEFT JOIN history_results r ON r.history_id=h.id
+            WHERE (?2=0 OR (r.history_id IS NOT NULL AND r.cleaned_at IS NULL))
+             AND (?1 IS NULL OR h.id IN (SELECT value FROM json_each(?1)))",
+        _=> return Err(Error::Invalid("invalid retention kind")),
+    };
+    let mut stmt = db.prepare(sql)?;
+    stmt.raw_bind_parameter(1, selection)?;
+    if kind != "mock" {
+        stmt.raw_bind_parameter(2, kind == "responses")?;
+    }
+    let mut rows = stmt.raw_query();
+    let mut result = Vec::new();
+    while let Some(r) = rows.next()? {
+        result.push(serde_json::json!({
+            "id":r.get::<_,String>(0)?, "time":r.get::<_,i64>(1)?, "bytes":r.get::<_,i64>(2)?,
+            "group":r.get::<_,Option<String>>(3)?, "name":r.get::<_,Option<String>>(4)?,
+            "status":r.get::<_,Option<String>>(5)?, "type":r.get::<_,Option<String>>(6)?,
+            "protected":r.get::<_,bool>(7)?, "version":r.get::<_,String>(8)?
+        }));
+    }
+    Ok(result)
+}
+
 impl Workspace {
+    pub fn retention_stats(&self, kind: &str) -> Result<Value> {
+        let sql = match kind {
+            "history" => {
+                "SELECT count(*),coalesce(sum(length(CAST(entry AS BLOB))),0)
+              +(SELECT coalesce(sum(bytes),0) FROM history_files) FROM history"
+            }
+            "mock" => {
+                "SELECT count(*),coalesce(sum(length(CAST(value AS BLOB))),0)
+              FROM store_values WHERE scope='local' AND namespace GLOB 'mock-traffic-?*'"
+            }
+            "automation" | "load" => {
+                "SELECT count(*),coalesce(sum(length(CAST(value AS BLOB))),0)
+              FROM store_values WHERE scope='localhost.apirequest.store.reports'
+              AND namespace='kernel' AND json_extract(value,'$.kind')=?1"
+            }
+            _ => return Err(Error::Invalid("invalid retention kind")),
+        };
+        let db = self.lock()?;
+        let mut stmt = db.prepare(sql)?;
+        if stmt.parameter_count() > 0 {
+            stmt.raw_bind_parameter(1, kind)?;
+        }
+        let mut rows = stmt.raw_query();
+        let row = rows.next()?.ok_or(Error::Missing)?;
+        Ok(serde_json::json!({"count":row.get::<_,i64>(0)?,"bytes":row.get::<_,i64>(1)?}))
+    }
+
+    pub fn retention_items(&self, kind: &str) -> Result<Vec<Value>> {
+        retention_rows(&*self.lock()?, kind, None)
+    }
+    pub fn retention_remove(&self, kind: &str, items: &[Value], at: i64) -> Result<usize> {
+        if items.len() > 500 {
+            return Err(Error::Invalid("retention batch too large"));
+        }
+        let mut db = self.lock()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ids = items.iter().map(|item| &item["id"]).collect::<Vec<_>>();
+        let rows = retention_rows(&tx, kind, Some(serde_json::to_string(&ids)?))?;
+        let mut removed = 0;
+        for row in rows {
+            if row["protected"] != false || !items.contains(&row) {
+                continue;
+            }
+            let id = row["id"]
+                .as_str()
+                .ok_or(Error::Invalid("invalid retention item"))?;
+            removed += match kind {
+                "mock" => tx.execute(
+                    "DELETE FROM store_values WHERE scope='local' AND namespace=? AND key=?",
+                    params![
+                        format!("mock-traffic-{}", row["group"].as_str().unwrap_or_default()),
+                        id
+                    ],
+                )?,
+                "history" => tx.execute("DELETE FROM history WHERE id=?", [id])?,
+                "responses" => {
+                    tx.execute("DELETE FROM history_files WHERE history_id=?", [id])?;
+                    tx.execute("UPDATE history_results SET cleaned_at=?,metadata=NULL WHERE history_id=? AND cleaned_at IS NULL",params![at,id])?
+                }
+                _ => return Err(Error::Invalid("invalid retention kind")),
+            }
+        }
+        tx.commit()?;
+        drop(db);
+        if kind != "mock" {
+            self.reap_files()?;
+        }
+        Ok(removed)
+    }
     pub fn add_history(&self, value: &HistoryEntry) -> Result<()> {
         protocol(&value.protocol)?;
         check_key(&value.id)?;
@@ -419,6 +527,10 @@ impl Workspace {
         let id = Uuid::new_v4().to_string();
         let path = self.files.join(&id);
         let stage = self.files.join(format!("{id}.part"));
+        self.lock()?.execute(
+            "INSERT INTO history_writes(id,history_id) VALUES(?,?)",
+            params![id, history_id],
+        )?;
         let result = (|| {
             let mut output = OpenOptions::new()
                 .write(true)
@@ -467,7 +579,7 @@ impl Workspace {
             fs::rename(&stage, &path)?;
             transaction.commit()?;
             Ok(ArchivedFile {
-                id,
+                id: id.clone(),
                 name: name.to_string(),
                 content_type: content_type.to_string(),
                 bytes,
@@ -475,6 +587,8 @@ impl Workspace {
                 is_body: body.is_some(),
             })
         })();
+        self.lock()?
+            .execute("DELETE FROM history_writes WHERE id=?", [&id])?;
         if result.is_err() {
             let _ = fs::remove_file(stage);
             let _ = fs::remove_file(path);

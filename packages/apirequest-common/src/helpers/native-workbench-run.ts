@@ -34,6 +34,17 @@ type LoadJob = {
   load?: LoadTestReport
   error?: string
 }
+export function activeRetentionTask(id: string) {
+  const run = runs.get(id)
+  return (
+    loads.get(id)?.status === "running" ||
+    !!(
+      run &&
+      ["running", "paused", "pausing", "idle"].includes(run.document.status)
+    )
+  )
+}
+
 const loads = new Map<string, LoadJob>()
 const runs = new Map<string, HoppTab<HoppTestRunnerDocument>>()
 

@@ -19,7 +19,12 @@ import { pipeline } from 'node:stream/promises';
 import type { Request } from 'express';
 import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
-import { LOCAL_WORKSPACE_UID } from '../auth/local-workspace/policy';
+import { retentionPolicy } from '@apirequest/data';
+import { resolveExclusions, type PartialFiles } from './history-retention';
+
+function bodyCleared(metadata: Prisma.JsonValue | null) {
+  return (metadata as { bodyCleared?: boolean } | null)?.bodyCleared === true;
+}
 
 const day = 86_400_000;
 const kinds = ['json', 'text', 'image', 'video', 'file'] as const;
@@ -107,7 +112,13 @@ export class WorkbenchHistoryResultsService {
   private readonly logger = new Logger(WorkbenchHistoryResultsService.name);
   private readonly root: string;
   private readonly historyTable: Prisma.Sql;
+  private readonly schema: Prisma.Sql;
   private readonly incoming = new Set<string>();
+  private readonly writing = new Map<string,string>();
+
+  isWriting(historyId:string) {
+    return [...this.writing.values()].includes(historyId);
+  }
   private maintenanceRunning = false;
   private nextOrphanScan = 0;
   private pendingRemoval?: Promise<void>;
@@ -125,6 +136,7 @@ export class WorkbenchHistoryResultsService {
       ) || 'public';
     // Prisma 模型查询会限定 schema，历史列表的原生 SQL 也使用同一命名空间。
     const identifier = `"${schema.replaceAll('"', '""')}"`;
+    this.schema=Prisma.raw(`${identifier}.`);
     this.historyTable = Prisma.raw(`${identifier}."UserHistory"`);
   }
 
@@ -161,6 +173,11 @@ export class WorkbenchHistoryResultsService {
     await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'workbench-history:' + uid}))`;
   }
 
+  private async unifiedRule(uid: string, db: Prisma.TransactionClient) {
+    const row = await db.workbenchConfig.findFirst({ where: { id: 'retention:' + uid, ownerUid: uid, kind: 'retention' } });
+    return row ? retentionPolicy.parse(JSON.parse(row.value)).history : undefined;
+  }
+
   async setPolicy(uid: string, body: Partial<PolicyInput>) {
     if (
       !body ||
@@ -184,6 +201,8 @@ export class WorkbenchHistoryResultsService {
     };
     return this.prisma.$transaction(async (db) => {
       await this.lockPolicy(db, uid);
+      if ((await this.unifiedRule(uid, db))?.content)
+        throw new ConflictException('请在记录清理中统一保存请求历史规则');
       return db.workbenchHistoryPolicy.upsert({
         where: { uid },
         create: { uid, ...settings },
@@ -294,7 +313,7 @@ export class WorkbenchHistoryResultsService {
         ...base,
         workbenchResult: {
           ...result, size: result.size.toString(), attachments,
-          bodyBase64: await content('body'),
+          bodyBase64: bodyCleared(result.metadata) ? undefined : await content('body'),
         },
       });
     }
@@ -331,6 +350,7 @@ export class WorkbenchHistoryResultsService {
       kind: result.kind,
       size: result.size.toString(),
       metadata: result.metadata,
+      bodyCleared: bodyCleared(result.metadata),
       canAttach: true,
       attachments: result.attachments.map(
         ({ id, name, contentType, size }) => ({
@@ -358,6 +378,7 @@ export class WorkbenchHistoryResultsService {
         name: attachment.name,
       };
     }
+    if (bodyCleared(result.metadata)) throw new NotFoundException();
     const { contentType } = result.metadata as ResultMetadata;
     const extension =
       contentType.split('/')[1]?.replace(/[^a-z\d]/gi, '') || 'bin';
@@ -382,6 +403,7 @@ export class WorkbenchHistoryResultsService {
     const id = randomUUID();
     const directory = join(this.root, id);
     this.incoming.add(id);
+    this.writing.set(id,historyId);
 
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -436,6 +458,7 @@ export class WorkbenchHistoryResultsService {
       throw error;
     } finally {
       this.incoming.delete(id);
+      this.writing.delete(id);
     }
     return { saved: true };
   }
@@ -462,6 +485,7 @@ export class WorkbenchHistoryResultsService {
     const temporary = join(this.root, `upload-${id}`);
     const path = join(this.root, result.id, id);
     this.incoming.add(`upload-${id}`);
+    this.writing.set(id,historyId);
     try {
       // 仅处理用户显式保存的链接。请求不携带工作台 Cookie 或接口认证头。
       const response = await fetch(target, {
@@ -493,6 +517,7 @@ export class WorkbenchHistoryResultsService {
       throw error;
     } finally {
       this.incoming.delete(`upload-${id}`);
+      this.writing.delete(id);
       await rm(temporary, { force: true });
     }
   }
@@ -501,7 +526,7 @@ export class WorkbenchHistoryResultsService {
     uid: string,
     input: CleanupCriteria,
     preview: boolean,
-    scheduled = false,
+
   ) {
     if (
       !input ||
@@ -513,26 +538,25 @@ export class WorkbenchHistoryResultsService {
     const report = await this.prisma.$transaction(async (db) => {
       await this.lockPolicy(db, uid);
       const policy = await this.policy(uid, db);
-      if (
-        scheduled &&
-        (!policy.autoCleanup ||
-          (policy.lastAutoCleanupAt &&
-            Date.now() - policy.lastAutoCleanupAt.getTime() < day))
-      ) {
-        return null;
-      }
+      // MCP 的按天手动清理也必须遵守同一目录排除规则。
+      const rule = await this.unifiedRule(uid,db);
+      const exclude = rule?.exclusions
+        ? await resolveExclusions(db, uid, this.schema, rule.exclusions)
+        : policy.excludedRequestIds;
+      const protectedRows = exclude.length ? await db.$queryRaw<{id:string}[]>(Prisma.sql`
+        SELECT id FROM ${this.historyTable} WHERE "userUid"=${uid}
+        AND ARRAY[request->>'id',request->>'_ref_id']::text[] && ${exclude}::text[]
+      `) : [];
       const now = new Date();
-      const before = new Date(
-        now.getTime() - (scheduled ? policy.retentionDays : input.days) * day,
-      );
+      const before = new Date(now.getTime() - input.days * day);
       const where: Prisma.WorkbenchHistoryResultWhereInput = {
-        history: { userUid: uid },
+        history: { userUid: uid, isStarred: false, id:{notIn:[...this.writing.values(),...protectedRows.map(r=>r.id)]} },
         cleanedAt: null,
         savedAt: { lt: before },
         ...(input.kind ? { kind: input.kind } : {}),
         OR: [
           { requestId: null },
-          { requestId: { notIn: policy.excludedRequestIds } },
+          { requestId: { notIn: exclude } },
         ],
       };
       const bodies = await db.workbenchHistoryResult.aggregate({
@@ -551,7 +575,6 @@ export class WorkbenchHistoryResultsService {
       };
       if (preview) return result;
       if (
-        !scheduled &&
         (input.expected?.count !== result.count ||
           input.expected?.bytes !== result.bytes)
       ) {
@@ -564,7 +587,6 @@ export class WorkbenchHistoryResultsService {
       const report = {
         lastCleanupAt: now,
         lastCleanup: result,
-        ...(scheduled ? { lastAutoCleanupAt: now } : {}),
       };
       await db.workbenchHistoryPolicy.upsert({
         where: { uid },
@@ -575,6 +597,16 @@ export class WorkbenchHistoryResultsService {
     });
     if (!preview && report) await this.reapDeletedHistory();
     return report;
+  }
+
+  // 事务提交后只删除已解绑的文件，失败的文件交由孤儿扫描重试。
+  async removePartialFiles(files: PartialFiles) {
+    for (const {resultId, file} of files) {
+      if (!/^[0-9a-f-]{36}$/.test(resultId) || (file !== 'body' && !/^[0-9a-f-]{36}$/.test(file))) continue;
+      await rm(join(this.root,resultId,file),{force:true}).catch(() =>
+        this.logger.warn('History result file removal will be retried')
+      );
+    }
   }
 
   reapDeletedHistory() {
@@ -633,15 +665,7 @@ export class WorkbenchHistoryResultsService {
     if (this.maintenanceRunning) return;
     this.maintenanceRunning = true;
     try {
-      const policy = await this.policy(LOCAL_WORKSPACE_UID);
-      if (policy.autoCleanup) {
-        await this.cleanup(
-          LOCAL_WORKSPACE_UID,
-          { days: policy.retentionDays },
-          false,
-          true,
-        );
-      }
+      // 过期策略统一由 RetentionService 执行，此处只回收已提交清理的物理文件。
       await this.reapDeletedHistory();
 
       if (Date.now() < this.nextOrphanScan) return;
@@ -661,10 +685,11 @@ export class WorkbenchHistoryResultsService {
         const result = entry.isDirectory()
           ? await this.prisma.workbenchHistoryResult.findUnique({
               where: { id: entry.name },
-              select: { attachments: { select: { id: true } } },
+              select: { metadata:true, attachments: { select: { id: true } } },
             })
           : null;
         if (result) {
+          if (bodyCleared(result.metadata)) await rm(join(path,'body'),{force:true});
           const referenced = new Set(result.attachments.map(({ id }) => id));
           for (const file of await readdir(path)) {
             if (!/^[0-9a-f-]{36}$/.test(file) || referenced.has(file)) continue;

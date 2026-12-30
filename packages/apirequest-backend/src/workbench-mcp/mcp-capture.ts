@@ -10,6 +10,7 @@ export type McpCaptureAction =
   | keyof typeof import('@apirequest/data').captureControls
   | 'status'
   | 'session_status'
+  | 'archive_delete'
   | 'archive_list'
   | 'archive_page'
   | 'archive_entry'

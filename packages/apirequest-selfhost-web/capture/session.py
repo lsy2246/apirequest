@@ -290,6 +290,7 @@ class Session:
                 for id in ids:
                     self.read_request(session, id)
                 self.replay_error = ''
+                self.replay_session = session
                 self.replay_task = asyncio.create_task(self.replay_requests(session, ids))
                 result = {'accepted': len(ids)}
             elif action == 'clear':

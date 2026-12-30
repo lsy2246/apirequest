@@ -57,6 +57,10 @@ impl Workspace {
             "CREATE INDEX IF NOT EXISTS history_by_time ON history(executed_at DESC, id DESC)",
             [],
         )?;
+        transaction.execute_batch(
+            "CREATE TEMP TABLE history_writes(id TEXT PRIMARY KEY, history_id TEXT NOT NULL);
+             CREATE INDEX history_writes_by_entry ON history_writes(history_id);",
+        )?;
         transaction.commit()?;
         Ok(Self {
             connection: Mutex::new(connection),

@@ -1,3 +1,5 @@
+import { PrismaService } from 'src/prisma/prisma.service';
+import { scriptTables } from 'src/workbench-mcp/data-tables';
 import { Body } from '@nestjs/common';
 import { CapacityRate, CapacityService } from 'src/capacity/capacity.service';
 import { AdoptLocalCollectionsDto } from './adopt-collections.dto';
@@ -33,6 +35,7 @@ type ResponseMetadata = { status: number; statusText: string; headers: Record<st
 @UseGuards(ThrottlerBehindProxyGuard)
 export class LocalWorkspaceController {
   constructor(
+    private readonly tablePrisma: PrismaService,
     private readonly config: ConfigService,
     private readonly workspace: LocalWorkspaceService,
     private readonly capacity: CapacityService,
@@ -87,7 +90,7 @@ export class LocalWorkspaceController {
         if (!body.history) return;
         const bytes = async function* () { yield upstream.body; };
         void this.archiveHistory(request.user.uid, body.history, upstream, bytes(), duration).catch(() => {});
-      });
+      },scriptTables(this.tablePrisma,request.user.uid,'workspace'));
     } finally {
       response.off('close', disconnect);
     }

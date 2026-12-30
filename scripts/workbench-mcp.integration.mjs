@@ -41,7 +41,17 @@ try {
  check(init.capabilities.tools && init.instructions.includes('cannot approve'), 'MCP initialization describes approval boundary')
  check((await post('notifications/initialized')).status === 202, 'notification accepted')
  check((await rpc('tools/list')).tools.some(tool => tool.name === 'workbench_execute'), 'self-describing MCP tool discovery')
- const call = async (name, args={}, error=false) => { const value=await rpc('tools/call',{name,arguments:args}); if (!error && value.isError) throw Error(name+" "+value.content[0].text); if (!error) check(!value.isError, `tool succeeded: ${name}`);return error?value:JSON.parse(value.content[0].text) }
+ const call = async (name, args={}, error=false) => {
+   const batch=!['workbench_help','workbench_actions','workbench_state'].includes(name)
+   const value=await rpc('tools/call',{name,arguments:batch?{items:[args]}:args})
+   if (value.isError) throw Error(name+" "+value.content[0].text)
+   const data=JSON.parse(value.content[0].text)
+   if (!batch) return data
+   const [item]=data.results
+   if (error) return item
+   check(item.success, `tool succeeded: ${name}`)
+   return item.data
+ }
  check((await call('workbench_help')).entities.length === 8, 'all configuration domains documented')
  check((await http('workbench-mcp/state')).data.approvalRequired === true, 'approval defaults to required')
  const propose = (entity, operation, data, id, key=randomUUID()) => call('workbench_propose_change',{entity,operation,data,id,idempotencyKey:key,reason:'本地隔离验收'})
@@ -157,9 +167,9 @@ try {
  const gql=await apply(await propose('request','create',{title:'GraphQL 查询',collectionID:gqlCollection,type:'GQL',request:{url:'http://127.0.0.1:3188/graphql',query:'{ hello }',variables:'{}'}}))
  check((await get('request',gql)).data.type==='GQL','GraphQL request is supported')
  const invalid=await call('workbench_propose_change',{entity:'load_test',operation:'update',id:load,data:{config:{concurrency:999}},reason:'非法并发',idempotencyKey:randomUUID()},true)
- check(invalid.isError,'invalid concurrency is rejected before approval')
+ check(!invalid.success,'invalid concurrency is rejected before approval')
  const forged=await call('workbench_propose_change',{entity:'request',operation:'update',id:request,data:{userUid:'other'},reason:'伪造所有权',idempotencyKey:randomUUID()},true)
- check(forged.isError,'ownership fields are not writable')
+ check(!forged.success,'ownership fields are not writable')
  for(const [entity,id] of [['documentation',doc],['mock',mock],['automation',automation],['load_test',load],['websocket',websocket],['environment',environment],['request',gql],['collection',gqlCollection],['request',request],['collection',collection]]) await apply(await propose(entity,'delete',undefined,id))
  check((await call('workbench_list',{entity:'collection'})).items.length===baseline,'CRUD cleanup preserves preexisting collections')
  const pendingProposal=await propose('environment','create',{name:'撤销后不应执行'})

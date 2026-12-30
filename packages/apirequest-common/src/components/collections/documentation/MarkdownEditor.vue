@@ -5,6 +5,9 @@
     :class="{ 'h-full': !readOnly }"
     @click.stop
   >
+    <div v-if="!readOnly" class="flex justify-end">
+      <DataPicker mode="doc" @insert="insertSnapshot" />
+    </div>
     <!-- Edit mode textarea -->
     <template v-if="editMode && !readOnly">
       <textarea
@@ -40,6 +43,7 @@
 
 <script lang="ts" setup>
 import { ref, computed, watch, nextTick, onMounted } from "vue"
+import DataPicker from "~/components/workbench/DataPicker.vue"
 import MarkdownIt from "markdown-it"
 import DOMPurify from "dompurify"
 import { useI18n } from "~/composables/i18n"
@@ -148,6 +152,13 @@ const handleBlur = () => {
   emit("update:modelValue", internalContent.value)
   emit("blur")
   editMode.value = false
+}
+
+// 使用编辑器原有的保存事件，接口设计和集合文档都只写入用户选中的快照。
+function insertSnapshot(value: string) {
+  if (props.readOnly) return
+  internalContent.value += value
+  handleBlur()
 }
 
 // Watch for content changes to dynamically adjust textarea height

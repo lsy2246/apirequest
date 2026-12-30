@@ -11,10 +11,11 @@
         ><span>{{ t("site_settings.url") }}</span
         ><input
           v-model.trim="siteURL"
+          @input="saved = false"
           type="url"
           required
           class="input w-full"
-          :disabled="saving"
+          :disabled="saving || refreshing"
       /></label>
       <p class="text-xs text-secondaryLight">
         {{ t("site_settings.url_help") }}
@@ -23,14 +24,14 @@
         type="submit"
         :label="t('action.save')"
         :loading="saving"
-        :disabled="saving"
+        :disabled="saving || refreshing"
       />
     </form>
     <p v-if="error" role="alert" class="mt-4 text-red-500">{{ error }}</p>
     <HoppButtonSecondary
       v-if="loadFailed"
       :label="t('action.retry')"
-      @click="load"
+      @click="load()"
     />
     <p v-if="saved" class="mt-4 text-green-600" role="status">
       {{ t("site_settings.saved") }}
@@ -38,23 +39,35 @@
   </section>
 </template>
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from "vue"
+import { computed, onBeforeUnmount, ref } from "vue"
 import { useI18n } from "~/composables/i18n"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 const t = useI18n(),
   siteURL = ref(""),
   loading = ref(true),
   saving = ref(false),
+  refreshing = ref(false),
   loadFailed = ref(false),
   saved = ref(false),
   error = ref("")
+const initial = ref("")
+defineExpose({
+  dirty: computed(() => siteURL.value !== initial.value),
+  ready: computed(() => !loading.value),
+  refresh: () => {
+    if (!loading.value && !saving.value) void load(true)
+  },
+})
 const controller = new AbortController()
-async function load() {
-  loading.value = true
+async function load(background = false) {
+  // 缓存命中时保留表单，复查期间锁定输入，避免响应覆盖新编辑。
+  refreshing.value = background
+  loading.value = !background
+  saved.value = false
   loadFailed.value = false
   error.value = ""
   try {
-    siteURL.value = (
+    initial.value = siteURL.value = (
       await workbenchMcpAPI<{ siteURL: string }>(
         "site-settings",
         undefined,
@@ -67,11 +80,12 @@ async function load() {
       loadFailed.value = true
     }
   } finally {
+    refreshing.value = false
     loading.value = false
   }
 }
 async function save() {
-  if (saving.value) return
+  if (saving.value || refreshing.value) return
   saving.value = true
   saved.value = false
   error.value = ""
@@ -81,7 +95,7 @@ async function save() {
       { siteURL: siteURL.value },
       controller.signal
     )
-    siteURL.value = result.siteURL
+    initial.value = siteURL.value = result.siteURL
     saved.value = true
   } catch (failure) {
     error.value = (failure as Error).message

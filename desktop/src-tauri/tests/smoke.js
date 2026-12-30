@@ -448,9 +448,9 @@
       stage = "settings backup"
       await nav("/settings")
       const dataManagement = await until(() =>
-        exactText(document.querySelector("main"), "details > summary", "数据管理")
+        document.querySelector("#prefs-data")
       )
-      if (!dataManagement.parentElement.open) dataManagement.click()
+      dataManagement.click()
       const workspaceBackup = await until(() =>
         document.querySelector(
           '[data-testid="data-sync"] input[name="data-transfer-kind"][value="workspace"]'

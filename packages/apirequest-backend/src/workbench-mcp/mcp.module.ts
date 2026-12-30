@@ -1,3 +1,5 @@
+import { DataTables } from './data-tables';
+import { RetentionService } from './retention.service';
 import { WorkbenchExecutor } from './workbench-executor';
 import { PublicationNotifications } from './publication-notifications';
 import { SiteSettingsModule } from 'src/site-settings/site-settings.module';
@@ -32,6 +34,8 @@ import { McpResourcesService } from './mcp-resources.service';
     UserHistoryModule,
   ],
   providers: [
+    DataTables,
+    RetentionService,
     { provide:'WORKBENCH_EXECUTOR', useClass: WorkbenchExecutor },
     WorkbenchSockets,
     WorkbenchLoadTests,

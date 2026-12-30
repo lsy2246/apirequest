@@ -54,6 +54,7 @@
               :key="option.value"
               :value="optionValue(option.value)"
               :text-value="option.label"
+              :disabled="option.disabled"
               class="select-option"
             >
               <component
@@ -87,6 +88,7 @@ const props = defineProps<{
   options: readonly {
     value: T
     label: string
+    disabled?: boolean
     color?: string
     icon?: Component
   }[]
@@ -201,6 +203,10 @@ useEventListener(
   @apply relative flex min-h-9 select-none items-center gap-3 px-3 py-2 text-left outline-none;
   border-radius: 5px;
   cursor: pointer;
+}
+.workbench-select-content .select-option[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 .workbench-select-content .select-option[data-highlighted] {
   background: var(--primary-light-color);

@@ -229,6 +229,7 @@ class CaptureController:
                 for id in ids:
                     self.session.read_request(session, id)
                 self.session.replay_error = ''
+                self.session.replay_session = session
                 self.session.replay_task = asyncio.create_task(self.session.replay_requests(session, ids))
                 return {'accepted': len(ids)}
             if action in ('data_export', 'data_import'):

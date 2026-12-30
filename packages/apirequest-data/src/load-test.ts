@@ -328,3 +328,29 @@ export class LoadTestRunner {
     })
   }
 }
+
+// 压测只从已确认的 JSON 正文快照取值，不能通过表数据改变目标网址或认证头。
+export type LoadTableSample = { bodies:string[]; mode:"sequence"|"shuffle"|"partition"; part:number; parts:number }
+export function freezeLoadBodies(input:LoadTableSample){
+  if(!Array.isArray(input?.bodies)||!input.bodies.length||input.bodies.length>500||
+    !["sequence","shuffle","partition"].includes(input.mode)||
+    input.bodies.some(v=>typeof v!=="string")||input.bodies.reduce((n,v)=>n+v.length,0)>1048576)throw Error("压测快照需要 1 到 500 条 JSON 正文，合计不超过 1 MiB")
+  const {part,parts,mode}=input
+  if(!Number.isInteger(part)||!Number.isInteger(parts)||part<1||part>parts||parts>input.bodies.length)throw Error("压测分片超出范围")
+  const bodies=input.bodies.filter((_,i)=>mode!=="partition"||i%parts===part-1)
+  const encoder=new TextEncoder()
+  if(bodies.reduce((n,b)=>n+encoder.encode(b).length,0)>1048576)throw Error("压测正文快照超过 1 MiB")
+  for(const body of bodies)JSON.parse(body)
+  let index=0
+  return ()=>{
+    if(index===0&&mode==="shuffle"){
+      for(let i=bodies.length-1;i>0;i--){
+        const j=Math.floor(Math.random()*(i+1))
+        const tmp=bodies[i];bodies[i]=bodies[j];bodies[j]=tmp
+      }
+    }
+    const body=bodies[index]
+    index=(index+1)%bodies.length
+    return body
+  }
+}

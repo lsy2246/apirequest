@@ -512,11 +512,11 @@ export function mcpScopedGuide(
     examples: Array.isArray(guide.examples)
       ? guide.examples.filter((item) =>
           mcpHasPermission(permissions, mcpRecord(item).entity, "write")
-        )
+        ).map(item => ({ items: [item] }))
       : Object.fromEntries(
-          Object.entries(pick(guide.examples)).filter(([resource]) =>
-            mcpHasPermission(permissions, resource, "write")
-          )
+          Object.entries(pick(guide.examples))
+            .filter(([resource]) => mcpHasPermission(permissions, resource, "write"))
+            .map(([entity, data]) => [entity, { items: [{ entity, operation: "create", data }] }])
         ),
   }
 }

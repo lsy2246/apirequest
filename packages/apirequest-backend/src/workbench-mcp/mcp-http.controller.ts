@@ -68,9 +68,9 @@ function scopedTools(permissions: McpPermission[]) {
       }
     })
     .map((tool) => {
-      if (!tool.inputSchema.properties.entity) return tool;
+      if (!tool.inputSchema.properties.items?.items.properties.entity) return tool;
       const scoped = structuredClone(tool);
-      scoped.inputSchema.properties.entity.enum =
+      scoped.inputSchema.properties.items.items.properties.entity.enum =
         tool.name === 'workbench_propose_change' ? writable : readable;
       return scoped;
     });
@@ -161,7 +161,7 @@ export class McpHttpController {
       );
       try {
         abort.signal.throwIfAborted();
-        reply(await this.dispatch(method, params, auth));
+        reply(await this.dispatch(method, params, auth, abort.signal));
       } finally {
         release();
       }
@@ -176,7 +176,7 @@ export class McpHttpController {
     }
   }
 
-  private async dispatch(method: string, params: Params, auth: Auth) {
+  private async dispatch(method: string, params: Params, auth: Auth, signal: AbortSignal) {
     switch (method) {
       case 'initialize':
         if (typeof params.protocolVersion !== 'string')
@@ -236,7 +236,7 @@ export class McpHttpController {
         if (!record(args))
           return failure(-32602, 'Tool arguments must be an object');
         try {
-          const value = await this.service.tool(name, args, auth);
+          const value = await this.service.tool(name, args, auth, signal);
           return {
             result: {
               content: [{ type: 'text', text: JSON.stringify(value) }],

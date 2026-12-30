@@ -299,8 +299,17 @@ export async function getEffectiveRESTRequest(
   environment: Environment,
   showKeyIfSecret = false,
   showKeyIfNotFound = false,
-  keepMissingBodyVars = true
+  keepMissingBodyVars = true,
+  readTables = false
 ): Promise<EffectiveHoppRESTRequest> {
+  // 只有用户实际发起请求时解析，代码生成和公开文档的预览不读取工作区。
+  if (readTables) {
+    const { resolveDataVariables } = await import("@apirequest/data")
+    environment = {...environment,variables:await resolveDataVariables(request, environment.variables,async command=>{
+      const {tablesAPI}=await import("../data-tables")
+      return tablesAPI(command)
+    })}
+  }
   const effectiveFinalHeaders = pipe(
     getComputedBodyHeaders(request),
     A.concat(request.headers),

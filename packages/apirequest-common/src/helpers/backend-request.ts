@@ -1,3 +1,4 @@
+import { workbenchFetch } from "./workbench-update"
 import type { Environment, HoppCollectionVariable, HoppGQLRequest, HoppRESTRequest } from "@apirequest/data"
 import { body, type RelayResponse } from "@apirequest/kernel"
 import type { SandboxPreRequestResult, SandboxTestResult, TestResult } from "@apirequest/js-sandbox"
@@ -54,7 +55,7 @@ async function relayOptions(input: RequestInput) {
 }
 
 export async function executeBackendRequest(input: RequestInput, signal?: AbortSignal): Promise<Result> {
-  const response = await fetch(`${import.meta.env.VITE_BACKEND_API_URL}/auth/local-execute`, {
+  const response = await workbenchFetch(`${import.meta.env.VITE_BACKEND_API_URL}/auth/local-execute`, {
     method: "POST",
     credentials: "omit",
     cache: "no-store",

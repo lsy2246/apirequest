@@ -20,7 +20,14 @@ import { prepareRemoteCollectionNavigation } from "~/helpers/remote-collections"
 import { workbenchNavigationItems } from "~/helpers/workbench-navigation-items"
 import { prepareRequestOption } from "~/helpers/request-option-components"
 import { prepareAutomationReports, prepareWorkbenchPage } from "~/helpers/workbench-page-data"
-import { checkWorkbenchVersion, configureWorkbenchUpdate, currentWorkbenchBuild, updateWorkbenchBeforeOpening } from "~/helpers/workbench-update"
+import { subscribeWorkbench } from "~/services/workbench-realtime.service"
+import {
+  checkWorkbenchVersion,
+  configureWorkbenchUpdate,
+  currentWorkbenchBuild,
+  updateWorkbenchBeforeOpening,
+  watchWorkbenchUpdates,
+} from "~/helpers/workbench-update"
 import type { WorkbenchReport } from "~/composables/workbenchReports"
 import { settingsStore } from "~/newstore/settings"
 
@@ -74,11 +81,13 @@ export default <HoppModule>{
     const toast = useToast()
     if (currentWorkbenchBuild()) {
       configureWorkbenchUpdate({
+        notifyUpdate: () => { toast.error(getI18n()("app.update_after_error")) },
         blocked: () => {
           const tabs = getService(WorkspaceTabsService)
-          return (location.pathname === "/" && !!tabs.getActiveTab()?.document.isDirty) ||
+          // 普通请求草稿可持久化，文件选择和进行中的请求不能通过刷新恢复。
+          return Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(input => input.files?.length) ||
             tabs.getTabs().some(({ document }) =>
-              (document.type === "request" && !!document.cancelFunction) ||
+              (document.type === "request" && (!!document.cancelFunction || document.testResults === null)) ||
               (document.type === "gql-request" && document.testResults === null) ||
               (document.type === "test-runner" && ["running", "pausing", "paused"].includes(document.status))
             )
@@ -144,6 +153,7 @@ export default <HoppModule>{
         const update = await updateWorkbenchBeforeOpening(to.fullPath, undefined, {
           stillRequested: () => pendingNavigation?.to === to,
         })
+        // 暂时无法刷新时继续正常导航，旧模块仍从保留目录按需加载。
         if (update === "updating" || pendingNavigation?.to !== to) return false
       }
 
@@ -158,7 +168,7 @@ export default <HoppModule>{
       }
 
       if (import.meta.env.VITE_WORKBENCH_WEB &&
-          ["/automation", "/mock", "/history", "/ai-access", "/capture", "/documentation"].includes(to.path) &&
+          ["/automation", "/data", "/mock", "/history", "/ai-access", "/capture", "/documentation"].includes(to.path) &&
           (to.path !== "/automation" || automationOverview)) {
         const pageData = to.path === "/documentation"
           ? getService(InitializationService).waitForRequestContext().then(() =>
@@ -257,11 +267,15 @@ export default <HoppModule>{
     }
 
     if (currentWorkbenchBuild()) {
-      const checkWhenVisible = () => {
-        if (document.visibilityState === "visible") void checkWorkbenchVersion()
-      }
-      window.addEventListener("focus", checkWhenVisible)
-      document.addEventListener("visibilitychange", checkWhenVisible)
+      const stopWatching = watchWorkbenchUpdates(() => !!pendingNavigation)
+      // 共用工作台事件流。服务切换后重连会发送 resync，也覆盖休眠后恢复的标签页。
+      void router.isReady().then(() => {
+        const unsubscribe = subscribeWorkbench("backend", ["frontend"], () => {
+          void checkWorkbenchVersion(true)
+        })
+        app.onUnmount(unsubscribe)
+      })
+      app.onUnmount(stopWatching)
     }
 
     HOPP_MODULES.forEach((mod) => mod.onRouterInit?.(app, router))

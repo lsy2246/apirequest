@@ -1,3 +1,4 @@
+import {tablePort, type TableCall} from '../mock-server/table-bridge';
 import { BadRequestException } from '@nestjs/common';
 import { capacitySnapshot, type CapacityService } from 'src/capacity/capacity.service';
 import { object } from './contract';
@@ -14,26 +15,27 @@ import type {
 const workers = new ExecutionQueue();
 export const scriptPool = new WorkerPool(join(__dirname, 'script-execution.worker.js'));
 
-async function execute<R>(operation: 'prepare' | 'script', input: unknown, signal: AbortSignal, concurrency: number): Promise<R> {
+async function execute<R>(operation: 'prepare' | 'script', input: unknown, signal: AbortSignal, concurrency: number, tables?:TableCall): Promise<R> {
   signal.throwIfAborted();
   const release = await workers.acquire(concurrency, signal);
   try {
-    return await scriptPool.run<R>({ operation, input, capacity: capacitySnapshot() }, signal);
+    return await scriptPool.run<R>({ operation, input, capacity: capacitySnapshot() }, signal, tablePort(tables??(async()=>{throw new Error('当前入口未授权数据访问')})));
   } finally {
     release();
   }
 }
 
-export const prepareInWorker = (input: WorkbenchRequestInput, signal: AbortSignal, concurrency: number) =>
-  execute<Awaited<ReturnType<typeof prepareWorkbenchRequest>>>('prepare', input, signal, concurrency);
+export const prepareInWorker = (input: WorkbenchRequestInput, signal: AbortSignal, concurrency: number, tables?:TableCall) =>
+  execute<Awaited<ReturnType<typeof prepareWorkbenchRequest>>>('prepare', input, signal, concurrency,tables);
 
-export const executeScriptInWorker = (input: WorkbenchScriptInput, signal: AbortSignal, concurrency: number) =>
-  execute<Awaited<ReturnType<typeof executeWorkbenchScript>>>('script', input, signal, concurrency);
+export const executeScriptInWorker = (input: WorkbenchScriptInput, signal: AbortSignal, concurrency: number, tables?:TableCall) =>
+  execute<Awaited<ReturnType<typeof executeWorkbenchScript>>>('script', input, signal, concurrency,tables);
 
 export async function runWorkbenchScript(
   body: unknown,
   capacity: CapacityService,
   signal: AbortSignal,
+  tables?:TableCall,
 ) {
   object(body);
   if (
@@ -69,6 +71,6 @@ export async function runWorkbenchScript(
       signal,
       AbortSignal.timeout(capacity.current.executionTimeoutMs),
     ]),
-    capacity.current.relayConcurrency,
+    capacity.current.relayConcurrency,tables,
   );
 }

@@ -1,3 +1,5 @@
+import {scriptTables} from './data-tables';
+import {tablePort} from '../mock-server/table-bridge';
 import { automationSelection } from './automation-selection';
 import { lockSelections } from './automation-deletion';
 import type { Prisma } from 'src/generated/prisma/client';
@@ -164,6 +166,10 @@ export class WorkbenchAutomationService
   private readonly logger = new Logger(WorkbenchAutomationService.name);
   private readonly startedAt = Date.now();
   private readonly workers = new WorkerPool(join(__dirname, 'automation.worker.js'));
+  private readonly notifying = new Set<string>();
+  hasActiveRun(id: string) {
+    return this.activeRuns.has(id) || this.notifying.has(id) || !!this.webhooks?.isNotifying(id);
+  }
   private readonly activeRuns = new Map<
     string,
     {
@@ -557,7 +563,7 @@ export class WorkbenchAutomationService
     if (!config.selectedRequestIDs) return config;
     const requestIDs = [...new Set(config.selectedRequestIDs)];
     const selected = new Set(config.selectedCaseIDs ?? []);
-    if (!requestIDs.length || !selected.size)
+    if (!requestIDs.length || (!selected.size && (config.casesOnly !== false || !config.selectedCaseIDs)))
       throw new BadRequestException('No test cases selected');
     const requests = await tx.userRequest.count({
       where: { userUid: ownerUid, type: 'REST', id: { in: requestIDs } },
@@ -584,6 +590,10 @@ export class WorkbenchAutomationService
         ? (expectedRevisions as Record<string, unknown>)
         : {};
     for (const requestID of requestIDs) {
+      // 混合模式下只允许真实无用例接口直接执行，不能因过期选择绕过原有断言。
+      const entries = current[requestID] ?? [];
+      if (config.casesOnly === false && entries.length && !entries.some(entry => selected.has(entry.id)))
+        throw new BadRequestException('Request cases changed; reopen and try again');
       if (
         expectedRevisions &&
         expected[requestID] !== (snapshotRows.revisions[requestID] ?? 0)
@@ -646,7 +656,8 @@ export class WorkbenchAutomationService
           cases.delete(caseID);
           if (!entries.some(entry => cases.has(entry.id))) requests.delete(requestID);
         }
-        if (!cases.size) throw new BadRequestException('计划中至少保留一条用例');
+        if (!requests.size || (!cases.size && plan.config.casesOnly !== false))
+          throw new BadRequestException('计划中至少保留一个接口或用例');
         const config = { ...plan.config, selectedCaseIDs: [...cases], selectedRequestIDs: [...requests] };
         const checked = await this.planConfig(tx, ownerUid, config, undefined, resolve);
         config.followSelection = checked.followSelection;
@@ -898,6 +909,10 @@ export class WorkbenchAutomationService
       typeof input.refreshCases !== 'boolean'
     )
       throw new BadRequestException('Invalid case refresh option');
+    // 计划名称独立于执行目标，兼容未提交名称的旧客户端。
+    if (input.name !== undefined)
+      validateData('automation', { name: input.name }, true);
+    const name = typeof input.name === 'string' ? input.name.trim() : undefined;
     if (input.config !== undefined)
       validateData('automation', { config: input.config }, true);
     const rule = parseRule(input.rule);
@@ -987,7 +1002,7 @@ export class WorkbenchAutomationService
             ownerUid,
             kind: 'automation',
             value: encode({
-              name: target.title,
+              name: name ?? target.title,
               ...targetFields,
               environmentID,
               config: await this.planConfig(
@@ -1039,6 +1054,7 @@ export class WorkbenchAutomationService
         data: {
           value: encode({
             ...before,
+            ...(name !== undefined ? { name } : {}),
             ...targetFields,
             environmentID,
             ...(input.config !== undefined
@@ -1489,7 +1505,7 @@ export class WorkbenchAutomationService
         let runConfig = plan.config ?? {};
         if (
           runConfig.selectedRequestIDs?.length &&
-          runConfig.selectedCaseIDs?.length
+          runConfig.selectedCaseIDs
         ) {
           const current = (
             await this.requestCases!.batchSnapshot(
@@ -1509,6 +1525,8 @@ export class WorkbenchAutomationService
                 return true;
               },
             );
+            if (runConfig.casesOnly === false && current[requestID]?.length && !requestCases[requestID].length)
+              throw new Error('selected_case_missing');
           }
           if (found.size !== selected.size)
             throw new Error('selected_case_missing');
@@ -1628,6 +1646,7 @@ export class WorkbenchAutomationService
         ? 'failed'
         : 'completed';
       workbenchEvents.publish(ownerUid, 'automation', id);
+      if (this.webhooks) this.notifying.add(id);
       void this.webhooks
         ?.notify(
           ownerUid,
@@ -1645,7 +1664,7 @@ export class WorkbenchAutomationService
         )
         .catch(() =>
           this.logger.warn('Webhook delivery could not be recorded'),
-        );
+        ).finally(() => this.notifying.delete(id));
     } finally {
       this.runActions.delete(id);
       this.runDiscards.delete(id);
@@ -1705,6 +1724,7 @@ export class WorkbenchAutomationService
     try {
       const input = { ...(workerData as object), capacity: capacitySnapshot() };
       return await this.workers.run<Record<string, unknown>>(input, undefined, (port, reject) => {
+        tablePort(scriptTables(this.prisma,LOCAL_WORKSPACE_UID,'automation'))(port,reject);
         let lastCompleted = 0;
         let remaining = runBudget;
         let resumedAt = Date.now();
@@ -1735,6 +1755,8 @@ export class WorkbenchAutomationService
             port.postMessage({ action });
           });
         port.on('message', async (data) => {
+          // 同一端口也接收数据表操作，由 tablePort 单独应答，不能将其判为无效的运行结果。
+          if (data.tableCall) return;
           if (data.paused) {
             if (data.auto) paused = true;
             if (paused)

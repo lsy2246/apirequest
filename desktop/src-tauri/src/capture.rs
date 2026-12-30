@@ -38,6 +38,7 @@ pub struct CaptureService {
     resource: PathBuf,
     session: Arc<Mutex<Session>>,
     engine: Mutex<Option<Engine>>,
+    archive_transfer: Mutex<()>,
     management: Mutex<()>,
     management_child: Mutex<Option<Child>>,
 }
@@ -50,6 +51,7 @@ impl CaptureService {
             resource,
             session: Arc::new(Mutex::new(Session::default())),
             engine: Mutex::new(None),
+            archive_transfer: Mutex::new(()),
             management: Mutex::new(()),
             management_child: Mutex::new(None),
         }
@@ -327,6 +329,10 @@ impl CaptureService {
     }
 
     fn handle(&self, action: &str, body: Option<Value>) -> Reply {
+        let deleting = action == "capture_api" && body.as_ref().is_some_and(|b| b["action"] == "archive_delete");
+        let _transfer = if deleting || action == "archive_export" {
+            Some(self.archive_transfer.try_lock().map_err(|_| "busy".to_string())?)
+        } else { None };
         if action == "capture_api" {
             // 桌面与网页均把单机抓包操作交给同一引擎，Rust 只负责进程与 IPC 生命周期。
             let needs_start = {

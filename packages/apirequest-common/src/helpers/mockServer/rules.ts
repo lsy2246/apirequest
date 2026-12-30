@@ -1,3 +1,4 @@
+import { workbenchFetch } from "../workbench-update"
 import { workbenchLimit, type RequestSource } from "@apirequest/data"
 export type RuleServer = {
   id: string
@@ -169,7 +170,7 @@ export async function mockRuleAPI<T>(path = "", data?: unknown): Promise<T> {
   const base = import.meta.env.VITE_BACKEND_API_URL.replace(/\/$/, "")
   const url = `${base}/workbench-mock-rules${path ? `/${path}` : ""}`
   const send = () =>
-    fetch(url, {
+    workbenchFetch(url, {
       credentials: "omit",
       cache: "no-store",
       method: data === undefined ? "GET" : "POST",

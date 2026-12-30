@@ -40,6 +40,25 @@ class Portable(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_cleanup_rechecks_replay_and_session_revision(self):
+        import_data(self.capture, self.payload)
+        api = self.capture.archive_api
+        item = next(api.manifests())
+        self.assertGreater(item['closedAt'], 0)
+        delete = dict(session=item['id'], expected=json.dumps(
+            [item[key] for key in ('date', 'count', 'bytes', 'name')]))
+        self.capture.session.replay_session = item['id']
+        self.capture.session.replay_task = SimpleNamespace(done=lambda: False)
+        self.assertTrue(next(api.manifests())['active'])
+        with self.assertRaisesRegex(ValueError, 'busy'):
+            api.command('archive_delete', delete)
+        self.capture.session.replay_task = None
+        api.command('archive_rename', dict(session=item['id'], name='new'))
+        with self.assertRaisesRegex(ValueError, 'revision_conflict'):
+            api.command('archive_delete', delete)
+        api.command('archive_delete', dict(session=item['id']))
+        self.assertEqual(list(api.manifests()), [])
+
     def test_binary_and_frames_roundtrip_is_idempotent(self):
         import_data(self.capture, self.payload)
         first = export_data(self.capture)

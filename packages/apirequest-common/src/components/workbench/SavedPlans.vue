@@ -52,17 +52,13 @@
       <span class="block break-words text-xs">{{ scheduleError }}</span>
     </p>
     <div
-      v-for="plan in orderedPlans"
+      v-for="plan in plans"
       :key="plan.id"
       class="flex flex-col items-stretch gap-3 border-b border-dividerLight py-3 sm:flex-row sm:items-center sm:justify-between"
     >
       <div class="min-w-0 flex-1">
         <h3 class="truncate font-medium text-secondaryDark">
-          {{
-            kind === "automation" && plan.config?.dimension
-              ? t(`workbench_schedule.dimension_${plan.config.dimension}`)
-              : plan.name
-          }}
+          {{ plan.name }}
         </h3>
         <p class="mt-1 min-h-4 break-words text-xs text-secondaryLight">
           <span v-if="kind === 'automation' && emptyAutomationPlan(plan)" class="text-amber-600">
@@ -81,6 +77,7 @@
               kind === "automation" && plan.config?.selectedCaseIDs
                 ? t("automation_cases.summary", {
                     count: plan.config.selectedCaseIDs.length,
+                    requests: plan.config.selectedRequestIDs?.length ?? 0,
                     iterations: plan.config.iterations ?? 1,
                   })
                 : kind === "automation"
@@ -386,15 +383,6 @@ const startBackgroundRun = (
 }
 const plans = ref<SavedWorkbenchPlan[]>(props.initialData?.plans ?? []),
   selected = ref<SavedWorkbenchPlan>()
-const orderedPlans = computed(() => {
-  if (props.kind !== "automation") return plans.value
-  const order = ["model", "pricing", "gateway", "sichen"]
-  const position = (plan: SavedWorkbenchPlan) => {
-    const index = order.indexOf(plan.config?.dimension ?? "")
-    return index < 0 ? order.length : index
-  }
-  return [...plans.value].sort((a, b) => position(a) - position(b))
-})
 const automationScheduling =
   props.kind === "automation" && workbenchSchedulesAvailable()
 const managePlans = props.kind === "automation" && props.allowScheduling

@@ -1,6 +1,7 @@
 import type { Router } from "vue-router"
 import type { ActionCall } from "@apirequest/data"
 import { v4 as uuid } from "uuid"
+import { runWorkbenchSessionCommand } from "./workbench-update"
 import { workbenchMcpAPI } from "./workbench-mcp"
 
 export const sessionId = uuid()
@@ -9,8 +10,15 @@ export let workbenchRouter: Router | undefined
 async function answer(message: { requestId: string; call: ActionCall }) {
   const { requestId, call } = message
   if (!requestId || call?.sessionId !== sessionId) return
+  return runWorkbenchSessionCommand(async (allowed) => {
+    await executeAndReply(requestId, call, allowed)
+  })
+}
+
+async function executeAndReply(requestId: string, call: ActionCall, allowed: boolean) {
   let reply
   try {
+    if (!allowed) throw new Error("Workspace update required. Reconnect after the update.")
     const { executeSessionAction, serializeWorkbenchResult } = await import("./workbench-session")
     reply = { requestId, result: serializeWorkbenchResult(await executeSessionAction(call)) }
   } catch (error) {

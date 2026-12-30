@@ -50,10 +50,42 @@ Web 端点为后端地址下的 `/mcp`。本机示例使用回环地址，实际
 
 ## 如何调用
 
+本次改动不兼容旧参数。升级后刷新客户端工具列表。除 `workbench_help`、`workbench_actions` 和 `workbench_state` 外，其他七个工具的参数都必须是 `{"items":[...]}`，单项也一样。外层仍是一次 MCP 工具调用，不发送 JSON-RPC 数组。
+
+| 工具 | 每项内容 |
+| --- | --- |
+| `workbench_list` | 资源类型及本项的分页参数 |
+| `workbench_get` | 资源类型和 ID，可混合读取多种资源 |
+| `workbench_propose_change` | 一次新增、修改或删除 |
+| `workbench_execute` | 一个操作及其参数。允许在同批内组合不同操作 |
+| `workbench_change_status` | 一个提案的 `proposalID` |
+| `workbench_task`、`workbench_cancel` | 一个任务的 `taskId` 和所需的 `sessionId` |
+
+例如，用 `workbench_get` 同时读取请求和环境：
+
+```json
+{"items":[{"entity":"request","id":"r1"},{"entity":"environment","id":"e1"}]}
+```
+
+用 `workbench_propose_change` 修改两条记录：
+
+```json
+{"items":[
+  {"entity":"request","operation":"update","id":"r1","data":{"title":"订单详情"},"reason":"调整接口名称","idempotencyKey":"rename-req-001"},
+  {"entity":"collection","operation":"update","id":"c2","data":{"title":"订单"},"reason":"统一目录名称","idempotencyKey":"rename-col-002"}
+]}
+```
+
+返回 `{"results":[{"success":true,"data":...},{"success":false,"error":"..."}]}`。顺序与输入一致。单项失败继续处理，不做整批事务回滚。工具调用成功不代表所有业务动作完成。检查每项的 `success`、`data.status`、异步任务结果，以及错误项可能附带的原提案回执。
+
+- 列表、按 ID 读取、查审批和查任务每批最多并行处理 4 项。变更、执行和取消按输入顺序提交，不等待已经启动的后台任务结束。分页、分块和权限分别对每项生效。
+- 同一次调用中新建的待审项共用一次审批。多项时返回相同的 `data.approvalId`，每项保留独立的 `data.id`，用后者查询本项状态。审批页展示各项的前后内容。已存在的回执不会被重新组批。审批前读操作只能看到已生效的数据。同一记录的多次修改可能冲突，建议合为一项。
+- 每个写入项单独提供幂等键。网络超时后用原键和完全相同的参数查询原回执。确认失败且核实没有产生预期效果后，只把需要重试的项放入新数组并换新键。省略键时系统自动生成，客户端无法凭原参数保证重试去重。
+
 1. 用 `workbench_help` 获取资源字段、示例和审批策略。用 `workbench_actions` 查询当前令牌和平台支持的操作，可传 `{"prefix":"tab."}` 缩小范围。每项包含参数、依赖权限和执行位置。
 2. 对已保存资源可直接使用 `workbench_list`、`workbench_get` 和 `workbench_propose_change`。列表按 `nextOffset` 翻页。更新对象按字段合并，数组整体替换。也可以通过 `workbench_execute` 统一调用。
 3. 写入和执行时建议传入 `reason` 和唯一的 `idempotencyKey`。仅重试完全相同的操作时复用此键。用户可在 AI 接入页查看变更、执行记录和对应任务。
-4. `pending` 表示等待审批。用 `workbench_change_status` 传入 `{"proposalID":"提案的 id"}` 查询。遇到冲突先重读数据，遇到 `applying` 先核实实际状态。不要重复提交尚未确认结果的操作。
+4. `pending` 表示等待审批。用 `workbench_change_status` 传入 `{"items":[{"proposalID":"提案的 id"}]}` 查询。遇到冲突先重读数据，遇到 `applying` 先核实实际状态。不要重复提交尚未确认结果的操作。
 5. `applied` 表示操作已提交执行或变更已生效。返回 `result.taskId` 时用 `workbench_task` 查询进度和最终结果，用 `workbench_cancel` 请求停止。会话任务同时传回 `sessionId`。检查终态、HTTP 状态码、脚本和断言结果。临时任务状态可能因过期或进程重启消失，持久化的报告可从相应报告资源读取。
 
 ### 操作当前界面或在后台执行
@@ -111,7 +143,7 @@ Web 端点为后端地址下的 `/mcp`。本机示例使用回环地址，实际
 在 Mock 日志页展开「校验请求」，或通过 `workbench_execute` 调用下列操作。需要 `mock` 和 `mock_log` 读取权限。
 
 ```json
-{"action":"mock.assert","params":{"id":"mock-1","batchId":"run-42","taskId":"7","method":"POST","path":"/callback","headers":{"X-Mode":"json"},"query":{"v":"1"},"body":{"order":{"id":7}},"count":1,"waitMs":500}}
+{"items":[{"action":"mock.assert","params":{"id":"mock-1","batchId":"run-42","taskId":"7","method":"POST","path":"/callback","headers":{"X-Mode":"json"},"query":{"v":"1"},"body":{"order":{"id":7}},"count":1,"waitMs":500}}]}
 ```
 
 `count` 校验满足全部条件的日志数量，可为 0。对象正文和查询参数按提供的字段匹配，字符串正文按全文匹配。可用 `ruleId` 或带时区的 ISO 时间 `since` 缩小范围。默认观察 200 毫秒，`waitMs` 可设为 0 到 10000，异步回调应留足观察时间。返回 `passed`、`expected`、`actual` 和最多十条匹配日志 ID。要同时验证“只调用一次”和“内容正确”，先只按批次和接口校验总次数，再加正文条件校验匹配次数。

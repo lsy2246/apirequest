@@ -6,6 +6,7 @@ import IconApi from "~icons/lucide/panels-top-left";
 import IconLayers from "~icons/lucide/layers";
 import IconWorkflow from "~icons/lucide/workflow";
 import IconBook from "~icons/lucide/book-open";
+import IconTableData from "~icons/lucide/table-2";
 import IconServer from "~icons/lucide/server";
 import IconClock from "~icons/lucide/rotate-ccw-clock";
 import IconBot from "~icons/lucide/bot";
@@ -20,6 +21,7 @@ const icons = {
   layers: IconLayers,
   workflow: IconWorkflow,
   "book-open": IconBook,
+  "table-2": IconTableData,
   server: IconServer,
   "rotate-ccw-clock": IconClock,
   bot: IconBot,

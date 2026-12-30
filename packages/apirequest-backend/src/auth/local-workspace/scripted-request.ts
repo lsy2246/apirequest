@@ -20,6 +20,7 @@ export async function runScriptedRequest(
     upstream: { status: number; statusText: string; headers: Record<string, string>; body: Buffer },
     duration: number,
   ) => void,
+  tables?:import('src/mock-server/table-bridge').TableCall,
 ) {
   if (
     !body?.draft ||
@@ -34,7 +35,7 @@ export async function runScriptedRequest(
 
   const limits = capacity.current;
   const scriptSignal = () => AbortSignal.any([cancel, AbortSignal.timeout(limits.executionTimeoutMs)]);
-  const prepared = await prepareInWorker(body, scriptSignal(), limits.relayConcurrency);
+  const prepared = await prepareInWorker(body, scriptSignal(), limits.relayConcurrency,tables);
   if (prepared._tag === 'Left') return { scriptError: prepared.left };
   const current = prepared.right;
   const options = new URL(current.relay.url).origin === body.origin ? body.relayOptions : undefined;
@@ -85,7 +86,7 @@ export async function runScriptedRequest(
           },
         },
         scriptSignal(),
-        limits.relayConcurrency,
+        limits.relayConcurrency,tables,
       )
     : undefined;
   return {

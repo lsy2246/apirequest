@@ -93,6 +93,17 @@ pub fn restore_backup(root: &Path, source: &Path) -> Result<()> {
             true,
         )?;
         drop(connection);
+        // Restoring a snapshot must not immediately prune the recovered data.
+        let restored = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        restored.execute(
+            "UPDATE store_values SET value=json_set(value,'$.rules',
+               json((SELECT json_group_object(key,json_set(value,'$.enabled',json('false')))
+                FROM json_each(store_values.value,'$.rules'))))
+             WHERE scope='localhost.apirequest.store' AND namespace='kernel'
+               AND key='workbench-retention-policy'",
+            [],
+        )?;
+        drop(restored);
         OpenOptions::new().write(true).open(path)?.sync_all()?;
         let mut file = OpenOptions::new()
             .write(true)

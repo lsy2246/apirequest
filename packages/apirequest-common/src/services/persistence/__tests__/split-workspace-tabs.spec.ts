@@ -25,9 +25,9 @@ async function setup() {
   const writeTabs = vi.fn().mockResolvedValue(undefined)
   const failure = vi.fn()
   const setDirectoryBaseline = vi.fn()
-  await scope.run(() => setupSplitWorkspaceTabs(tabs, { writeTabs, setDirectoryBaseline } as unknown as BrowserTabStore, failure))
+  const flush = await scope.run(() => setupSplitWorkspaceTabs(tabs, { writeTabs, setDirectoryBaseline } as unknown as BrowserTabStore, failure))
   await nextTick()
-  return { tabs, writeTabs, a, b, failure, setDirectoryBaseline, directory }
+  return { tabs, writeTabs, a, b, failure, setDirectoryBaseline, directory, flush: flush! }
 }
 it("uses the restored snapshot as its baseline without adopting unseen changes from another window", async () => {
   const { setDirectoryBaseline, directory } = await setup()
@@ -95,4 +95,26 @@ it("does not replace a tab edited while its read was in flight", async () => {
   await tabs.ensureTabLoaded("b")
   await nextTick()
   expect(tabs.getTabRef("b").value.document).toEqual(entry("replacement").doc)
+})
+
+it("waits for the browser transaction before switching versions and keeps failed drafts", async () => {
+  const { tabs, writeTabs, flush } = await setup()
+  let commit!: () => void
+  writeTabs.mockReturnValueOnce(new Promise<void>(resolve => { commit = resolve }))
+  const doc = tabs.getTabRef("a").value.document
+  if (doc.type !== "request") throw Error("request missing")
+  doc.request.name = "wait for commit"
+  await nextTick()
+  const finished = vi.fn()
+  const saving = flush().then(finished)
+  await nextTick()
+  expect(finished).not.toHaveBeenCalled()
+  commit()
+  await saving
+  expect(finished).toHaveBeenCalledWith(true)
+  writeTabs.mockRejectedValueOnce(Error("quota"))
+  doc.request.name = "retain this draft"
+  await expect(flush()).resolves.toBe(false)
+  await expect(flush()).resolves.toBe(true)
+  expect(writeTabs.mock.calls.at(-1)![1][0].doc.request.name).toBe("retain this draft")
 })

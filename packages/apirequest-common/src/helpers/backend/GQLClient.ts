@@ -1,3 +1,4 @@
+import { suggestWorkbenchUpdate, workbenchFetch } from "../workbench-update"
 import { createAuthRetryGuard } from "~/helpers/retryAuthGuard";
 import type { BackendOperation } from "./operation";
 import { ref } from "vue";
@@ -38,6 +39,12 @@ export type GQLClientErrorEvent =
  * Exposed to be subscribed to by systems like sentry for error reporting
  */
 export const gqlClientError$ = new Subject<GQLClientErrorEvent>()
+
+// 工作台的 GraphQL 字段不匹配时 HTTP 仍可成功，只对服务端明确的校验错误追加更新提示。
+function checkSchemaError(error: CombinedError) {
+  if (error.graphQLErrors.some((e) => e.extensions?.code === "GRAPHQL_VALIDATION_FAILED"))
+    void suggestWorkbenchUpdate()
+}
 const createSubscriptionClient = () =>
   createWSClient({
     url: BACKEND_WS_URL,
@@ -72,6 +79,8 @@ const createHoppClient = () => {
           const authHeaders = platform.auth.getBackendHeaders()
           return makeOperation(operation.kind, operation, {
             ...operation.context,
+            ...(operation.kind === "mutation" && import.meta.env.VITE_WORKBENCH_WEB
+              ? { fetch: workbenchFetch } : {}),
             fetchOptions: {
               ...fetchOptions,
               headers: {
@@ -252,6 +261,7 @@ export const runGQLQuery = async <
                 // The left case (network error was null)
                 (gqlErr) => {
                   if (res.error) {
+                    checkSchemaError(res.error)
                     gqlClientError$.next({
                       type: "GQL_CLIENT_REPORTED_ERROR",
                       opType: "query",
@@ -422,6 +432,7 @@ export const runMutation = <
               // The left case (network error was null)
               (gqlErr) => {
                 if (result.error) {
+                  checkSchemaError(result.error)
                   gqlClientError$.next({
                     type: "GQL_CLIENT_REPORTED_ERROR",
                     opType: "mutation",

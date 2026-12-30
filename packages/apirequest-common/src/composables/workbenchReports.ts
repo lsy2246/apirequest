@@ -1,3 +1,4 @@
+import { eligibleReport, sameRetentionItem, type RetentionItem } from "@apirequest/data"
 import { ref } from "vue"
 import { platform } from "~/platform"
 import { invoke } from "@tauri-apps/api/core"
@@ -231,6 +232,98 @@ export function useWorkbenchReports() {
     await operation
   }
   return { reports, ready: currentReady, add, remove, storageError }
+}
+
+function reportItem(r: WorkbenchReport): RetentionItem {
+  return {
+    id: r.id,
+    time: Date.parse(r.updatedAt ?? r.createdAt),
+    bytes: new TextEncoder().encode(JSON.stringify(r)).length,
+    status: r.automation?.status ?? r.status ?? r.load?.state,
+    group:
+      r.kind === "automation"
+        ? (r.planID ?? r.source?.planID ?? "")
+        : undefined,
+    name: r.name,
+    type: r.trigger ?? "manual",
+    version: JSON.stringify([r.summary, r.notification, r.updatedAt]),
+    protected:
+      !eligibleReport(r) ||
+      (r.notification?.status === "pending" && !r.backendStored),
+  }
+}
+
+export async function linkedReportKeys() {
+  const db = await browserDB()
+  return new Promise<string[]>((resolve, reject) => {
+    const query = db.transaction("reports").objectStore("reports").getAllKeys()
+    query.onsuccess = () =>
+      resolve(query.result.filter((k): k is string => typeof k === "string"))
+    query.onerror = () => reject(query.error)
+  })
+}
+
+// A maintenance read must not run the normal startup recovery in another tab.
+export async function reportRetention(
+  kind: "load" | "automation",
+  batch?: RetentionItem[],
+  mirrors?: string[]
+) {
+  if (ready) await ready
+  await pendingWrite.catch(() => {})
+  const items: RetentionItem[] = []
+  const selected = new Map(batch?.map((item) => [item.id, item]))
+  const collect = (r: WorkbenchReport) => {
+    if (r.kind !== kind) return false
+    const item = reportItem(r)
+    if (r.backendStored && !platform.localDesktop) {
+      if (!mirrors?.includes(r.id) || item.protected) return false
+    } else if (batch) {
+      const old = selected.get(r.id)
+      if (!old || !sameRetentionItem(old, item)) return false
+    }
+    items.push(item)
+    return true
+  }
+  if (platform.localDesktop) {
+    const store = useWorkbenchReports()
+    await store.ready
+    for (const report of store.reports.value) {
+      if (collect(report) && batch) await store.remove(report.id)
+    }
+  } else {
+    const db = await browserDB()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("reports", batch ? "readwrite" : "readonly")
+      const store = tx.objectStore("reports")
+      tx.oncomplete = () => resolve()
+      tx.onerror = tx.onabort = () =>
+        reject(tx.error ?? new Error("Report storage failed"))
+      if (batch) {
+        for (const id of new Set([...selected.keys(), ...(mirrors ?? [])])) {
+          const query = store.get(id)
+          query.onsuccess = () => {
+            if (query.result && collect(query.result)) store.delete(id)
+          }
+        }
+      } else {
+        const query = store.openCursor()
+        query.onsuccess = () => {
+          const cursor = query.result
+          if (cursor) {
+            collect(cursor.value)
+            cursor.continue()
+          }
+        }
+      }
+    })
+    if (batch) {
+      const ids = new Set(items.map((r) => r.id))
+      for (const id of ids) deletedIDs.add(id)
+      reports.value = reports.value.filter((r) => !ids.has(r.id))
+    }
+  }
+  return items
 }
 
 export function downloadWorkbenchReport(

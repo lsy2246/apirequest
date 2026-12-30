@@ -1,3 +1,4 @@
+import { finishTableScript } from "../table-script"
 import * as E from "fp-ts/Either"
 import * as TE from "fp-ts/TaskEither"
 
@@ -34,11 +35,11 @@ export const runTestScript = (
     return TE.left(`Script execution failed: ${reason}`)
   }
 
-  return runPostRequestScriptWithFaradayCage(
+  return finishTableScript(options.hoppFetchHook,runPostRequestScriptWithFaradayCage(
     testScript,
     envs,
     request,
     resolvedResponse,
     hoppFetchHook
-  )
+  ))
 }

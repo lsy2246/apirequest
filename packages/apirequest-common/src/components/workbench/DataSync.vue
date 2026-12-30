@@ -8,7 +8,7 @@
       }}
     </p>
     <div
-      class="mb-5 grid grid-cols-3 gap-1 rounded-lg bg-primaryLight p-1 sm:flex"
+      class="mb-5 grid grid-cols-3 gap-1 rounded-lg bg-primaryLight p-1 w-full max-w-sm"
       role="tablist"
       aria-label="数据操作"
       @keydown="navigateTabs"
@@ -87,7 +87,7 @@
       <template v-else>
         <div
           v-if="mode === 'sync'"
-          class="mb-5 space-y-4 rounded-lg border border-divider bg-primaryLight p-4"
+          class="mb-5 max-w-2xl space-y-4"
         >
           <label class="block space-y-2"
             ><span class="font-medium text-secondaryDark">同步源</span
@@ -348,7 +348,7 @@
                   v-if="group.rows.some((row) => row.status === 'conflict')"
                   class="w-44"
                   :label="`${group.label}冲突处理`"
-                  :model-value="modulePolicy(group.rows)"
+                  :model-value="modulePolicy(group.rows) ?? ''"
                   placeholder="选择冲突处理方式"
                   :options="[
                     { value: 'local', label: '冲突时保留本地' },
@@ -500,6 +500,20 @@ const busy = computed(
     () => syncBusy.value || !!operation.value || backupBusy.value
   ),
   activeConnection = computed(() => connection(draft.value))
+defineExpose({
+  ready: computed(() => !loading.value),
+  dirty: computed(
+    () =>
+      !!prepared.value ||
+      !!operation.value ||
+      (!loading.value &&
+        mode.value === "sync" &&
+        (JSON.stringify(draft.value) !== JSON.stringify(syncState.value) ||
+          JSON.stringify(selected.value) !==
+            JSON.stringify(draft.value.selected)))
+  ),
+})
+
 const available = computed(() =>
   mode.value === "import"
     ? (imported.value?.entries ?? [])

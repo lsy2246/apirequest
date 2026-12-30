@@ -1,4 +1,8 @@
+import { PrismaService } from 'src/prisma/prisma.service';
+import { uploadAttachment, streamAttachment } from './table-files';
+import { DataTables,scriptTables } from './data-tables';
 import type { AutomationDeletionTarget } from '@apirequest/data';
+import { RetentionService } from './retention.service';
 import { workbenchSessions,type SessionReply } from './workbench-sessions';
 import {
   BadRequestException,
@@ -69,6 +73,9 @@ export class WorkbenchMcpController {
     private readonly loadTests: WorkbenchLoadTests,
     private readonly cloudSync: WorkbenchCloudSync,
     private readonly publishedDocs: PublishedDocsService,
+    private readonly tables: DataTables,
+    private readonly tablePrisma: PrismaService,
+    private readonly retentionService: RetentionService,
   ) {}
   private local(req: Request) {
     const policy = getLocalWorkspaceConfig(this.config);
@@ -89,6 +96,38 @@ export class WorkbenchMcpController {
     )
       throw new ForbiddenException();
   }
+  @Post('tables/:code/file')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  uploadTableFile(@Req() req: OwnerRequest, @Param('code') code: string) {
+    this.owner(req);
+    return uploadAttachment(this.tablePrisma, req.user.uid, code, req);
+  }
+
+  @Get('tables/:code/file/:id')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  downloadTableFile(@Req() req: OwnerRequest, @Param('code') code: string, @Param('id') id: string, @Res() res: Response) {
+    this.owner(req);
+    return streamAttachment(this.tablePrisma, req.user.uid, code, id, res);
+  }
+
+  @Post('tables')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  tablesCommand(@Req() req: OwnerRequest, @Body() input: unknown) {
+    this.owner(req);
+    return this.tables.handle(req.user.uid, input);
+  }
+
+  @Post('retention')
+  @CapacityRate('batchReads')
+  @UseGuards(JwtAuthGuard)
+  retention(@Req() req: OwnerRequest, @Body() input: unknown) {
+    this.owner(req);
+    return this.retentionService.handle(input);
+  }
+
   @Get('publications')
   @CapacityRate('workspaceReads')
   @UseGuards(JwtAuthGuard)
@@ -752,7 +791,7 @@ export class WorkbenchMcpController {
     const disconnect = () => cancel.abort();
     res.once('close', disconnect);
     try {
-      return await runWorkbenchScript(body,this.capacity,cancel.signal);
+      return await runWorkbenchScript(body,this.capacity,cancel.signal,scriptTables(this.tablePrisma,req.user.uid,'workspace'));
     } finally {
       res.off('close', disconnect);
     }

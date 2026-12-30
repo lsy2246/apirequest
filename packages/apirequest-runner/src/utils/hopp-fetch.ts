@@ -10,6 +10,9 @@ import { caseDeadline } from "@apirequest/data";
  *
  * @returns HoppFetchHook implementation
  */
+// 每个 worker 同时只处理一个作业，新的作业必须替换上一轮端口。
+let tableBridge: ((key:string, command:string, finish?:boolean)=>string)|undefined;
+export function bindRunnerTables(bridge:typeof tableBridge){tableBridge=bridge}
 export const createHoppFetchHook = (signal?: AbortSignal): HoppFetchHook => {
   // Cookie jar maintains cookies across redirects (matches Postman behavior)
   const jar = new CookieJar();
@@ -107,6 +110,22 @@ export const createHoppFetchHook = (signal?: AbortSignal): HoppFetchHook => {
       );
     }
   };
+  const call=tableBridge;
+  if(call){
+    const key=crypto.randomUUID();
+    let active=false;
+    hook.tableCall=command=>{
+      signal?.throwIfAborted();
+      active=true;
+      return call(key,command);
+    };
+    hook.tableFinish=commit=>{
+      if(!active)return;
+      active=false;
+      const reply=JSON.parse(call(key,"",commit && !signal?.aborted));
+      if(reply.error)throw Error(reply.error);
+    };
+  }
   hook.executionSignal = signal;
   hook.executionDeadline = caseDeadline(signal);
   return hook;

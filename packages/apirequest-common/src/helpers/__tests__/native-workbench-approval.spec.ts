@@ -1,3 +1,4 @@
+import { isBatchTool } from "@apirequest/data"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 const fixture = vi.hoisted(() => ({
@@ -139,7 +140,13 @@ it("includes the running desktop document URL in JSON and Feishu deliveries", as
   expect(input.payload.changes[0]).toMatchObject({ method: "GET", name: "查询订单" })
 })
 
-function call(name: string, args: Record<string, unknown>, tokenId = "scope-1") {
+async function call(name: string, args: Record<string, unknown>, tokenId = "scope-1") {
+  if (!isBatchTool(name)) return batchCall(name,args,tokenId)
+  const {results}=await batchCall(name,{items:[args]},tokenId)
+  if (!results[0].success && !results[0].data) throw new Error(results[0].error)
+  return results[0].data
+}
+function batchCall(name: string, args: Record<string, unknown>, tokenId = "scope-1") {
   const id = crypto.randomUUID()
   return new Promise<any>((resolve, reject) => {
     fixture.replies.set(id, (reply: any) => {
@@ -391,4 +398,26 @@ it("requires execution grants and only runs an approved desktop capture command 
   expect(result).toMatchObject({status:"applied",result:{recording:false},tokenId:"scope-1"})
   expect(await call("workbench_execute",command)).toEqual(result)
   expect(fixture.capture).toHaveBeenCalledExactlyOnceWith("/record",{recording:false})
+})
+
+it("groups pending changes and reports partial failures in order", async () => {
+  await expect(batchCall("workbench_list",{entity:"collection"})).rejects.toThrow("items")
+  const items = ["first","second","third"].map(name => ({
+    entity:"collection",operation:"create",data:{name},idempotencyKey:"group-key-"+name,
+  }))
+  const {results}: {results: {data:{id:string;approvalId:string}}[]} = await batchCall("workbench_propose_change",{items})
+  const ids=results.map(row=>row.data.id)
+  expect(results.map(row=>row.data.approvalId)).toEqual([ids[2],ids[2],ids[2]])
+  expect((await nativeMcpAPI<any>("state",undefined)).pendingCount).toBe(1)
+  expect((await nativeMcpAPI<any>("proposals?view=pending",undefined)).items).toHaveLength(1)
+  const preview=await nativeMcpAPI<any>("proposals/"+ids[2],undefined)
+  expect(preview.batch.map((row:{id:string})=>row.id)).toEqual(ids)
+  await expect(nativeMcpAPI("proposals/"+ids[0]+"/decision",{approve:true})).rejects.toThrow("batch")
+  fixture.apply.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("failed second"))
+  const decision=await nativeMcpAPI<any>("proposals/"+ids[2]+"/decision",{approve:true})
+  expect(decision.batch.map((row:{status:string})=>row.status)).toEqual(["applied","failed","applied"])
+  const status=await batchCall("workbench_change_status",{items:ids.map(proposalID=>({proposalID}))})
+  expect(status.results.map((row:{success:boolean})=>row.success)).toEqual([true,false,true])
+  await batchCall("workbench_propose_change",{items})
+  expect(fixture.apply).toHaveBeenCalledTimes(3)
 })

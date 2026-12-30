@@ -229,6 +229,7 @@
 
 <script setup lang="ts">
 import { relativeTime } from "~/helpers/ui-states"
+import { subscribeWorkbench } from "~/services/workbench-realtime.service"
 import { takeWorkbenchPageData } from "~/helpers/workbench-page-data"
 import { useFullI18n } from "~/composables/i18n"
 import { toRaw } from "vue"
@@ -478,6 +479,15 @@ watch(filterSelection, () => {
 })
 watch(paginatedHistory, (enabled, previous) => {
   if (enabled && !(previous === undefined && initialPage)) void loadPage()
+}, { immediate: true })
+watch(webHistory, (enabled, _, cleanup) => {
+  if (!enabled || platform.localDesktop) return
+  // The watcher above already owns the initial query.
+  let initial = true
+  cleanup(subscribeWorkbench("backend", ["history"], () => {
+    if (!initial) void loadPage()
+    initial = false
+  }))
 }, { immediate: true })
 watch(nativeHistoryRevision, () => {
   if (platform.localDesktop) void loadPage()

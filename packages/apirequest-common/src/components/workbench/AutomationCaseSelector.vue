@@ -134,7 +134,9 @@
               v-if="row.node.kind !== 'case' && (row.node.caseIDs.length || row.complete)"
               class="shrink-0 text-tiny text-secondaryLight"
               >{{
-                row.node.caseIDs.length
+                row.node.raw
+                  ? t("automation_cases.raw_request")
+                  : row.node.caseIDs.length
                   ? `${selectedCount(row.node)} / ${caseIDsForNode(row.node).length}`
                   : t("automation_cases.no_cases")
               }}</span
@@ -181,6 +183,7 @@ const props = defineProps<{
   collections: HoppCollection[]
   cases: Readonly<Record<string, readonly RequestCaseSummary[]>>
   modelValue?: string[]
+  rawRequests?: ReadonlySet<string>
   remote?: boolean
   complete?: boolean
   planEditor?: boolean
@@ -203,7 +206,7 @@ const search = ref("")
 const onlySelected = ref(false)
 const expanded = ref(new Set<string>())
 const filterCollapsed = ref(new Set<string>())
-const tree = computed(() => automationCaseTree(props.collections, props.cases))
+const tree = computed(() => automationCaseTree(props.collections, props.cases, props.rawRequests))
 const allIDs = computed(() => tree.value.flatMap((node) => node.caseIDs))
 const selected = computed(() =>
   allIDs.value.filter(
@@ -375,7 +378,7 @@ const selectableIDs = computed(() =>
         const visit = (nodes: AutomationCaseNode[], ancestorMatch = false) => {
           for (const node of nodes) {
             if (!matches(node, ancestorMatch)) continue
-            if (node.kind === "case") result.push(...node.caseIDs)
+            if (node.kind === "case" || node.raw) result.push(...node.caseIDs)
             visit(node.children, ancestorMatch || matchesQuery(node))
           }
         }

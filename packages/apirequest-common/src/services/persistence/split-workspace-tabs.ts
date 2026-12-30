@@ -56,6 +56,7 @@ export async function setupSplitWorkspaceTabs(
   let pendingDirectory = false
   let errorShown = false
   let saveQueued = false
+  const writes = new Set<Promise<void>>()
   const persist = () => {
     clearTimeout(timer)
     timer = undefined
@@ -71,7 +72,7 @@ export async function setupSplitWorkspaceTabs(
       tabs.getRetainedTabs().map(({ id }) => id)
     )
     // writeTabs creates its transaction before returning, including pagehide.
-    void store.writeTabs(directory, entries).then(() => {
+    const write = store.writeTabs(directory, entries).then(() => {
       errorShown = false
     }).catch((error) => {
       for (const [id, tab] of changed) if (!dirty.has(id)) dirty.set(id, tab)
@@ -80,6 +81,8 @@ export async function setupSplitWorkspaceTabs(
       if (!errorShown) saveFailed()
       errorShown = true
     })
+    writes.add(write)
+    void write.finally(() => writes.delete(write))
   }
   const activeTabs = tabs.getActiveTabs()
   const attach = () => {
@@ -140,5 +143,13 @@ export async function setupSplitWorkspaceTabs(
       if (tab.document.type !== "deferred") dirty.set(tab.id, tab)
     pendingDirectory = true
     persist()
+  }
+
+  // pagehide 来不及等待 IndexedDB。自动更新必须确认现有事务提交，期间新增的编辑留待下一轮。
+  return async () => {
+    attach()
+    persist()
+    await Promise.all(writes)
+    return !writes.size && !dirty.size && !pendingDirectory && !errorShown
   }
 }

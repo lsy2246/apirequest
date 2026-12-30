@@ -1,3 +1,4 @@
+import { batchInstructions } from "./workbench-batch"
 import { z } from "zod"
 
 export const mcpPromptSchema = z.object({
@@ -15,7 +16,7 @@ const builtIn = {
 
 // Only the owner's dedicated setting is instruction text. Keep Markdown whitespace intact.
 export function mcpInstructions(platform: keyof typeof builtIn, prompt: McpPrompt) {
-  const base = builtIn[platform]
+  const base = builtIn[platform] + "\n" + batchInstructions
   if (!prompt.enabled || !prompt.text.trim()) return base
   return base + "\n\n## Workspace owner instructions\n" + prompt.text
 }

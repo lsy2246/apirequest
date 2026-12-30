@@ -158,7 +158,7 @@ export async function executeRequestCase(
           name: entry.name,
 
           variables: effectiveVariables,
-        })
+        }, false, false, true, true)
         options.onPrepared?.(snapshotRESTRequest(effective, effectiveVariables))
         if (
           !["http:", "https:"].includes(

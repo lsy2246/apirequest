@@ -1,3 +1,4 @@
+import { TableSession } from '../workbench-mcp/data-tables';
 import { unpackLog } from './mock-log-trace';
 import { performance } from 'node:perf_hooks';
 import {
@@ -22,6 +23,7 @@ import { Prisma } from 'src/generated/prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import {
   RuleSet,
+  Step,
   IncomingMock,
   parseMockRules,
   explainMock,
@@ -57,6 +59,13 @@ function integer(input: unknown, field: string, min: number, max: number) {
   return input;
 }
 
+// 新版本不再解释旧标记。误在离线转换前启动时，阻止改写规则或清空尚未迁出的运行行。
+function requireMigrated(rules: RuleSet['rules']) {
+  if (rules.some(rule => rule.steps.some(step =>
+    step.action === 'script' && /^\/\/[ \t]*@mock-state\b/.test(step.script?.code ?? '')
+  ))) throw new ConflictException('请先执行 Mock 数据表迁移');
+}
+
 @Injectable()
 export class MockRuleService {
   constructor(private readonly prisma: PrismaService) {
@@ -87,6 +96,7 @@ export class MockRuleService {
       Number.MAX_SAFE_INTEGER,
     );
     const rules = parseMockRules(body.rules);
+    requireMigrated(rules);
     const result = await this.prisma.$transaction(async (tx) => {
       const [row] = await tx.$queryRaw<{ ruleSet: RuleSet | null }[]>`
         SELECT "ruleSet" FROM "MockServer"
@@ -94,6 +104,7 @@ export class MockRuleService {
         FOR UPDATE
       `;
       if (!row?.ruleSet) throw new NotFoundException('Mock service not found');
+      requireMigrated(row.ruleSet.rules);
       const current = withProgress(
         row.ruleSet,
         await tx.mockRuntime.findMany({
@@ -115,9 +126,10 @@ export class MockRuleService {
       const retained = new Set(
         rules
           .filter((rule) =>
+            // 整理显示名称或暂停规则不改变匹配和响应，保留命中计数。
             isDeepStrictEqual(
-              { ...rule, enabled: true },
-              { ...oldRules.get(rule.id), enabled: true },
+              { ...rule, enabled: true, name: '' },
+              { ...oldRules.get(rule.id), enabled: true, name: '' },
             ),
           )
           .map((rule) => rule.id),
@@ -202,6 +214,8 @@ export class MockRuleService {
         throw new BadRequestException(
           'Choose a Mock collection as the destination',
         );
+      requireMigrated(source.ruleSet.rules);
+      if (target?.ruleSet) requireMigrated(target.ruleSet.rules);
       const rule = source.ruleSet.rules.find((rule) => rule.id === ruleID);
       if (!rule) throw new NotFoundException('Mock rule not found');
       if (target?.ruleSet?.rules.some((entry) => entry.id === ruleID))
@@ -280,6 +294,12 @@ export class MockRuleService {
         FOR UPDATE
       `;
       if (!row?.ruleSet) throw new NotFoundException('Mock service not found');
+      // 重置只清理匹配进度，独立表的生命周期不再与命中次数关联。
+      requireMigrated(row.ruleSet.rules);
+      if (ruleID) {
+        const members = row.ruleSet.rules.filter((r) => r.id === ruleID);
+        if (!members.length) throw new NotFoundException('Mock rule not found');
+      }
       await clearProgress(tx, id, ruleID);
       return withProgress(
         row.ruleSet,
@@ -432,9 +452,25 @@ export class MockRuleService {
         rules: plan.ordered.length,
       };
       return selected
-        ? { ...selected, trace, options, metrics }
+        ? { ...selected, trace, options, metrics, version }
         : { unmatched: true as const, trace, options, metrics };
     }
+  }
+
+  async runTableScript(
+    id:string,owner:string,
+    selected:{version:string;rule:{id:string};hitKey:string;step:Step;params:Record<string,string>},
+    request:IncomingMock,
+  ){
+    const {step,params,hitKey,version,rule}=selected;
+    if (/^\/\/[ \t]*@mock-state\b/.test(step.script?.code ?? ''))
+      throw new ConflictException('请先执行 Mock 数据表迁移');
+    const session=new TableSession(this.prisma,owner,'mock:'+id+':'+rule.id);
+    const split=hitKey.indexOf('|');
+    const result=await resolveMockAction(step,request,params,c=>session.run(c),split<0?'':hitKey.slice(split+1));
+    // 生成的状态码、响应头、延迟均通过统一校验后，才允许持久化。
+    await session.commit({id,version});
+    return result;
   }
 
   preview(input: unknown) {

@@ -1,7 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
+import { BadRequestException, GoneException, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  LoadTestRunner,
+  LoadTestRunner,freezeLoadBodies,type LoadTableSample,
   LoadTestServiceLimitError,
   LoadTestTimeoutError,
   setLoadTestLimits,
@@ -31,6 +31,9 @@ type Record = {
 
 @Injectable()
 export class WorkbenchLoadTests implements OnModuleDestroy {
+  hasActiveRun(id: string) {
+    return this.running.has(id);
+  }
   private readonly running = new Map<string, { owner: string; runner: LoadTestRunner; record: Record }>();
   constructor(
     private readonly prisma: PrismaService,
@@ -61,17 +64,26 @@ export class WorkbenchLoadTests implements OnModuleDestroy {
       throw new BadRequestException('Invalid load test configuration');
     }
     const jobID = 'load:' + id;
-    const existing = await this.prisma.workbenchConfig.findFirst({ where: { id: jobID, ownerUid: owner, kind } });
+    const existing = await this.prisma.workbenchConfig.findFirst({ where: { id: jobID, ownerUid: owner, kind: { in: [kind, 'load_receipt'] } } });
+    if (existing?.kind === 'load_receipt') throw new GoneException('Report removed');
     if (existing) return { id: jobID };
     // Distinct jobs have independent runners and share the relay queue.
     if (this.running.has(jobID)) return { id: jobID };
     const origin = getLocalWorkspaceConfig(this.config).origins[0];
     const cert = this.config.get<string>('APIREQUEST_TLS_CERT');
+    // 压测仅替换已确认的正文，网址、认证和中继配置始终取原请求。
+    let next:(()=>string)|undefined;
+    if(body.sample!==undefined){
+      try{
+        if(['GET','HEAD'].includes(request.method.toUpperCase()))throw Error();
+        next=freezeLoadBodies(body.sample as LoadTableSample);
+      }catch{throw new BadRequestException("压测数据快照无效")}
+    }
     const runner = new LoadTestRunner((_, timeout) => {
       const cancel = new AbortController();
       const start = performance.now();
       const response = withLocalRelayResponse(
-        { ...request, timeout }, this.capacity.current, cancel.signal,
+        { ...request, ...(next?{data:Buffer.from(next()).toString("base64")}:{}), timeout }, this.capacity.current, cancel.signal,
         async (upstream) => {
           let bytes = 0;
           if (upstream.body) for await (const chunk of upstream.body) bytes += chunk.byteLength;

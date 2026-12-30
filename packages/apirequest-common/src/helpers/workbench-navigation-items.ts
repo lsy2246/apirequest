@@ -4,6 +4,7 @@ export const workbenchNavigationItems = [
   { to: "/environments", icon: "layers", label: "tab.environments" },
   { to: "/automation", icon: "workflow", label: "workbench.automation" },
   { to: "/documentation", icon: "book-open", label: "workbench.documentation" },
+  { to: "/data", icon: "table-2", label: "workbench.data" },
   { to: "/mock", icon: "server", label: "workbench.mock" },
   { to: "/history", icon: "rotate-ccw-clock", label: "tab.history" },
   { to: "/ai-access", icon: "bot", label: "workbench_mcp.title" },

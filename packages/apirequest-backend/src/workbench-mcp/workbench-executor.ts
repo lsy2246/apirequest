@@ -1,3 +1,4 @@
+import { TableSession } from './data-tables';
 import { runScriptedRequest, type ScriptedRequest } from 'src/auth/local-workspace/scripted-request';
 import { McpDomainService } from './domain.service';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -92,6 +93,9 @@ export class WorkbenchExecutor {
     return { name: plan.name, config: plan.config, request: prepared.right.relay };
   }
 
+  hasActiveRequest(id: string) {
+    return this.requests.get(id)?.status === 'running';
+  }
   private requests = new Map<
     string,
     { uid: string; controller: AbortController; status: string; result?: unknown; error?: string }
@@ -134,6 +138,13 @@ export class WorkbenchExecutor {
     const { action, params: p } = call;
     const { id, data } = p;
     switch (action) {
+      case 'tables.query':
+      case 'tables.mutate': {
+        const session = new TableSession(this.prisma, uid, 'mcp');
+        const value = await session.run({ ...data, op:p.op, table:p.table });
+        await session.commit();
+        return value;
+      }
       case 'script.execute':
         return runWorkbenchScript({ ...p, cookies: null }, this.capacity, new AbortController().signal);
       case 'request.run':

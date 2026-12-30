@@ -14,9 +14,10 @@ import { emitGQLSchemaFile } from './gql-schema';
 import morgan from 'morgan';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import compression from 'compression';
+import { activateWebAssets, retainedWebAssets, webAssetStore } from './workbench-assets';
 import { createCaptureProxy } from './capture-proxy';
 
 // The bare /mock route (with an optional trailing slash) opens the management UI.
@@ -214,7 +215,13 @@ export async function bootstrap() {
   // Optional single-origin web deployment, sharing the API's network boundary.
   const webRoot = configService.get<string>('APIREQUEST_WEB_ROOT');
   if (webRoot) {
-    const root = resolve(webRoot);
+    // 进程始终使用启动时的资源目录，避免切换 current 后混用两次发布的文件。
+    const root = realpathSync(webRoot);
+    const store = webAssetStore(root, configService.get<string>('APIREQUEST_WEB_ASSET_STORE'));
+    if (store) {
+      const timer = activateWebAssets(root, store);
+      app.getHttpServer().once('close', () => clearInterval(timer));
+    }
     app.use((req, res, next) => {
       if (!['GET', 'HEAD'].includes(req.method) || req.headers.range)
         return next();
@@ -240,6 +247,8 @@ export async function bootstrap() {
           : 'no-cache');
       },
     });
+    // 当前版本优先，旧哈希的请求回退到保留目录，绝不回退到 SPA 的 HTML。
+    if (store) app.use(retainedWebAssets(store));
     app.use((req, res, next) => {
       const apiPath = isMcpEndpoint(req.path) || isMockEndpoint(req.path) || /^\/(v1|graphql|health|assets)(\/|$)/.test(req.path);
       if (req.method === 'GET' && !apiPath && req.accepts('html'))

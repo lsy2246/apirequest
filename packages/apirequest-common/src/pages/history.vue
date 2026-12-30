@@ -10,12 +10,13 @@
         class="flex items-start justify-between gap-4 border-b border-divider px-6 py-3"
       >
         <HistoryRecordingSettings />
-        <HistoryResultSettings
-          v-if="
-            nativeWorkspace ||
-            platform.auth.localSessionState?.value === 'ready'
-          "
-        />
+        <HistoryResultSettings v-if="nativeWorkspace" />
+        <RouterLink
+          v-else-if="platform.auth.localSessionState?.value === 'ready'"
+          class="rounded border border-divider px-3 py-2 text-secondaryDark hover:bg-primaryLight"
+          to="/settings?tab=cleanup"
+          >{{ t("settings.cleanup") }}</RouterLink
+        >
       </div>
       <HistoryPanel />
     </section>

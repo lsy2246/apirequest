@@ -46,6 +46,7 @@ import {
 } from "./RequestRunner"
 import { socketForDocument } from "./realtime/WSConnection"
 import { workbenchNavigationItems } from "./workbench-navigation-items"
+import { trackWorkbenchTask } from "./workbench-update"
 import { sessionId, workbenchRouter } from "./workbench-session-connection"
 import type { HoppTabDocument } from "./tab/document"
 import type { HoppTab } from "~/services/tab"
@@ -74,8 +75,12 @@ const history = new WeakMap<object, { undo: Draft[]; redo: Draft[] }>()
 const baselines = new WeakMap<object, string>()
 type RequestJob = { tabId: string; status: string; result?: unknown; error?: string; cancel?: () => void }
 const jobs = new Map<string, RequestJob>()
+export function activeRequestTask(id:string){
+  return jobs.get(id)?.status==="running"
+}
 function track(taskId: string, job: RequestJob, promise: Promise<unknown>) {
   jobs.set(taskId, job)
+  trackWorkbenchTask(promise)
   void promise.finally(() => {
     delete job.cancel
     scheduleDeadline(workbenchLimit("taskResultMinutes") * 60000, () => jobs.delete(taskId))

@@ -116,7 +116,7 @@ export function removeAutomationReferences(
     next.selectedCaseIDs = config.selectedCaseIDs.filter(
       (id) => !removed.has(id)
     )
-  if (!kept.length || next.selectedCaseIDs?.length === 0) {
+  if (!kept.length || (next.casesOnly !== false && next.selectedCaseIDs?.length === 0)) {
     delete next.requestCases
     delete next.followSelection
     return {
@@ -124,6 +124,13 @@ export function removeAutomationReferences(
       requestID: undefined,
       collectionID: undefined,
       config: { ...next, selectedRequestIDs: [], selectedCaseIDs: [] },
+    }
+  }
+  // 删除最后一个用例时保留独立选中的原始请求，清除已移除接口的跟随关系。
+  if (next.followSelection && dropped.size) {
+    next.followSelection = {
+      ...next.followSelection,
+      requestIDs: next.followSelection.requestIDs.filter((id) => !dropped.has(id)),
     }
   }
   if (config.selectedRequestIDs) next.selectedRequestIDs = kept

@@ -1,4 +1,5 @@
 import {
+  sameRetentionItem, type RetentionItem, batchItems, groupPending, isBatchTool, runWorkbenchBatch, type ApprovalGroup,
   proposalTask, bindWorkspaceCommand, readWorkbenchChunk, isTaskQuery, actionTools, actionToolInput, captureCommand,captureControls, controlResources, parseWorkbenchAction,
   workbenchActions, type ActionCall,
 } from "@apirequest/data"
@@ -141,7 +142,7 @@ const changeSchema = z
 
 type Input = z.infer<typeof changeSchema>
 type Config = { id: string } & Record<string, unknown>
-type Proposal = {
+type Proposal = ApprovalGroup & {
   id: string
   status:
     | "pending"
@@ -191,8 +192,68 @@ async function proposals(tokens?: McpTokenSummary[]) {
   })
 }
 
+const receiptKey = proposalKey + "-receipts"
+type Receipt = Pick<Proposal, "id" | "status" | "tokenId"> & { key: string }
+export function proposalRetention(batch?: RetentionItem[]) {
+  return serialize(async () => {
+    const entries = await proposals()
+    const { activeRetentionTask } = await import("./native-workbench-run")
+    const { activeRequestTask } = await import("./workbench-session")
+    const groups = new Map<string, RetentionItem>()
+    for (const entry of entries) {
+      const id = entry.approvalId || entry.id
+      const group = groups.get(id) ?? {
+        id,
+        time: 0,
+        bytes: 0,
+        name: entry.change.entity,
+        type: entry.change.operation,
+        status: entry.status,
+        protected: false,
+        version: "",
+      }
+      const task = (entry.result as { taskId?: string } | undefined)?.taskId
+      group.protected ||=
+        ["pending", "applying"].includes(entry.status) ||
+        !!(task && (activeRetentionTask(task) || activeRequestTask(task)))
+      group.time = Math.max(
+        group.time,
+        entry.appliedAt ??
+          (entry.status === "expired" ? entry.expiresAt : entry.createdAt)
+      )
+      group.version += entry.id + "=" + entry.status + ";"
+      group.bytes += new TextEncoder().encode(JSON.stringify(entry)).length
+      groups.set(id, group)
+    }
+    if (!batch) return [...groups.values()]
+    const removed = batch.filter((r) => {
+      const current = groups.get(r.id)
+      return current && sameRetentionItem(r, current)
+    })
+    const ids = new Set(removed.map((r) => r.id))
+    if (ids.size) {
+      const receipts = new Map(
+        ((await readLocal<Receipt[]>(receiptKey)) ?? []).map((r) => [r.id, r])
+      )
+      const keep = entries.filter((r) => {
+        if (!ids.has(r.approvalId || r.id)) return true
+        receipts.set(r.id, {
+          id: r.id,
+          status: r.status,
+          tokenId: r.tokenId,
+          key: r.change.idempotencyKey,
+        })
+        return false
+      })
+      await writeLocal(receiptKey, [...receipts.values()])
+      await writeLocal(proposalKey, keep)
+    }
+    return removed
+  })
+}
+
 function proposalView(proposal: Proposal) {
-  const view = proposal
+  const { memberIds: _memberIds, ...view } = proposal
   return {
     ...view,
     // A prepared patch need not contain every unchanged field.
@@ -201,20 +262,20 @@ function proposalView(proposal: Proposal) {
   }
 }
 
-async function propose(args: unknown, token: McpTokenSummary) {
+async function propose(args: unknown, token: McpTokenSummary, batch: Proposal[]) {
   const input = changeSchema.parse(args)
   if ((input.operation === "create") === Boolean(input.id))
     throw new Error("Supply id only for update or delete")
   if ((input.operation === "delete") === Boolean(input.data))
     throw new Error("Supply data only for create or update")
-  return enqueue(input,token)
+  return enqueue(input,token,batch)
 }
 
 type CommandProposal = Omit<Extract<Proposal["change"], {operation:"execute"}>, "id"> & {id?:string}
 
-async function enqueue(input:Input | CommandProposal, token:McpTokenSummary) {
+async function enqueue(input:Input | CommandProposal, token:McpTokenSummary, batch: Proposal[]) {
   const entries = await proposals()
-  const existing = entries.find(
+  const existing = [...batch, ...entries].find(
     (entry) => entry.tokenId === token.id && entry.change.idempotencyKey === input.idempotencyKey
   )
   if (existing) {
@@ -231,6 +292,8 @@ async function enqueue(input:Input | CommandProposal, token:McpTokenSummary) {
       throw new Error("Idempotency key already used for a different change")
     return proposalView(existing)
   }
+  const receipt=(await readLocal<Receipt[]>(receiptKey))?.find(r=>r.tokenId===token.id&&r.key===input.idempotencyKey)
+  if(receipt)throw new Error("Idempotency key already used. Original approval was removed.")
   const extended = isMcpResource(input.entity)
   const change = { ...input, id: input.id ?? (extended || input.operation === "execute" ? uuidV4() : newConfigID(domains.parse(input.entity))) }
   const value = input.id && change.operation !== "execute" ? await readConfiguration(change) : undefined
@@ -256,9 +319,12 @@ async function enqueue(input:Input | CommandProposal, token:McpTokenSummary) {
     before,
     after,
   }
+  if (!automatic) {
+    batch.push(proposal)
+    return proposalView(proposal)
+  }
   await writeLocal(proposalKey, [proposal, ...entries])
-  if (automatic) return decide(proposal.id, true)
-  return proposalView(proposal)
+  return decide(proposal.id, true)
 }
 
 function resourceChange(change: Input & { id: string }): McpResourceChange & { id: string } {
@@ -283,11 +349,48 @@ async function prepareConfiguration(change: Input & { id: string }, before?: Con
     : prepareChange({ ...change, entity: change.entity }, before)
 }
 
+function pendingEntry(entry: Proposal) {
+  return entry.status === "pending" && (!entry.approvalId || entry.approvalId === entry.id)
+}
+
+function approvalMembers(proposal: Proposal, entries: Proposal[]) {
+  if (proposal.approvalId && proposal.approvalId !== proposal.id)
+    throw new Error("Use the batch approval entry")
+  if (!proposal.memberIds) return [proposal]
+  const byId = new Map(entries.map(entry => [entry.id, entry]))
+  return proposal.memberIds.map(id => {
+    const item = byId.get(id)
+    if (!item || item.tokenId !== proposal.tokenId || item.approvalId !== proposal.id)
+      throw new Error("Invalid approval group")
+    return item
+  })
+}
+
 async function decide(id: string, approve: boolean) {
   const entries = await proposals()
   const proposal = entries.find((entry) => entry.id === id)
   if (!proposal) throw new Error("Proposal does not exist")
   if (proposal.status !== "pending") return proposalView(proposal)
+  const members = approvalMembers(proposal, entries)
+  for (const entry of members) {
+    if (entry.status !== "pending") continue
+    try {
+      await decideItem(entry, entries, approve)
+    } catch (error) {
+      // 业务前置读取失败只影响当前项。持久化异常必须中止，不能覆盖未知执行状态。
+      if (entry.status !== "pending") throw error
+      entry.status = "failed"
+      entry.error = String(error)
+      await writeLocal(proposalKey, entries)
+    }
+  }
+  return {
+    ...proposalView(proposal),
+    ...(proposal.memberIds && { batch: members.map(proposalView) }),
+  }
+}
+
+async function decideItem(proposal: Proposal, entries: Proposal[], approve: boolean) {
   if (!approve) proposal.status = "rejected"
   else {
     const { change } = proposal
@@ -331,7 +434,6 @@ async function decide(id: string, approve: boolean) {
     }
   }
   await writeLocal(proposalKey, entries)
-  return proposalView(proposal)
 }
 
 async function executeNativeAction(call: ActionCall, session:boolean) {
@@ -399,6 +501,20 @@ async function executeNativeAction(call: ActionCall, session:boolean) {
 }
 
 async function tool(name: string, args: Record<string, unknown>, tokenId?: string): Promise<unknown> {
+  const batch: Proposal[] = []
+  if (!isBatchTool(name)) return toolItem(name, args, batch, tokenId)
+  const result = await runWorkbenchBatch(name, batchItems(args),
+    item => toolItem(name, item, batch, tokenId),
+    error => error instanceof Error ? error.message : String(error))
+  if (batch.length) {
+    groupPending(batch, result.results)
+    // 外部入口由 serialize 串行保护，整组待审项一次写入，实际执行时逐项持久化。
+    await writeLocal(proposalKey, [...batch.slice().reverse(), ...await proposals()])
+  }
+  return result
+}
+
+async function toolItem(name: string, args: Record<string, unknown>, batch: Proposal[], tokenId?: string): Promise<unknown> {
   if (name === "read_local_document")
     return publishedDocumentation(String(args.id), String(args.history ?? ""))
   const { tokens } = await readAccess()
@@ -407,7 +523,7 @@ async function tool(name: string, args: Record<string, unknown>, tokenId?: strin
   if (Object.hasOwn(args,"chunk") && ["workbench_get","workbench_list","workbench_change_status","workbench_task","workbench_actions","workbench_execute"].includes(name)) {
     const {chunk,...rest}=args
     if (name==="workbench_execute" && parseWorkbenchAction(rest,token.permissions,"desktop").access!=="read") throw new Error("Chunking requires a read action")
-    return readWorkbenchChunk(args,input=>tool(name,input,tokenId))
+    return readWorkbenchChunk(args,input=>toolItem(name,input,batch,tokenId))
   }
   if (name === "workbench_help") {
     const [required, prompt] = await Promise.all([approvalRequired(), readCustomPrompt()])
@@ -426,11 +542,11 @@ async function tool(name: string, args: Record<string, unknown>, tokenId?: strin
     if (target === "record") {
       const operation = call.action.split(".")[1]
       const fields = {...call.params,entity:resource}
-      if (access === "read") return tool("workbench_"+operation,fields,token.id)
-      return propose({...fields,operation,reason,idempotencyKey},token)
+      if (access === "read") return toolItem("workbench_"+operation,fields,batch,token.id)
+      return propose({...fields,operation,reason,idempotencyKey},token,batch)
     }
     if (access === "read" || isTaskQuery(call.action)) return executeNativeAction(call,target==="session")
-    return enqueue({operation:"execute",data:call,entity:resource,reason,idempotencyKey},token)
+    return enqueue({operation:"execute",data:call,entity:resource,reason,idempotencyKey},token,batch)
   }
   if (name === "workbench_change_status") {
     const proposal = (await proposals(tokens)).find(
@@ -444,7 +560,7 @@ async function tool(name: string, args: Record<string, unknown>, tokenId?: strin
   if (name === "workbench_propose_change") {
     if (!mcpHasPermission(token.permissions, args.entity, "write"))
       throw new Error("Token does not have write access to this resource")
-    return propose(args, token)
+    return propose({reason:"MCP",idempotencyKey:uuidV4(),...args}, token, batch)
   }
   if (!mcpHasPermission(token.permissions, args.entity, "read"))
     throw new Error("Token does not have read access to this resource")
@@ -573,7 +689,7 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
       const [access, required, customPrompt] = await Promise.all([
         readAccess(), approvalRequired(), readCustomPrompt(),
       ])
-      const pending = (await proposals(access.tokens)).filter((entry) => entry.status === "pending")
+      const pending = (await proposals(access.tokens)).filter(pendingEntry)
       return {
         ...access,
         approvalRequired: required,
@@ -596,12 +712,13 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
       if (cursor && after === -1) return { items: [], nextCursor: null } as T
       const entries = proposalsInOrder
         .slice(after + 1)
-        .filter((entry) => (entry.status === "pending") === pending)
+        .filter((entry) => pending ? pendingEntry(entry) : entry.status !== "pending")
       const page = entries.slice(0, workbenchLimit("proposalPageSize"))
       return {
         items: page.map(
-          ({ id, status, createdAt, expiresAt, automatic, change, tokenName }) => ({
+          ({ id, status, createdAt, expiresAt, automatic, change, tokenName, memberIds }) => ({
             id,
+            batchSize: status === "pending" ? memberIds?.length : undefined,
             status,
             createdAt,
             expiresAt,
@@ -666,10 +783,11 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
       )) as T
     }
     if (section === "proposals" && id && !action) {
-      const entry = (await proposals()).find(
-        (proposal) => proposal.id === decodeURIComponent(id)
-      )
+      const entries = await proposals()
+      const entry = entries.find(proposal => proposal.id === decodeURIComponent(id))
       if (!entry) throw new Error("Proposal does not exist")
+      if (entry.memberIds && entry.status === "pending")
+        return { ...proposalView(entry), batch: approvalMembers(entry, entries).map(proposalView) } as T
       return proposalView(entry) as T
     }
     if (section === "publications") {
@@ -773,6 +891,7 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
         if (id !== "automation") throw new Error("Unsupported local operation")
         const data = z
           .object({
+            name: z.string().trim().min(1).optional(),
             collectionID: z.string().min(1),
             requestID: z.string().min(1).nullable().optional(),
             environmentID: z.string().min(1).optional(),
@@ -794,7 +913,7 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
           data: {
             ...data,
             requestID: data.requestID ?? undefined,
-            name: target.data.name,
+            name: data.name ?? target.data.name,
           },
         }
         const after = await prepareChange(change)
@@ -810,6 +929,7 @@ async function localOperation<T>(path: string, body: unknown): Promise<T> {
         if (id !== "automation") throw new Error("Unsupported local operation")
         const data = z
           .object({
+            name: z.string().trim().min(1).optional(),
             environmentID: z.string().min(1).optional(),
             collectionID: z.string().min(1).optional(),
             requestID: z.string().min(1).nullable().optional(),

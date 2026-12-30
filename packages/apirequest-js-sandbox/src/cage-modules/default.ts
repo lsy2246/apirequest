@@ -8,6 +8,7 @@ import {
   urlPolyfill,
   defineCageModule,
 } from "faraday-cage/modules"
+import {tableFacade} from "@apirequest/data"
 import type { HoppFetchHook } from "~/types"
 import { customCryptoModule } from "./crypto"
 import { customFetchModule } from "./fetch"
@@ -21,6 +22,13 @@ export const defaultModules = (config?: DefaultModulesConfig) => {
   return [
     defineCageModule((ctx) => {
       const fetch = config?.hoppFetchHook
+      // 只有工作台的执行线程提供受限消息桥，脚本无法自行指定调用方和提交时机。
+      if(fetch?.tableCall){
+        const host=ctx.scope.manage(ctx.vm.newFunction("tableCommand",input=>ctx.vm.newString(fetch.tableCall!(ctx.vm.getString(input)))))
+        const factory=ctx.scope.manage(ctx.vm.unwrapResult(ctx.vm.evalCode("(function(perform,scope){"+tableFacade+";return db})")))
+        const db=ctx.scope.manage(ctx.vm.unwrapResult(ctx.vm.callFunction(factory,ctx.vm.undefined,host,ctx.scope.manage(ctx.vm.newString("")))))
+        ctx.vm.setProp(ctx.vm.global,"db",db)
+      }
       if (fetch?.executionDeadline !== undefined || fetch?.executionSignal) {
         ctx.runtime.setInterruptHandler(
           () =>

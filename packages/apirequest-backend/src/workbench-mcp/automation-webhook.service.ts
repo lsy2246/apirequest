@@ -425,6 +425,9 @@ export class AutomationWebhookService {
         this.logger.warn('A notification delivery could not be recorded');
   }
 
+  private readonly notifying=new Set<string>();
+  isNotifying(id:string){return this.notifying.has(id)}
+
   async manual(ownerUid: string, input: unknown) {
     object(input);
     const options = AutomationConfigSchema.shape.webhook.safeParse(
@@ -449,11 +452,12 @@ export class AutomationWebhookService {
       });
     }
     // Dispatch separately: notification delivery cannot turn a test into a failure.
+    this.notifying.add(report.id);
     void this.notify(
       ownerUid,
       existing ? decode(existing.value) : report,
       options.data,
-    ).catch(() => this.logger.warn('Webhook delivery could not be recorded'));
+    ).catch(() => this.logger.warn('Webhook delivery could not be recorded')).finally(()=>this.notifying.delete(report.id));
     return { id: report.id };
   }
 }

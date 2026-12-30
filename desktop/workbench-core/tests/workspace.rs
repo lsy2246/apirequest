@@ -210,6 +210,11 @@ fn full_backup_restores_store_history_and_bytes_and_rejects_corruption() {
     let archived = workspace
         .save_history_body("response", &response(11), &b"response bytes"[..])
         .unwrap();
+    let rule=StoreEntry {
+        scope:"localhost.apirequest.store".into(), namespace:"kernel".into(),
+        key:"workbench-retention-policy".into(), value:json!({"rules":{"mock":{"enabled":true,"days":7}}}),
+    };
+    workspace.store_put(&rule).unwrap();
     let backup = workspace.backup_to(exports.path()).unwrap();
     workspace
         .store_put(&entry("env", json!({"name": "current"})))
@@ -218,6 +223,8 @@ fn full_backup_restores_store_history_and_bytes_and_rejects_corruption() {
     let active = apirequest_workbench::active_workspace(root.path()).unwrap();
     assert_ne!(active, root.path());
     let restored = Workspace::open(&active).unwrap();
+    let policy=restored.store_get(&rule.scope,&rule.namespace,&rule.key).unwrap().unwrap();
+    assert_eq!(policy["rules"]["mock"],json!({"enabled":false,"days":7}));
     assert_eq!(
         restored
             .store_get("workspace", "persistence", "env")
@@ -262,4 +269,36 @@ fn mcp_history_returns_saved_entries_with_stable_pagination() {
     let (one, next) = workspace.mcp_history_entries(Some("first"), 0, 1).unwrap();
     assert_eq!(one[0].id, "first");
     assert_eq!(next, None);
+}
+
+#[test]
+fn retention_rechecks_stars_and_never_deletes_mock_configuration() {
+    let directory = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(directory.path()).unwrap();
+    for id in ["keep", "old"] {
+        ws.add_history(&history(id, id, 1)).unwrap();
+        ws.save_history_body(id, &response(2), &b"body"[..]).unwrap();
+    }
+    let snapshot = ws.retention_items("history").unwrap();
+    ws.star_history("keep", true).unwrap();
+    ws.add_history(&history("new", "new", 3)).unwrap();
+    assert_eq!(ws.retention_remove("history", &snapshot, 4).unwrap(), 1);
+    assert!(ws.open_history_file("keep", None).is_ok());
+    assert!(ws.history_result("old").unwrap().is_none());
+    assert_eq!(ws.list_history("rest", 10).unwrap().len(), 2);
+    for namespace in ["mock-traffic-server", "mock-state-server"] {
+        ws.store_put(&StoreEntry {
+            scope: "local".into(),
+            namespace: namespace.into(),
+            key: "0001712345678901-uuid".into(),
+            value: json!({"requestPath":"/ok","responseStatus":200}),
+        }).unwrap();
+    }
+    assert_eq!(ws.retention_stats("history").unwrap()["count"],2);
+    assert_eq!(ws.retention_stats("mock").unwrap()["count"],1);
+    let logs = ws.retention_items("mock").unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0]["group"], "server");
+    assert_eq!(ws.retention_remove("mock", &logs, 5).unwrap(), 1);
+    assert!(ws.store_get("local", "mock-state-server", "0001712345678901-uuid").unwrap().is_some());
 }

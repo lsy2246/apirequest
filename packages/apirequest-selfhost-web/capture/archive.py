@@ -109,6 +109,7 @@ class Archive:
                         self.write_json(folder / 'summary.json', {key: entry[key] for key in SUMMARY if key in entry})
                 except (OSError, ValueError):
                     self.manifest['dropped'] += 1
+            self.manifest['closedAt'] = int(time.time() * 1000)
             self.manifest['active'] = False
             try:
                 self.write_json(self.root / 'session.json', self.manifest)

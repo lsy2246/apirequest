@@ -446,7 +446,7 @@ fn tools(permissions: &[Permission]) -> Vec<Value> {
             "workbench_list" | "workbench_get" | "workbench_propose_change" => {
                 let entities = if name == "workbench_propose_change" { &writable } else { &readable };
                 if entities.is_empty() { return None; }
-                tool["inputSchema"]["properties"]["entity"]["enum"] = json!(entities);
+                tool["inputSchema"]["properties"]["items"]["items"]["properties"]["entity"]["enum"] = json!(entities);
             }
             _ => {}
         }

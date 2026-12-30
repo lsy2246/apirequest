@@ -1,3 +1,4 @@
+import {bindWorkerTables} from './table-worker';
 import { parentPort } from 'node:worker_threads';
 import {
   executeWorkbenchScript,
@@ -8,7 +9,8 @@ import {
 parentPort.on('message', async ({ input, port }) => {
   const controller = new AbortController();
   try {
-    setRunnerCapacity(input.capacity);
+    bindWorkerTables(port);
+  setRunnerCapacity(input.capacity);
     const result =
       input.operation === 'prepare'
         ? await prepareWorkbenchRequest(input.input, controller.signal)

@@ -444,6 +444,30 @@ describe("saved cases through the background HTTP runner", () => {
     ).toContain("expected: 201, actual: 200");
   });
 
+  it("原始请求只执行一次，目录全选跟随新增接口，首条用例替代原请求", async () => {
+    const first = newRequestCase();
+    const run = input([first]);
+    run.collection.requests.push({ ...run.collection.requests[0], id: "raw" });
+    const selected = { selectedRequestIDs: ["source", "raw"], selectedCaseIDs: [first.id], casesOnly: false };
+    const saved = resolvePlanSelection(selected, [run.collection], { source: [first] }, true);
+    expect(saved.followSelection?.folderIDs).toEqual(["root"]);
+    const partial = resolvePlanSelection({ ...selected, selectedRequestIDs: ["source"] }, [run.collection], { source: [first] }, true);
+    expect(partial.followSelection?.folderIDs).toEqual([]);
+    const before = received.length;
+    const result = await runWorkbenchAutomation({ ...run, config: { ...run.config, ...saved } });
+    expect(result.summary).toMatchObject({ completed: 2, failed: 0 });
+    expect(received.length - before).toBe(2);
+    run.collection.requests.push({ ...run.collection.requests[0], id: "added" });
+    const next = newRequestCase();
+    const requestCases = { source: [first], raw: [next] };
+    const config = resolvePlanSelection(saved, [run.collection], requestCases);
+    expect(config.selectedCaseIDs).toEqual([first.id, next.id]);
+    const updated = await runWorkbenchAutomation({ ...run, config: { ...config, requestCases } });
+    expect(updated.summary.completed).toBe(3);
+    const raw = await runWorkbenchAutomation({ ...run, config: { selectedRequestIDs: ["added"], selectedCaseIDs: [], casesOnly: false, requestCases } });
+    expect(raw.summary.completed).toBe(1);
+  });
+
   it("runs the latest cases in a fully checked folder without changing the saved IDs", async () => {
     const first = newRequestCase();
     const second = newRequestCase();

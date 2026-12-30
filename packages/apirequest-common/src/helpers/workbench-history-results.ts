@@ -1,3 +1,4 @@
+import { workbenchFetch } from "./workbench-update"
 import type { RelayResponse } from "@apirequest/kernel"
 import { getDefaultGQLRequest, getDefaultRESTRequest, parseGQLRequest, parseRESTRequest } from "@apirequest/data"
 import type { GQLHistoryEntry, RESTHistoryEntry } from "~/newstore/history"
@@ -39,6 +40,7 @@ export type HistoryResultDetail =
       size: string
       previewLimitKiB: number
       metadata: HistoryResultMetadata
+      bodyCleared?: boolean
       canAttach: boolean
       attachments: {
         id: string
@@ -106,7 +108,7 @@ export function historyResultURL(path: string) {
 export async function historyResultAPI<T>(path: string, options?: RequestInit) {
   if (import.meta.env.VITE_WORKBENCH_NATIVE || window.__APIREQUEST_NATIVE__)
     return nativeHistoryAPI<T>(path, options)
-  const response = await fetch(historyResultURL(path), {
+  const response = await workbenchFetch(historyResultURL(path), {
     credentials: "omit",
     ...options,
   })

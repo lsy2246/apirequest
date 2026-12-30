@@ -21,15 +21,20 @@ async function api(path, body) {
   return result
 }
 async function tool(name, args) {
+  const batch = !["workbench_state", "workbench_actions", "workbench_help"].includes(name)
   const response = await fetch(server.url, {
     method: "POST", redirect: "error",
     headers: { ...server.headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: ++sequence, method: "tools/call", params: { name, arguments: args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++sequence, method: "tools/call", params: { name, arguments: batch ? {items:[args]} : args } }),
   })
   if (!response.ok) throw Error(name + " HTTP " + response.status)
   const { result, error } = await response.json()
   if (error || result.isError) throw Error(error?.message ?? result.content[0].text)
-  return JSON.parse(result.content[0].text)
+  const data = JSON.parse(result.content[0].text)
+  if (!batch) return data
+  const [item] = data.results
+  if (!item.success) throw Error(item.error)
+  return item.data
 }
 const run = async (action, params = {}) => {
   const response = await tool("workbench_execute", { action, params })

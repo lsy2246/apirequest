@@ -10,7 +10,10 @@ export async function automationSelection(tx: Prisma.TransactionClient, ownerUid
       select: { id: true, parentID: true },
     }),
     tx.userRequest.findMany({
-      where: { userUid: ownerUid, type: 'REST', workbenchCases: { is: { ownerUid } } },
+      where: {
+        userUid: ownerUid, type: 'REST',
+        OR: [{ workbenchCases: { is: null } }, { workbenchCases: { is: { ownerUid } } }],
+      },
       select: { id: true, collectionID: true, workbenchCases: { select: { summary: true } } },
     }),
   ]);
@@ -26,7 +29,7 @@ export async function automationSelection(tx: Prisma.TransactionClient, ownerUid
   const cases: Record<string, { id: string }[]> = {};
   for (const { id, collectionID, workbenchCases } of requests) {
     nodes.get(collectionID)?.requests.push({ id, name: '' });
-    cases[id] = workbenchCases.summary as { id: string }[];
+    cases[id] = (workbenchCases?.summary ?? []) as { id: string }[];
   }
   return (config: Parameters<typeof resolvePlanSelection>[0], editing = false) =>
     resolvePlanSelection(config, roots, cases, editing);

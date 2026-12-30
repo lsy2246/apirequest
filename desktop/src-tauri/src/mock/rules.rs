@@ -1010,7 +1010,18 @@ pub(super) async fn respond(
     let selection = &result["selection"];
     let raw_step = render_step(&selection["step"], &request, &selection["params"]);
     let original_action = text(&raw_step, "action").to_owned();
-    let step = match advanced::resolve(raw_step, request.clone(), selection["params"].clone()).await
+    let answer = if original_action == "script" {
+        let workspace=service.workspace.clone();
+        let source=format!("mock:{}:{}",server.id,text(&selection["rule"],"id"));
+        let scope=text(selection,"hitKey").split_once('|').map(|(_,scope)|scope.to_owned()).unwrap_or_default();
+        let params=selection["params"].clone();
+        let payload=request.clone();
+        tokio::task::spawn_blocking(move || advanced::table_step(workspace,source,scope,raw_step,payload,params))
+            .await.unwrap_or_else(|e|Err(e.to_string()))
+    }else{
+        advanced::resolve(raw_step,request.clone(),selection["params"].clone()).await
+    };
+    let step = match answer
     {
         Ok(step) => step,
         Err(error) => {

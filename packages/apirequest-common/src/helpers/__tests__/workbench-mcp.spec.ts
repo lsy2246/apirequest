@@ -35,3 +35,25 @@ describe("workbench API routing", () => {
     )
   })
 })
+
+it("keeps writes, starts, replies and stops available after discovering a new build", async () => {
+  vi.stubEnv("VITE_WORKBENCH_NATIVE", "")
+  vi.stubEnv("VITE_BACKEND_API_URL", "/v1")
+  const meta = document.createElement("meta")
+  meta.name = "apirequest-build"
+  meta.content = "/assets/index-old.js"
+  document.head.append(meta)
+  try {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ entry: "/assets/index-next.js" })))
+    const { checkWorkbenchVersion } = await import("../workbench-update")
+    await checkWorkbenchVersion(true)
+    await workbenchMcpAPI("custom-prompt", { prompt: "draft" })
+    await workbenchMcpAPI("sessions/one/reply", { requestId: "one" })
+    await workbenchMcpAPI("execution/load/one/stop", {})
+    await workbenchMcpAPI("automation/runs/one/control", { action: "stop" })
+    await workbenchMcpAPI("automation/runs/one/control", { action: "start" })
+    expect(fetch).toHaveBeenCalledTimes(6)
+  } finally {
+    meta.remove()
+  }
+})

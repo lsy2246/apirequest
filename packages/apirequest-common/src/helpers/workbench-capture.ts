@@ -1,3 +1,4 @@
+import { workbenchFetch } from "./workbench-update"
 import { invoke } from "@tauri-apps/api/core"
 import { HoppRESTReqBody, type HoppRESTRequest } from "@apirequest/data"
 import { getDefaultRESTRequest } from "~/helpers/rest/default"
@@ -103,7 +104,12 @@ export async function captureAPI<T>(
       throw new Error(typeof error === "string" ? error : "engine_unavailable")
     }
   }
-  const response = await fetch(`/__workbench_capture${path}`, {
+  // 抓包查询也使用 POST，持续轮询状态不应阻碍空闲更新。
+  const action = path === "/capture_api" ? (body as { action?: string })?.action : undefined
+  const reading = ["status", "session_status", "archive_page", "archive_body", "archive_entry",
+    "archive_list"].includes(action ?? "")
+  const send = reading ? fetch : workbenchFetch
+  const response = await send(`/__workbench_capture${path}`, {
     method: body === undefined ? "GET" : "POST",
     credentials: "omit",
     headers: {

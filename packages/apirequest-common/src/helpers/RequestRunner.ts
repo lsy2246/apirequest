@@ -582,7 +582,8 @@ async function executeRESTRequest(
     { id: "env-id", name: "Env", variables: finalEnvsWithNonEmptyValues },
     false,
     false,
-    !isolatedEnvs
+    !isolatedEnvs,
+    true
   )
   signal.throwIfAborted()
   const [stream, cancelNetwork] = createRESTNetworkRequestStream(effectiveRequest, {
@@ -870,7 +871,7 @@ export async function runTestRunnerRequest(
 
       name: "Env",
       variables,
-    })
+    }, false, false, true, true)
     onPrepared?.(snapshotRESTRequest(effectiveRequest, variables))
     const [stream] = createRESTNetworkRequestStream(effectiveRequest)
     const requestResult = stream

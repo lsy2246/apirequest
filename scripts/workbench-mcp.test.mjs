@@ -94,7 +94,7 @@ test('discovery scopes entity lists to current permissions without modifying the
   const { service, rpc } = await fixture(t)
   const list = async () => (await rpc('tools/list')).result.tools
   const tools = await list()
-  const entities = name => tools.find(t => t.name === name).inputSchema.properties.entity.enum
+  const entities = name => tools.find(t => t.name === name).inputSchema.properties.items.items.properties.entity.enum
   assert.deepEqual(entities('workbench_get'), ['collection', 'mock'])
   assert.deepEqual(entities('workbench_propose_change'), ['mock'])
   assert.ok(!tools.some(t => /approve|policy|token|workbench_state/.test(t.name)))
@@ -102,7 +102,18 @@ test('discovery scopes entity lists to current permissions without modifying the
   const full = await list()
   assert.ok(full.some(t => t.name === 'workbench_state'))
   assert.ok(full.some(t => t.name === 'workbench_cancel'))
-  assert.deepEqual(full.find(t => t.name === 'workbench_get').inputSchema.properties.entity.enum, ['request'])
+  const meta = ['workbench_actions', 'workbench_help', 'workbench_state']
+  assert.equal(full.filter(tool => !meta.includes(tool.name)).length, 7)
+  for (const { name, inputSchema } of full) {
+    if (meta.includes(name)) {
+      assert.equal(inputSchema.properties.items, undefined)
+      continue
+    }
+    assert.deepEqual(Object.keys(inputSchema.properties), ['items'])
+    assert.deepEqual(inputSchema.required, ['items'])
+    assert.equal(inputSchema.properties.items.minItems, 1)
+  }
+  assert.deepEqual(full.find(t => t.name === 'workbench_get').inputSchema.properties.items.items.properties.entity.enum, ['request'])
   service.permissions = [{ resource: 'collection', access: 'read' }]
   assert.ok(!(await list()).some(t => t.name === 'workbench_propose_change'))
 })
@@ -120,9 +131,9 @@ test('initialization, resource reads and prompt requests use the current instruc
 test('only catalog tools run, preserving tool data and separating protocol and tool errors', async t => {
   const { service, rpc } = await fixture(t)
   const call = (name, args = {}) => rpc('tools/call', { name, arguments: args })
-  const result = (await call('workbench_list', { entity: 'collection' })).result
+  const result = (await call('workbench_list', { items: [{ entity: 'collection' }] })).result
   assert.equal(result.isError, false)
-  assert.deepEqual(JSON.parse(result.content[0].text), { name: 'workbench_list', args: { entity: 'collection' } })
+  assert.deepEqual(JSON.parse(result.content[0].text), { name: 'workbench_list', args: { items: [{ entity: 'collection' }] } })
   assert.equal((await call('approve')).error.code, -32602)
   assert.equal((await call('workbench_list', [])).error.code, -32602)
   service.tool = async () => { throw new ConflictException('Conflict') }

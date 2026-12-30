@@ -12,7 +12,7 @@ import {
 
 export type WorkbenchPlatform = "web" | "desktop"
 export type ActionAccess = "read" | "write" | "execute"
-export const controlResources = ["workspace", "script", "cookie", "data_sync", "preferences"] as const
+export const controlResources = ["workspace", "script", "cookie", "data_sync", "preferences", "tables"] as const
 export const savedDomains = [
   "collection",
   "request",
@@ -166,6 +166,9 @@ for (const verb of ["start", "stop"])
   register("mock." + verb, "mock", "execute", byID, "Change Mock service status", "service", both, [
     ["mock", "write"],
   ])
+// 数据表还需要表级授权。令牌只能使用记录命令，不能创建表或扩大自身权限。
+register("tables.query","tables","read",{table:id,op:z.enum(["get","find","findOne","count"]),data:data.optional()},"Query workspace data table rows","service",web)
+register("tables.mutate","tables","write",{table:id,op:z.enum(["insert","insertMany","update","delete","upsert","increment"]),data},"Change workspace data table rows","service",web)
 register("mock.preview", "mock", "read", { data }, "Evaluate a proposed rule set against a sample request")
 register(
   "mock.configure",

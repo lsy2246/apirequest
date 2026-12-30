@@ -1,3 +1,4 @@
+import { workbenchFetch } from "../workbench-update"
 import { v4 as uuidV4 } from "uuid"
 import { workbenchMcpAPI } from "~/helpers/workbench-mcp"
 
@@ -28,7 +29,7 @@ class BackendSocket implements Socket {
 
   private async read(url: string, protocols: string[], graphql?: GraphQLHandshake) {
     try {
-      const response = await fetch(
+      const response = await workbenchFetch(
         `${import.meta.env.VITE_BACKEND_API_URL}/workbench-mcp/execution/socket`,
         {
           method: "POST",

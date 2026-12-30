@@ -268,6 +268,8 @@ export class PersistenceService extends Service {
   }
 
   public async setupWorkspaceTabsPersistence() {
+    // 仅访问历史记录等页面时尚未开启标签存储，无需保存。初始化开始后，必须等恢复成功。
+    this.saveWorkspaceTabsForUpdate = async () => false
     const key = STORE_KEYS.REST_TABS
     const native = !!window.__APIREQUEST_NATIVE__
     const restoredRunnerCollections = new WeakSet<HoppCollection>()
@@ -277,7 +279,7 @@ export class PersistenceService extends Service {
       : undefined
     if (browserStore) {
       try {
-        await setupSplitWorkspaceTabs(this.workspaceTabsService, browserStore, () =>
+        this.saveWorkspaceTabsForUpdate = await setupSplitWorkspaceTabs(this.workspaceTabsService, browserStore, () =>
           useToast().error("接口标签保存失败，请保留当前页面并检查浏览器存储。")
         )
       } catch (error) {

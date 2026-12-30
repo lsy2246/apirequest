@@ -1,3 +1,4 @@
+import { workbenchFetch } from "~/helpers/workbench-update"
 import { serializeRelayRequest } from "~/helpers/relay-request"
 import { serviceLimitMessage } from "~/helpers/service-limit-error"
 import {
@@ -116,7 +117,7 @@ async function sendLocal(
   try {
     const requestBody = JSON.stringify(await serializeRelayRequest(request))
     const relay = () =>
-      fetch(`${import.meta.env.VITE_BACKEND_API_URL}/auth/local-relay`, {
+      workbenchFetch(`${import.meta.env.VITE_BACKEND_API_URL}/auth/local-relay`, {
         method: "POST",
         credentials: "omit",
         headers: {

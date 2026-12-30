@@ -12,6 +12,7 @@
           <h2 :id="`${id}-title`" class="text-lg font-semibold text-secondaryDark">
             {{ t("history_results.view") }}
           </h2>
+          <DataPicker v-if="preview" mode="save" :payload="preview"/>
           <HoppButtonSecondary
             :title="t('action.close')"
             :icon="IconX"
@@ -61,7 +62,7 @@
               @click="copy(preview)"
             />
             <HoppButtonSecondary
-              v-if="!previewMissing"
+              v-if="!detail.bodyCleared && !previewMissing"
               :label="t('action.download_file')"
               :icon="IconDownload"
               :to="nativeWorkspace ? undefined : `${bodyURL}?download=1`"
@@ -94,7 +95,8 @@
                 @click="copy(detail.metadata.headers.map(({ key, value }) => `${key}: ${value}`).join('\n'))"
               />
             </div>
-            <p v-if="downloadOnly" role="status" class="text-secondaryLight">
+            <p v-if="detail.bodyCleared" role="status" class="text-secondaryLight">{{ t("retention.bodyCleared") }}</p>
+            <p v-else-if="downloadOnly" role="status" class="text-secondaryLight">
               {{ t("history_results.preview_too_large", { limit: activePreviewLimitKiB }) }}
             </p>
             <img
@@ -209,6 +211,7 @@
 </template>
 
 <script setup lang="ts">
+import DataPicker from "~/components/workbench/DataPicker.vue"
 import { computed, onBeforeUnmount, onMounted, ref, useId } from "vue"
 import { useClipboard } from "~/composables/clipboard"
 import { useI18n } from "~/composables/i18n"
@@ -369,6 +372,7 @@ async function loadResult() {
     detail.value = result
     if (
       result.state === "saved" &&
+      !result.bodyCleared &&
       !downloadOnly.value &&
       (result.kind === "json" || result.kind === "text")
     ) {

@@ -851,3 +851,34 @@ it("keeps the current page visible while the next page is pending or fails", asy
   expect(button("workbench.next_page").disabled).toBe(true)
   expect(button("workbench.previous_page").disabled).toBe(false)
 })
+
+it("shows every batch member before a single decision and reports partial success", async () => {
+  const leader = {
+    id: "leader", batchSize: 2, status: "pending", createdAt: Date.now(),
+    expiresAt: Date.now()+60000, change:{entity:"request",operation:"update",reason:"Second item"},
+  }
+  mocks.route.query = {tab:"pending"}
+  mocks.initialState = {
+    enabled: true, approvalRequired:true, pendingCount:1, nextPendingExpiry:null, guide:{},
+    proposals:{view:"pending",page:{items:[leader],nextCursor:null}},
+  }
+  await mount(false,false)
+  const original = mocks.api.getMockImplementation()!
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "proposals/leader") return {...leader,batch:[
+      {...leader,id:"first",change:{entity:"request",operation:"delete",reason:"First item"}},
+      leader,
+    ]}
+    if (path === "proposals/leader/decision") return {...leader,status:"applied",batch:[{status:"failed"},{status:"applied"}]}
+    return original(path)
+  })
+  const details=target.querySelector<HTMLDetailsElement>('details[name="workbench-proposal"]')!
+  details.open=true
+  details.dispatchEvent(new Event("toggle"))
+  await vi.waitFor(()=>expect(target.textContent).toContain("First item"))
+  expect(target.textContent).toContain("Second item")
+  expect(target.textContent).toContain("workbench_mcp.delete_notice")
+  button("workbench_mcp.approve").click()
+  await vi.waitFor(()=>expect(target.textContent).toContain("workbench_mcp.batch_result"))
+  expect(mocks.api.mock.calls.filter(([path])=>path.endsWith("/decision"))).toHaveLength(1)
+})

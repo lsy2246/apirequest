@@ -125,6 +125,7 @@ const inventory = {
     [owner]: [
       "POST:proposals/:id/task GET:state GET:proposals POST:tokens POST:tokens/:id/permissions POST:tokens/:id/copy POST:tokens/:id/delete POST:proposals/:id/decision POST:approval-policy POST:custom-prompt",
       // Owner UI only. MCP has no draft preview, deletion preflight or bulk plan membership action.
+      "POST:retention",
       "POST:publications/preview",
       "POST:request-cases/deletion-impact",
       "POST:automation/plan-cases",

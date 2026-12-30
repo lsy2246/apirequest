@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { defineConfig, loadEnv, normalizePath, type Plugin } from "vite"
 import { APP_INFO, META_TAGS } from "./meta"
 import { viteStaticCopy as StaticCopy } from "vite-plugin-static-copy"
@@ -387,6 +388,11 @@ export default defineConfig({
     {
       name: "workbench-first-paint",
       apply: "build",
+      // 每次 Web 构建都产生独立入口，即使只更新了后端契约，也无需维护兼容级别。
+      augmentChunkHash(chunk) {
+        if (!nativeBuild && chunk.isEntry && chunk.facadeModuleId?.endsWith("/index.html"))
+          return randomUUID()
+      },
       transformIndexHtml: {
         order: "post",
         async handler(html, context) {

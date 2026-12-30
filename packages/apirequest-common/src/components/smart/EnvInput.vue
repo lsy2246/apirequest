@@ -442,6 +442,16 @@ function envAutoCompletion(context: CompletionContext) {
   const textAfter = context.state.sliceDoc(context.pos, context.pos + 2)
   const hasClosingBrackets = textAfter === ">>"
 
+  if(tagBefore?.[0].startsWith("<<db.")){
+    const from=nodeBefore.from+tagBefore.index
+    return import("~/helpers/data-tables").then(async ({tablesAPI})=>{
+      const tables:import("~/helpers/data-tables").Table[]=await tablesAPI({op:"tables"})
+      return {from,options:tables.flatMap(t=>["first","last","random","next"].flatMap(mode=>["id",...t.fields.map(f=>f.name)].map(name=>{
+        const label="<<db."+t.code+"."+mode+"."+name+">>"
+        return {label,info:t.name,apply:hasClosingBrackets?label.slice(0,-2):label}
+      })))}
+    }).catch(()=>null)
+  }
   const options = (props.autoCompleteEnvSource ?? envVars.value ?? [])
     .map((env) => {
       const envKey = env?.key

@@ -24,11 +24,11 @@
       handle=".navigation-drag-handle"
       :animation="150"
       ghost-class="opacity-40"
-      class="max-w-lg divide-y divide-dividerLight rounded border border-divider"
+      class="divide-y divide-dividerLight"
       @update:model-value="saveNavigation"
     >
       <template #item="{ element: item, index }">
-        <li class="flex min-w-0 items-center gap-2 px-2 py-2 sm:gap-3">
+        <li class="flex min-w-0 items-center gap-2 px-1 py-1 sm:gap-3">
           <span
             class="navigation-drag-handle inline-flex shrink-0 cursor-grab p-1 text-secondaryLight active:cursor-grabbing"
             aria-hidden="true"

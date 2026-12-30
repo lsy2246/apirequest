@@ -50,3 +50,25 @@ it("exposes preparation errors for the retry UI and propagates cancellation", as
   fetchMock.mockRejectedValueOnce(Error("aborted"))
   await expect(loadCaptureFirstPage(controller.signal)).rejects.toThrow("aborted")
 })
+
+it("keeps capture reads and writes available after discovering a new build", async () => {
+  const meta = document.createElement("meta")
+  meta.name = "apirequest-build"
+  meta.content = "/assets/index-old.js"
+  document.head.append(meta)
+  try {
+    const { checkWorkbenchVersion } = await import("../workbench-update")
+    const { captureWorkbenchAPI } = await import("../workbench-capture")
+    fetchMock.mockResolvedValueOnce(response({ entry: "/assets/index-next.js" }))
+    await checkWorkbenchVersion(true)
+    fetchMock.mockImplementation(async () => response(state))
+    await captureWorkbenchAPI("status")
+    await captureWorkbenchAPI("record", { recording: false })
+    await captureWorkbenchAPI("stop")
+    await captureWorkbenchAPI("record", { recording: true })
+    await captureWorkbenchAPI("archive_delete", { session: "session-1" })
+    expect(fetchMock).toHaveBeenCalledTimes(6)
+  } finally {
+    meta.remove()
+  }
+})

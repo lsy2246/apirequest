@@ -320,6 +320,7 @@ export function createCaptureService(
     managed?.kill()
     await Promise.all(exits)
   }
+  const downloads = new Map<ServerResponse, unknown>()
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const path = req.url?.split("?", 1)[0] ?? ""
     const action = path.slice(prefix.length)
@@ -342,7 +343,12 @@ export function createCaptureService(
               Array.isArray(body.input)))
         )
           throw Error("invalid_target")
+        if(body.action==="archive_delete" && [...downloads.values()].includes(body.input?.session))
+          throw Error("busy")
         const result = await command("capture_api", body)
+        if(body.action==="archive_list" && Array.isArray(result)){
+          for(const item of result)if([...downloads.values()].includes(item.id))item.active=true
+        }
         if (
           [
             "record",
@@ -414,6 +420,8 @@ export function createCaptureService(
     try {
       if (action === "/archive_download") {
         const body = await readBody(req)
+        downloads.set(res, body.session)
+        res.once("close", () => downloads.delete(res))
         if (body.format === "har") {
           res.writeHead(200, {
             "Content-Type": "application/json",

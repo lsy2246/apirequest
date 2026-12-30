@@ -494,6 +494,43 @@ describe("hierarchical automation plan editor", () => {
     expect(checkbox().checked).toBe(false)
   })
 
+  it("远端折叠目录全选同时保留原请求和真实用例，重新打开时可取消单个接口", async () => {
+    mocks.native = false
+    const index = { requests: [
+      { id: "other", collectionID: "other-group" },
+      { id: "empty", collectionID: "other-group" },
+    ] }
+    const result = {
+      index, cases: { other: mocks.caseData.other }, revisions: { other: 3 },
+      coverage: { folderIDs: ["other-group"], requestIDs: ["other", "empty"] },
+    }
+    mocks.catalog.mockResolvedValueOnce({ index: { requests: [] }, cases: {}, revisions: {} })
+      .mockResolvedValueOnce(result)
+    const target = mount()
+    const group = () => target.querySelector<HTMLInputElement>('input[data-node-key="folder:other-group"]')!
+    await vi.waitFor(() => expect(group()).toBeTruthy())
+    group().click()
+    await vi.waitFor(() => expect(group().checked).toBe(true))
+    await submit(target)
+    const saved = mocks.api.mock.calls[0][1]
+    expect(saved).toMatchObject({
+      config: { selectedRequestIDs: ["other", "empty"], selectedCaseIDs: ["case-other"], casesOnly: false },
+      caseRevisions: { other: 3, empty: 0 },
+    })
+    mocks.catalog.mockResolvedValueOnce({ ...result, coverage: { folderIDs: [], requestIDs: ["empty"] } })
+      .mockResolvedValueOnce(result)
+    const editor = mount({ plan: { ...plan, config: saved.config } })
+    const arrow = () => editor.querySelector<HTMLButtonElement>('button[aria-label="Other group"]')!
+    await vi.waitFor(() => expect(arrow()).toBeTruthy())
+    arrow().click()
+    const raw = () => editor.querySelector<HTMLInputElement>('input[data-node-key="request:empty"]')!
+    await vi.waitFor(() => expect(raw().checked).toBe(true))
+    await tickCheckbox(editor, "No cases")
+    expect(raw().checked).toBe(false)
+    await submit(editor)
+    expect(mocks.api.mock.calls[1][1].config.selectedRequestIDs).toEqual(["other"])
+  })
+
   it("selects every case in a collapsed folder and saves them as one selection", async () => {
     mocks.native = false
     mocks.catalog.mockResolvedValueOnce({ index: { requests: [] }, cases: {}, revisions: {} })
@@ -674,7 +711,7 @@ describe("hierarchical automation plan editor", () => {
       includeErrorDetails: true,
     })
   })
-  it("selects cases across folders, saves the source requests and never adds requests without cases", async () => {
+  it("全选目录时同时保存原始请求和用例，快照只包含真实用例", async () => {
     const target = mount()
     await tickCheckbox(target, "Group")
     await tickCheckbox(target, "Other group")
@@ -683,8 +720,8 @@ describe("hierarchical automation plan editor", () => {
     expect(mocks.api.mock.calls[0][1]).toMatchObject({
       collectionID: "nested",
       config: {
-        casesOnly: true,
-        selectedRequestIDs: ["request", "other"],
+        casesOnly: false,
+        selectedRequestIDs: ["request", "other", "empty"],
         selectedCaseIDs: ["case-first", "case-second", "case-other"],
         requestCases: mocks.caseData,
       },
@@ -692,7 +729,7 @@ describe("hierarchical automation plan editor", () => {
     })
   })
 
-  it("shows partial selection on every ancestor and disables requests without cases", async () => {
+  it("部分勾选保留祖先半选状态并允许单独选择无用例接口", async () => {
     const target = mount({ plan })
     await expandAll(target)
     await tickCheckbox(target, "First case")
@@ -711,7 +748,7 @@ describe("hierarchical automation plan editor", () => {
     expect(
       target.querySelector<HTMLInputElement>('input[aria-label="No cases"]')!
         .disabled
-    ).toBe(true)
+    ).toBe(false)
     await submit(target)
     expect(mocks.api.mock.calls[0][1].config.selectedCaseIDs).toEqual([
       "case-second",
@@ -742,6 +779,53 @@ describe("hierarchical automation plan editor", () => {
     await nextTick()
     expect(tree.textContent).toContain("First case")
     expect(tree.textContent).not.toContain("Other group")
+  })
+
+  it("新建计划自动命名，改名后切换范围不覆盖输入", async () => {
+    const target = mount()
+    const name = target.querySelector<HTMLInputElement>('input[name="planName"]')!
+    expect(target.textContent).not.toContain("workbench_schedule.dimension")
+    await tickCheckbox(target, "No cases")
+    expect(name.value).toBe("No cases")
+    await tickCheckbox(target, "Other request")
+    expect(name.value).toBe("Other group")
+    name.value = "  网关流量模拟  "
+    name.dispatchEvent(new Event("input"))
+    await tickCheckbox(target, "Group")
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1].name).toBe("网关流量模拟")
+  })
+
+  it("现有名称可修改，空白名称不保存", async () => {
+    const target = mount({ plan })
+    const name = target.querySelector<HTMLInputElement>('input[name="planName"]')!
+    expect(name.value).toBe("Plan")
+    name.value = "   "
+    name.dispatchEvent(new Event("input"))
+    await submit(target)
+    expect(mocks.api).not.toHaveBeenCalled()
+    name.value = "新计划"
+    name.dispatchEvent(new Event("input"))
+    await submit(target)
+    expect(mocks.api.mock.calls[0][1]).toMatchObject({
+      name: "新计划",
+      config: { selectedRequestIDs: ["request"] },
+    })
+  })
+
+  it("只选无用例接口后重新打开，仍能保存且不伪造用例", async () => {
+    const target = mount()
+    await tickCheckbox(target, "No cases")
+    await submit(target)
+    const config = mocks.api.mock.calls[0][1].config
+    expect(config).toMatchObject({
+      selectedRequestIDs: ["empty"], selectedCaseIDs: [], casesOnly: false, requestCases: {},
+    })
+    const editor = mount({ plan: { ...plan, config } })
+    await expandAll(editor)
+    expect(editor.querySelector<HTMLInputElement>('input[aria-label="No cases"]')!.checked).toBe(true)
+    await submit(editor)
+    expect(mocks.api.mock.calls[1][1].config.selectedRequestIDs).toEqual(["empty"])
   })
 
   it("does not save an empty selection", async () => {

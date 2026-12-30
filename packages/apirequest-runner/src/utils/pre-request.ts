@@ -1,4 +1,5 @@
 import {
+  resolveDataVariables,
   Environment,
   EnvironmentVariable,
   HoppCollectionVariable,
@@ -153,12 +154,25 @@ export async function getEffectiveRESTRequest(
 > {
   const envVariables = environment.variables;
 
-  const resolvedVariables = getResolvedVariables(
+  const inputs = getResolvedVariables(
     request.requestVariables,
     envVariables,
     collectionVariables
   );
 
+  // 和前后置脚本复用同一工作区的宿主接口，引用解析只读，不回写环境变量。
+  const hook = createHoppFetchHook()
+  let resolvedVariables: EnvironmentVariable[]
+  try {
+    resolvedVariables = await resolveDataVariables(request, inputs, async command=>{
+      if(!hook.tableCall)throw Error("当前运行环境未连接数据表")
+      const reply=JSON.parse(hook.tableCall(JSON.stringify(command)))
+      if(reply.error)throw Error(reply.error)
+      return reply.value
+    })
+  } finally {
+    hook.tableFinish?.(false)
+  }
   // Parsing final headers with applied ENVs.
   const _effectiveFinalHeaders = getEffectiveFinalMetaData(
     request.headers,

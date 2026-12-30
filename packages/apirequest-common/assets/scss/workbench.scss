@@ -166,8 +166,7 @@ body:has(.api-workbench) {
   }
 }
 
-.workbench-panel,
-.workbench-settings-section {
+.workbench-panel {
   min-width: 0;
   border: 1px solid var(--divider-color);
   border-radius: var(--workbench-radius-panel);
@@ -212,27 +211,6 @@ body:has(.api-workbench) {
   }
 }
 
-.workbench-settings-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.workbench-settings-section {
-  > div {
-    min-width: 0;
-    padding: 24px;
-  }
-
-  > div:first-child {
-    border-right: 1px solid var(--divider-light-color);
-  }
-
-  ul {
-    max-width: none;
-  }
-}
-
 .workbench-document-card {
   border-radius: var(--workbench-radius-panel);
 
@@ -248,14 +226,7 @@ body:has(.api-workbench) {
     margin-bottom: 20px;
   }
 
-  .workbench-settings-section > div {
-    padding: 20px;
-  }
 
-  .workbench-settings-section > div:first-child {
-    border-right: 0;
-    border-bottom: 1px solid var(--divider-light-color);
-  }
 }
 
 .tippy-box[data-theme~="popover"],

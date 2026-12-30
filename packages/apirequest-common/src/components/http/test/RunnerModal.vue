@@ -199,7 +199,7 @@
               {{ t("collection_runner.run_sequence") }}
             </h4>
             <div
-              v-if="collectionTree && !caseChoices.length"
+              v-if="collectionTree && !useChoices"
               class="flex items-center gap-2"
             >
               <span class="text-xs text-secondaryLight">
@@ -254,20 +254,21 @@
           </div>
           <template v-else-if="collectionTree">
             <AutomationCaseSelector
-              v-if="caseChoices.length"
-              v-model="config.selectedCaseIDs"
+              v-if="useChoices"
+              v-model="choiceKeys"
+              :raw-requests="rawRequestIDs"
               :collections="[collectionTree]"
               :cases="config.requestCases ?? {}"
               class="mt-4"
             />
             <HoppSmartInput
-              v-if="!caseChoices.length"
+              v-if="!useChoices"
               v-model="requestFilter"
               class="mt-4 flex-shrink-0"
               :placeholder="t('collection_runner.filter_requests')"
             />
             <div
-              v-if="!caseChoices.length"
+              v-if="!useChoices"
               class="flex-1 min-h-0 mt-2 max-h-64 lg:max-h-none overflow-auto rounded border border-divider bg-primaryLight px-3 py-2"
             >
               <HttpTestRunnerRequestSelector
@@ -410,6 +411,7 @@ import AutomationCaseSelector from "~/components/workbench/AutomationCaseSelecto
 import { useWorkbenchRequestCases } from "~/composables/workbenchRequestCases"
 import {
   collectCaseRequestIDs,
+  rawRequestChoices,
   collectionCaseChoices,
   snapshotCases,
   selectAutomationRequests,
@@ -549,6 +551,27 @@ const caseChoices = computed(() =>
       )
     : []
 )
+// 混合集合保留接口级选择。纯接口集合继续使用可排序的原有选择器。
+const rawChoices = computed(() => collectionTree.value
+  ? rawRequestChoices([collectionTree.value], config.value.requestCases ?? {})
+  : [])
+const rawRequestIDs = computed(() => new Set(rawChoices.value.map(c => c.requestID)))
+const useChoices = computed(() => !!caseChoices.value.length || !!config.value.selectedCaseIDs)
+const choiceKeys = ref<string[]>()
+function restoreChoices() {
+  if (!useChoices.value) return
+  const saved = config.value
+  const raw = rawChoices.value.filter(({ requestID, refID }) =>
+    saved.selectedRequestIDs
+      ? saved.casesOnly === false && saved.selectedRequestIDs.includes(requestID)
+      : !saved.casesOnly && selectedRequestIDs.value.has(refID)
+  )
+  choiceKeys.value = [
+    ...(saved.selectedCaseIDs ?? caseChoices.value.map(c => c.entry.id)),
+    ...raw.map(c => c.entry.id),
+  ]
+}
+
 // Cap the data-preview so a large dataset doesn't stringify thousands of rows
 // into the DOM on every render. Computed once, and only while the preview is open.
 const DATASET_PREVIEW_ROW_CAP = 50
@@ -652,11 +675,13 @@ const loadCollectionTree = async () => {
     )
 
     requestOrder.value = isNaturalOrder ? [] : carriedOver
+    restoreChoices()
     return
   }
 
   selectedRequestIDs.value = new Set(available)
   requestOrder.value = []
+  restoreChoices()
 }
 
 onMounted(async () => {
@@ -787,18 +812,17 @@ const runTests = async () => {
   if (selectedRequestIDs.value.size === 0) {
     return rejectRun(t("collection_runner.no_requests_selected"))
   }
-  if (caseChoices.value.length && config.value.selectedCaseIDs?.length === 0) {
-    return rejectRun(t("automation_cases.empty"))
-  }
-  if (caseChoices.value.length) {
-    const chosen = caseChoices.value.filter(
-      ({ entry }) =>
-        !config.value.selectedCaseIDs ||
-        config.value.selectedCaseIDs.includes(entry.id)
-    )
-    config.value.casesOnly = true
+  if (useChoices.value) {
+    const keys = new Set(choiceKeys.value)
+    if (!keys.size) return rejectRun(t("automation_cases.empty"))
+    const chosen = caseChoices.value.filter(c => keys.has(c.entry.id))
+    const raw = rawChoices.value.filter(c => keys.has(c.entry.id))
+    if (chosen.length + raw.length !== keys.size)
+      return rejectRun(t("workbench_schedule.request_missing"))
+    config.value.casesOnly = !raw.length
+    config.value.selectedCaseIDs = chosen.map(c => c.entry.id)
     config.value.selectedRequestIDs = [
-      ...new Set(chosen.map((choice) => choice.requestID)),
+      ...new Set([...chosen, ...raw].map(c => c.requestID)),
     ]
   }
 

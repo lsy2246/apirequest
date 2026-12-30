@@ -120,6 +120,9 @@ pub fn generated(step: &Value, response: Value) -> CommandResult<Value> {
     let mut next = step.clone();
     next["action"] = json!("http");
     next["template"] = json!(false);
+    if step["action"]=="script" && response.get("delayMs").is_some(){
+        next["delayMs"]=response["delayMs"].clone();
+    }
     next["statusCode"] = response.get("statusCode").cloned().unwrap_or(json!(200));
     next["headers"] = response.get("headers").cloned().unwrap_or(json!({}));
     next["cookies"] = response
@@ -224,4 +227,37 @@ pub fn cookie_values(step: &Value, prefix: &str) -> Vec<String> {
             format!("{}; Path={path}", parts.join("; "))
         })
         .collect()
+}
+
+// 预览走原有路径，不创建任何可写会话。实际执行先验证响应再提交各表。
+pub fn table_step(workspace:Arc<Workspace>,source:String,scope:String,step:Value,mut request:Value,params:Value)->CommandResult<Value>{
+    let session=Arc::new(Mutex::new(Some(crate::tables::Session::new(workspace,source))));
+    let runtime=Runtime::new().map_err(|e|e.to_string())?;
+    runtime.set_memory_limit(32*1024*1024);
+    runtime.set_max_stack_size(512*1024);
+    let deadline=Instant::now()+Duration::from_millis(number(&step["script"],"timeoutMs",1000));
+    runtime.set_interrupt_handler(Some(Box::new(move||Instant::now()>=deadline)));
+    let context=JsContext::full(&runtime).map_err(|e|e.to_string())?;
+    request["params"]=params;
+    let code=text(&step["script"],"code");
+    let facade=include_str!("../../../../packages/apirequest-data/src/table-facade.ts").split('`').nth(1).ok_or("数据接口不可用")?;
+    let script=format!("(async function(request,scope){{'use strict';\n{facade}\nreturn (async function(){{\n{code}\n}})()}})({request},{}).then(v=>JSON.stringify(v))",json!(scope));
+    let bridge=session.clone();
+    let output=context.with(|ctx|->CommandResult<String>{
+        let perform=rquickjs::Function::new(ctx.clone(),move|raw:String|{
+            match bridge.lock(){
+                Ok(mut s)=>s.as_mut().map(|s|s.bridge(raw)).unwrap_or_default(),
+                Err(_)=>json!({"error":"数据会话不可用"}).to_string(),
+            }
+        }).map_err(|e|e.to_string())?;
+        ctx.globals().set("perform",perform).map_err(|e|e.to_string())?;
+        let promise:rquickjs::Promise=ctx.eval(script).catch(&ctx).map_err(|e|e.to_string())?;
+        promise.finish::<String>().catch(&ctx).map_err(|e|e.to_string())
+    })?;
+    if output.len()>1048576{return Err("Mock script response exceeds 1 MiB".into())}
+    let result=generated(&step,serde_json::from_str(&output).map_err(|e|e.to_string())?)?;
+    if Instant::now()>=deadline{return Err("Mock script timeout".into())}
+    let data=session.lock().map_err(|e|e.to_string())?.take().ok_or("数据会话不可用")?;
+    data.commit()?;
+    Ok(result)
 }

@@ -1,3 +1,4 @@
+import { batchItems, groupPending, isBatchTool, isWriteBatch, runWorkbenchBatch, type ApprovalGroup } from '@apirequest/data';
 import { getMcpConfig } from './mcp-endpoint';
 import { workbenchSessions } from './workbench-sessions';
 import { emptyMcpPrompt, mcpInstructions, mcpPromptSchema, type McpPrompt } from '@apirequest/data';
@@ -7,6 +8,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   Inject,
   NotFoundException,
@@ -36,8 +38,9 @@ import { McpDomainService } from './domain.service';
 import { McpResourcesService } from './mcp-resources.service';
 import { workbenchEvents } from '../workbench-events';
 import { capacityLimit } from 'src/capacity/capacity.service';
-import type { Prisma } from 'src/generated/prisma/client';
+import { Prisma } from 'src/generated/prisma/client';
 
+type PendingBatch = Map<string, ApprovalGroup & { id: string; expiresAt: number; change: unknown; [key: string]: any }>;
 type StoredToken = McpTokenSummary & { tokenHash: string; sealedSecret?: string };
 const publicToken = ({ id, name, permissions, sealedSecret }: StoredToken): McpTokenSummary =>
   ({ id, name, permissions, copyable: !!sealedSecret });
@@ -62,10 +65,28 @@ function pendingFilter(tokens: readonly McpTokenSummary[], now: number) {
   };
 }
 
+// 清理预览仅需要少量筛选字段和任务关联。不要把完整请求、结果或会话标识放进公开的列表摘要。
+export function proposalRetention(id: string, value: any) {
+  return {
+    proposalGroupId: value.approvalId || id,
+    proposalRetention: encrypt(JSON.stringify({
+      status: value.status,
+      epoch: value.epoch,
+      expiresAt: value.expiresAt,
+      change: { entity: value.change?.entity, operation: value.change?.operation },
+      result: value.result?.taskId
+        ? { taskId: value.result.taskId, sessionId: value.result.sessionId }
+        : undefined,
+    })),
+  };
+}
+
 function proposalMetadata(value: any) {
   const { entity, operation, reason } = value.change;
   return {
-    proposalStatus: value.status as string,
+    // 审批列表只展示一个入口。业务执行后每项独立进入历史，仍能按原编号查任务。
+    proposalStatus: value.status === 'pending' && value.approvalId && value.approvalId !== value.id
+      ? 'grouped' : value.status as string,
     proposalEpoch: value.epoch as string,
     proposalExpiresAt: new Date(value.expiresAt),
     proposalSummary: encrypt(
@@ -75,6 +96,7 @@ function proposalMetadata(value: any) {
           operation,
           reason,
         },
+        batchSize: value.status === 'pending' ? value.memberIds?.length : undefined,
         automatic: value.automatic,
         tokenName: value.tokenName,
         createdAt: value.createdAt,
@@ -223,23 +245,44 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap() {
-    // Existing approvals are encrypted with the application key. Populate their
-    // summary columns once before accepting requests, in bounded batches.
+    // 按创建顺序分批回填，减少大正文的随机读取。旧数据只需处理一次，中断后继续处理缺失项。
+    const schema = new URL(process.env.DATABASE_URL!).searchParams.get('schema') || 'public';
+    const table = Prisma.raw('"' + schema.replaceAll('"', '""') + '"."WorkbenchConfig"');
     for (;;) {
       const rows = await this.prisma.workbenchConfig.findMany({
-        where: { kind: 'mcp-proposal', proposalStatus: null },
-        select: { id: true, value: true },
-        take: 10,
+        where: {
+          ownerUid: LOCAL_WORKSPACE_UID,
+          kind: 'mcp-proposal',
+          OR: [{ proposalStatus: null }, { proposalGroupId: null }, { proposalRetention: null }],
+        },
+        select: { id: true, value: true, revision: true, proposalStatus: true },
+        orderBy: [{ createdOn: 'asc' }, { id: 'asc' }],
+        take: 64,
       });
       if (!rows.length) return;
-      await this.prisma.$transaction(
-        rows.map(({ id, value }) =>
-          this.prisma.workbenchConfig.updateMany({
-            where: { id, proposalStatus: null },
-            data: proposalMetadata(JSON.parse(decrypt(value))),
-          }),
-        ),
-      );
+      const updates = rows.map(({ id, value, revision, proposalStatus }) => {
+        const proposal = JSON.parse(decrypt(value));
+        return {
+          id, revision,
+          ...(proposalStatus === null ? proposalMetadata(proposal) : {}),
+          ...proposalRetention(id, proposal),
+        };
+      });
+      // 一批只写一次，不更新原修改时间或业务版本。跳过同时被审批或已变为回执的记录。
+      await this.prisma.$executeRaw(Prisma.sql`
+        UPDATE ${table} c SET
+          "proposalGroupId" = u."proposalGroupId", "proposalRetention" = u."proposalRetention",
+          "proposalStatus" = coalesce(u."proposalStatus", c."proposalStatus"),
+          "proposalEpoch" = coalesce(u."proposalEpoch", c."proposalEpoch"),
+          "proposalExpiresAt" = coalesce(u."proposalExpiresAt", c."proposalExpiresAt"),
+          "proposalSummary" = coalesce(u."proposalSummary", c."proposalSummary")
+        FROM jsonb_to_recordset(${JSON.stringify(updates)}::jsonb) AS u(
+          id text, revision integer, "proposalGroupId" text,
+          "proposalRetention" text, "proposalStatus" text, "proposalEpoch" text,
+          "proposalExpiresAt" timestamptz, "proposalSummary" text)
+        WHERE c.id=u.id AND c.revision=u.revision
+          AND c."ownerUid"=${LOCAL_WORKSPACE_UID} AND c.kind='mcp-proposal'
+      `);
     }
   }
 
@@ -293,14 +336,19 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
     });
     return row ? { row, value: JSON.parse(decrypt(row.value)) } : null;
   }
-  private async save(id: string, uid: string, kind: string, value: any) {
+  private store(id: string, uid: string, kind: string, value: any) {
     const encrypted = encrypt(JSON.stringify(value));
-    const summary = kind === 'mcp-proposal' ? proposalMetadata(value) : {};
-    await this.prisma.workbenchConfig.upsert({
+    const summary = kind === 'mcp-proposal'
+      ? { ...proposalMetadata(value), ...proposalRetention(id, value) }
+      : {};
+    return this.prisma.workbenchConfig.upsert({
       where: { id },
       create: { id, ownerUid: uid, kind, value: encrypted, ...summary },
       update: { value: encrypted, revision: { increment: 1 }, ...summary },
     });
+  }
+  private async save(id: string, uid: string, kind: string, value: any) {
+    await this.store(id, uid, kind, value);
     workbenchEvents.publish(uid, 'ai');
     if (kind === 'mcp-proposal' && value.status === 'applied') {
       workbenchEvents.publish(uid, 'plans');
@@ -369,7 +417,9 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
       tokens.length ? pendingFilter(tokens, now) : null;
     if (view === 'pending' && !current) return { items: [], nextCursor: null };
     if (current && view === 'pending') Object.assign(where, current);
-    if (current && view === 'changes') where.NOT = current;
+    if (current && view === 'changes') {
+      where.NOT = { ...current, proposalStatus: { in: ['pending', 'grouped'] } };
+    }
     const rows = await this.prisma.workbenchConfig.findMany({
       where,
       orderBy: [{ createdOn: 'desc' }, { id: 'desc' }],
@@ -390,7 +440,7 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
         ...JSON.parse(decrypt(row.proposalSummary!)),
         id: row.id,
         status: effectiveStatus(
-          row.proposalStatus!,
+          row.proposalStatus === 'grouped' ? 'pending' : row.proposalStatus!,
           row.proposalEpoch!,
           row.proposalExpiresAt!.getTime(),
           tokens,
@@ -411,7 +461,30 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
       this.tokens(uid),
     ]);
     if (!saved) throw new NotFoundException('Proposal not found');
-    return this.publicProposal(saved.value, tokens);
+    const detail = this.publicProposal(saved.value, tokens);
+    if (!saved.value.memberIds || detail.status !== 'pending') return detail;
+    const members = await this.approvalMembers(saved.value, uid);
+    return { ...detail, batch: members.map(item => this.publicProposal(item, tokens)) };
+  }
+
+  private async approvalMembers(value: any, uid: string) {
+    if (value.approvalId && value.approvalId !== value.id)
+      throw new ConflictException('Use the batch approval entry');
+    if (!value.memberIds) return [value];
+    // 一次取回同一所有者的审批成员，按原始提交顺序校验并执行，不依赖数据库返回顺序。
+    const ids: string[] = value.memberIds;
+    const rows = await this.prisma.workbenchConfig.findMany({
+      where: { ownerUid: uid, kind: 'mcp-proposal', id: { in: ids } },
+      select: { id: true, value: true },
+    });
+    const stored = new Map(rows.map(row => [row.id, row.value]));
+    return ids.map(id => {
+      const raw = stored.get(id);
+      const item = id === value.id ? value : raw && JSON.parse(decrypt(raw));
+      if (!item || item.id !== id || item.approvalId !== value.id || item.epoch !== value.epoch)
+        throw new ConflictException('Invalid approval group');
+      return item;
+    });
   }
   async createToken(uid: string, input: unknown) {
     let grant: ReturnType<typeof parseMcpToken>;
@@ -525,6 +598,7 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
     }
     return {
       id: value.id,
+      approvalId: value.approvalId,
       status: effectiveStatus(
         value.status,
         value.epoch,
@@ -549,61 +623,69 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
     };
   }
   async propose(raw: unknown, uid: string, epoch: string) {
-    return this.submit(this.validateProposal(raw), uid, epoch);
+    return this.serial(() => this.submit(this.validateProposal(raw), uid, epoch));
   }
 
   private async submit(change: ReturnType<WorkbenchMcpService['validateProposal']> | {
     entity:string; operation:'execute'; data:ActionCall; reason:string; idempotencyKey:string;
-  }, uid:string, epoch:string) {
-    return this.serial(async () => {
-      // 与策略切换和令牌撤销串行，避免已撤销的令牌执行排队中的写入。
-      const tokens = await this.tokens(uid);
-      const token = tokens.find(({ id }) => id === epoch);
-      if (!token) throw new UnauthorizedException('MCP access is disabled or token is invalid');
-      if (change.operation === 'execute') this.authorizeAction(change.data, token.permissions);
-      else if (!mcpHasPermission(token.permissions, change.entity, 'write'))
-        throw new ForbiddenException('Token does not have write access to this resource');
-      const id = `mcp-proposal-${revision(`${uid}:${epoch}:${change.idempotencyKey}`)}`;
-      const old = await this.load(id, uid, 'mcp-proposal');
-      if (old) {
-        if (revision(old.value.change) !== revision(change))
-          throw new ConflictException(
-            'idempotencyKey was already used for another change',
-          );
-        return this.publicProposal(old.value, tokens);
-      }
-      let snapshot;
-      if(change.operation==='execute' && this.authorizeAction(change.data,token.permissions).target==='session'){
-        const sessionId=workbenchSessions.resolve(uid,change.data.sessionId);
-        snapshot=await bindWorkspaceCommand(change.data,sessionId,query=>workbenchSessions.execute(uid,query));
-      }
-      const before = change.operation === 'execute' ? snapshot?.before ?? null : await this.before(change, uid);
-      const after = change.operation === 'execute' ? snapshot?.bound ?? change.data : await this.normalize(change, before, uid);
-      const automatic = !(await this.approvalRequired(uid));
-      const user = automatic
-        ? await this.prisma.user.findUnique({ where: { uid } })
-        : null;
-      if (automatic && !user)
-        throw new UnauthorizedException('Local workspace owner is unavailable');
-      const value = {
-        id,
-        status: 'pending',
-        epoch,
-        tokenName: token.name,
-        automatic,
-        change,
-        before,
-        prepared: after,
-        changedFields: changedPaths(before, after),
-        fingerprint: revision(before),
-        createdAt: Date.now(),
-        expiresAt: Date.now() + capacityLimit('proposalTtlMinutes') * 60000,
-        approvalURL: `${new URL(this.config.get<string>('VITE_BASE_URL')).origin}/ai-access`,
-      };
-      await this.save(id, uid, 'mcp-proposal', value);
-      if (user) return this.applyProposal(value, user, tokens);
+  }, uid:string, epoch:string, batch?: PendingBatch) {
+    // 与策略切换和令牌撤销串行，避免已撤销的令牌执行排队中的写入。
+    const tokens = await this.tokens(uid);
+    const token = tokens.find(({ id }) => id === epoch);
+    if (!token) throw new UnauthorizedException('MCP access is disabled or token is invalid');
+    if (change.operation === 'execute') this.authorizeAction(change.data, token.permissions);
+    else if (!mcpHasPermission(token.permissions, change.entity, 'write'))
+      throw new ForbiddenException('Token does not have write access to this resource');
+    const id = `mcp-proposal-${revision(`${uid}:${epoch}:${change.idempotencyKey}`)}`;
+    const old = batch?.has(id) ? { value: batch.get(id) } : await this.load(id, uid, 'mcp-proposal');
+    if (old) {
+      if (revision(old.value.change) !== revision(change))
+        throw new ConflictException(
+          'idempotencyKey was already used for another change',
+        );
+      return this.publicProposal(old.value, tokens);
+    }
+    const receipt = await this.load(id, uid, 'mcp-receipt');
+    if (receipt) {
+      if (receipt.value.fingerprint !== revision(change))
+        throw new ConflictException('idempotencyKey was already used for another change');
+      return { id, status: receipt.value.status, cleaned: true, tokenName: token.name };
+    }
+    let snapshot;
+    if(change.operation==='execute' && this.authorizeAction(change.data,token.permissions).target==='session'){
+      const sessionId=workbenchSessions.resolve(uid,change.data.sessionId);
+      snapshot=await bindWorkspaceCommand(change.data,sessionId,query=>workbenchSessions.execute(uid,query));
+    }
+    const before = change.operation === 'execute' ? snapshot?.before ?? null : await this.before(change, uid);
+    const after = change.operation === 'execute' ? snapshot?.bound ?? change.data : await this.normalize(change, before, uid);
+    const automatic = !(await this.approvalRequired(uid));
+    const user = automatic
+      ? await this.prisma.user.findUnique({ where: { uid } })
+      : null;
+    if (automatic && !user)
+      throw new UnauthorizedException('Local workspace owner is unavailable');
+    const value = {
+      id,
+      status: 'pending',
+      epoch,
+      tokenName: token.name,
+      automatic,
+      change,
+      before,
+      prepared: after,
+      changedFields: changedPaths(before, after),
+      fingerprint: revision(before),
+      createdAt: Date.now(),
+      expiresAt: Date.now() + capacityLimit('proposalTtlMinutes') * 60000,
+      approvalURL: `${new URL(this.config.get<string>('VITE_BASE_URL')).origin}/ai-access`,
+    };
+    if (!automatic && batch) {
+      batch.set(id, value);
       return this.publicProposal(value, tokens);
-    });
+    }
+    await this.save(id, uid, 'mcp-proposal', value);
+    if (user) return this.applyProposal(value, user, tokens);
+    return this.publicProposal(value, tokens);
   }
   async ownerTask(uid:string,id:string,stop:boolean){
     const record=(await this.load(id,uid,'mcp-proposal'))?.value;
@@ -629,12 +711,30 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
         ) !== 'pending'
       )
         throw new ConflictException('Proposal is no longer pending');
-      if (!approve) {
-        value.status = 'rejected';
-        await this.save(id, user.uid, 'mcp-proposal', value);
-        return this.publicProposal(value, tokens);
+      const members = await this.approvalMembers(value, user.uid);
+      const results = [];
+      for (const item of members) {
+        // 中断后只能处理仍待审批的项，不能重放已成功或执行状态未知的动作。
+        if (item.status === 'pending') {
+          if (!approve) {
+            item.status = 'rejected';
+            await this.save(item.id, user.uid, 'mcp-proposal', item);
+          } else {
+            try {
+              await this.applyProposal(item, user, tokens);
+            } catch (error) {
+              // 持久化失败时执行结果可能未知，不能当作普通业务失败继续。
+              if (members.length === 1 || item.status !== 'pending') throw error;
+              item.status = 'failed';
+              item.error = this.itemError(error);
+              await this.save(item.id, user.uid, 'mcp-proposal', item);
+            }
+          }
+        }
+        results.push(this.publicProposal(item, tokens));
       }
-      return this.applyProposal(value, user, tokens);
+      const detail = this.publicProposal(value, tokens);
+      return members.length === 1 ? detail : { ...detail, batch: results };
     });
   }
   private async applyProposal(
@@ -643,13 +743,16 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
     tokens: readonly McpTokenSummary[],
   ) {
     const id = value.id;
+    const permissions = tokens.find(t => t.id === value.epoch)?.permissions ?? [];
     const action = value.change.operation === 'execute'
-      ? this.authorizeAction(value.prepared ?? value.change.data, tokens.find(t=>t.id===value.epoch)?.permissions ?? [])
+      ? this.authorizeAction(value.prepared ?? value.change.data, permissions)
       : null;
     const before = action ? value.before : await this.before(value.change, user.uid);
     if (revision(before) !== value.fingerprint) {
       value.status = 'conflict';
       await this.save(id, user.uid, 'mcp-proposal', value);
+      // 批量审批的冲突已落库，保留该项的独立终态，继续处理后续项。
+      if (value.approvalId) return this.publicProposal(value, tokens);
       throw new ConflictException(
         'Configuration changed. Ask AI to create a new proposal.',
       );
@@ -681,10 +784,38 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
     }
   }
 
-  async tool(
-    name: string,
-    input: unknown,
-    auth: { uid: string; epoch: string },
+  private itemError(error: unknown) {
+    return error instanceof HttpException && error.getStatus() < 500
+      ? error.message.slice(0, 2000) : 'Tool execution failed';
+  }
+
+  async tool(name: string, input: unknown, auth: { uid: string; epoch: string }, signal?: AbortSignal) {
+    object(input);
+    if (!isBatchTool(name)) return this.toolItem(name, input, auth);
+    let items: unknown[];
+    try { items = batchItems(input); }
+    catch (error) { throw new BadRequestException(error.message); }
+    const run = async () => {
+      const batch: PendingBatch = new Map();
+      const result = await runWorkbenchBatch(name, items,
+        item => this.toolItem(name, item, auth, batch), error => this.itemError(error), signal);
+      const pending = [...batch.values()];
+      if (pending.length) {
+        groupPending(pending, result.results);
+        // 仅将待审记录和组关系一起落库，实际业务变更逐项执行，不参与这次事务。
+        if (pending.length === 1) await this.save(pending[0].id, auth.uid, 'mcp-proposal', pending[0]);
+        else {
+          await this.prisma.$transaction(pending.map(value => this.store(value.id, auth.uid, 'mcp-proposal', value)));
+          workbenchEvents.publish(auth.uid, 'ai');
+        }
+      }
+      return result;
+    };
+    return isWriteBatch(name) ? this.serial(run) : run();
+  }
+
+  private async toolItem(
+    name: string, input: unknown, auth: { uid: string; epoch: string }, batch?: PendingBatch,
   ) {
     object(input);
     const tokens = await this.tokens(auth.uid);
@@ -694,7 +825,7 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
       const {chunk:_chunk,...args}=input;
       if(name==="workbench_execute" && this.authorizeAction(args,token.permissions).access!=="read")
         throw new BadRequestException("Chunking requires a read action");
-      try { return await readWorkbenchChunk(input,args=>this.tool(name,args,auth)); }
+      try { return await readWorkbenchChunk(input,args=>this.toolItem(name,args,auth,batch)); }
       catch(error) { if(error instanceof Error && error.name==="ZodError") throw new BadRequestException(error.message); throw error; }
     }
     if (name === 'workbench_help') {
@@ -722,12 +853,12 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
       if (target === 'record') {
         const fields = { ...call.params, entity:resource };
         return access === 'read'
-          ? this.tool('workbench_'+operation,fields,auth)
-          : this.propose({ ...fields,operation,reason,idempotencyKey },auth.uid,auth.epoch);
+          ? this.toolItem('workbench_'+operation,fields,auth,batch)
+          : this.submit(this.validateProposal({ ...fields,operation,reason,idempotencyKey }),auth.uid,auth.epoch,batch);
       }
       if (access === 'read' || isTaskQuery(call.action))
         return this.executor.execute(auth.uid,call,target === 'session');
-      return this.submit({ entity:resource, operation:'execute', data:call, reason, idempotencyKey },auth.uid,auth.epoch);
+      return this.submit({ entity:resource, operation:'execute', data:call, reason, idempotencyKey },auth.uid,auth.epoch,batch);
     }
     if (name === 'workbench_change_status') {
       const old = await this.load(
@@ -742,7 +873,10 @@ export class WorkbenchMcpService implements OnApplicationBootstrap {
         this.authorizeAction(old.value.change.data,token.permissions);
       return this.publicProposal(old.value, tokens);
     }
-    if (name === 'workbench_propose_change') return this.propose(input, auth.uid, auth.epoch);
+    if (name === 'workbench_propose_change') {
+      const change = this.validateProposal({ reason: 'MCP', idempotencyKey: randomUUID(), ...input });
+      return this.submit(change, auth.uid, auth.epoch, batch);
+    }
     const kind = input.entity;
     if (!mcpHasPermission(token.permissions, kind, 'read'))
       throw new ForbiddenException('Token does not have read access to this resource');

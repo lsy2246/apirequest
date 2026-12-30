@@ -10,7 +10,7 @@ export function resolveSelection(
   folders: PublicationFolder[],
   selectedRequestIDs: readonly string[],
   follow?: Follow,
-  automation?: { cases: CaseIndex; selectedCaseIDs: readonly string[] }
+  automation?: { cases: CaseIndex; selectedCaseIDs: readonly string[]; includeRequests?: boolean }
 ) {
   const requests = new Set(selectedRequestIDs)
   const selected = new Set(automation?.selectedCaseIDs)
@@ -35,9 +35,18 @@ export function resolveSelection(
         continue
       }
       const cases = automation.cases[id] ?? []
-      if (!cases.length) continue
+      // 旧计划继续只跟随用例。混合计划把无用例接口计为一项，新增首条用例后改为跟随用例。
+      if (!cases.length && !automation.includeRequests) continue
       const all = include || followedRequests.has(id)
       if (all) requests.add(id)
+      if (!cases.length) {
+        total++
+        if (requests.has(id)) {
+          checked++
+          captured.requestIDs.push(id)
+        }
+        continue
+      }
       let count = 0
       for (const entry of cases) {
         if (all) selected.add(entry.id)
@@ -68,14 +77,15 @@ export function resolvePlanSelection(
   editing = false
 ) {
   if (!editing && !config.followSelection) return config
-  if (!config.selectedRequestIDs?.length || !config.selectedCaseIDs?.length) return config
+  if (!config.selectedRequestIDs?.length || !config.selectedCaseIDs) return config
+  if (!config.selectedCaseIDs.length && config.casesOnly !== false) return config
   return {
     ...config,
     ...resolveSelection(
       folders,
       config.selectedRequestIDs,
       editing ? undefined : config.followSelection,
-      { cases, selectedCaseIDs: config.selectedCaseIDs }
+      { cases, selectedCaseIDs: config.selectedCaseIDs, includeRequests: config.casesOnly === false }
     ),
   }
 }

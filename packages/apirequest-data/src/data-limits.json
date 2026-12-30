@@ -1,0 +1,10 @@
+{
+  "recordMiB": 10,
+  "fileMiB": 100,
+  "importMiB": 100,
+  "scriptCalls": 1000,
+  "scriptReadMiB": 20,
+  "scriptUploadMiB": 20,
+  "unusedHours": 24,
+  "cleanupMinutes": 10
+}

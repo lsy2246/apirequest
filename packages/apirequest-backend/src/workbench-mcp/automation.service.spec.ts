@@ -204,6 +204,28 @@ describe('combined automation settings', () => {
     ).toEqual({ iterations: 1, delay: 0, persistResponses: true });
   });
 
+  it('创建和编辑计划可独立命名，不改变执行目标', async () => {
+    const { service, tx } = fixture();
+    await service.save('owner', {
+      collectionID: 'collection', name: '  流量模拟  ', environmentID: null, rule: null,
+    });
+    expect(JSON.parse(tx.workbenchConfig.create.mock.calls[0][0].data.value))
+      .toMatchObject({ name: '流量模拟', collectionID: 'collection' });
+    await service.save('owner', {
+      name: '新计划名称', environmentID: null, rule: null,
+    }, 'plan');
+    expect(JSON.parse(tx.workbenchConfig.updateMany.mock.calls[1][0].data.value))
+      .toMatchObject({ name: '新计划名称', requestID: 'old-request' });
+  });
+
+  it.each(['  ', null, 12])('拒绝无效计划名 %p', async (name) => {
+    const { service, prisma } = fixture();
+    await expect(service.save('owner', {
+      name, environmentID: null, rule: null,
+    }, 'plan')).rejects.toThrow('Invalid name');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('creates a manual plan with all shared defaults and no next run', async () => {
     const { service, prisma, domain, tx } = fixture();
     const result = await service.save('owner', {

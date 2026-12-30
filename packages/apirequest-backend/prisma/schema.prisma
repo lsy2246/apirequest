@@ -122,6 +122,7 @@ model TeamEnvironment {
 // ============================================================
 
 model User {
+  dataTables DataTable[]
   uid                String    @id @default(cuid())
   displayName        String?
   email              String?   @unique
@@ -532,9 +533,62 @@ model WorkbenchConfig {
   proposalEpoch     String?
   proposalExpiresAt DateTime? @db.Timestamptz(3)
   proposalSummary   String?
+  proposalGroupId   String?
+  proposalRetention String?
   runSummary        String?
 
   @@index([ownerUid, kind])
+  @@index([ownerUid, kind, proposalGroupId], map: "WorkbenchConfig_proposal_group_idx")
   @@index([ownerUid, kind, proposalStatus, proposalEpoch, proposalExpiresAt], map: "WorkbenchConfig_proposal_pending_idx")
   @@index([ownerUid, kind, createdOn, id], map: "WorkbenchConfig_proposal_order_idx")
+}
+
+model DataTable {
+  id String @id
+  owner String
+  user User @relation(fields:[owner],references:[uid],onDelete:Cascade,onUpdate:NoAction)
+  code String
+  version Int @default(1)
+  meta Json
+  changes Json @default("[]")
+  keys Json @default("[]")
+  rows DataRow[]
+  history DataChange[]
+  files DataFile[]
+  @@unique([owner,code])
+}
+
+model DataRow {
+  tableId String
+  table DataTable @relation(fields:[tableId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  id String
+  value Json
+  expires DateTime? @db.Timestamptz(3)
+  @@id([tableId,id])
+  @@index([expires])
+}
+
+// 历史仅追加，按表分页读取，不进入当前表的结构化容量统计。
+model DataChange {
+  seq BigInt @id @default(autoincrement())
+  tableId String
+  table DataTable @relation(fields:[tableId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  changeId String
+  rowId String?
+  value Json
+  @@unique([tableId, changeId])
+  @@index([tableId, seq])
+  @@index([tableId, rowId, seq])
+}
+
+model DataFile {
+  retained Boolean @default(false)
+  id String @id
+  tableId String
+  table DataTable @relation(fields:[tableId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  name String
+  mime String
+  bytes Bytes
+  created DateTime @default(now()) @db.Timestamptz(3)
+  @@index([tableId])
 }
